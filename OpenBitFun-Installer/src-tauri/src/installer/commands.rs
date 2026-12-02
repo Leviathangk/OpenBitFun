@@ -224,13 +224,32 @@ fn maintenance_requires_elevation(path: &Path, all_users: bool) -> Result<bool, 
         Err(error) if error.ends_with("not_writable") => true,
         Err(error) => return Err(error),
     };
-    let protected_lock = match super::transaction::probe_lock_access(path) {
-        Ok(()) => false,
-        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => true,
-        Err(error) => return Err(format!("Cannot probe maintenance lock: {error}")),
-    };
-    Ok(!super::elevation::is_elevated()
+    let elevated = super::elevation::is_elevated();
+    let protected_lock =
+        lock_probe_requires_elevation(super::transaction::probe_lock_access(path), elevated)?;
+    Ok(!elevated
         && (all_users || scope.requires_machine_access() || protected_target || protected_lock))
+}
+
+#[cfg(windows)]
+fn lock_probe_requires_elevation(
+    probe: anyhow::Result<()>,
+    elevated: bool,
+) -> Result<bool, String> {
+    const ERROR_PRIVILEGE_NOT_HELD: i32 = 1314;
+
+    let Err(error) = probe else {
+        return Ok(false);
+    };
+    if !elevated
+        && error.downcast_ref::<std::io::Error>().is_some_and(|error| {
+            error.kind() == std::io::ErrorKind::PermissionDenied
+                || error.raw_os_error() == Some(ERROR_PRIVILEGE_NOT_HELD)
+        })
+    {
+        return Ok(true);
+    }
+    Err(format!("Cannot probe maintenance lock: {error:#}"))
 }
 
 #[cfg(windows)]
@@ -2631,6 +2650,34 @@ mod tests {
     };
     use std::io::{Cursor, Write};
     use zip::write::SimpleFileOptions;
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_probe_permission_errors_request_elevation_only_for_unelevated_processes() {
+        for code in [5, 1314] {
+            let probe = || {
+                Err(anyhow::Error::new(std::io::Error::from_raw_os_error(code))
+                    .context("Cannot open maintenance lock D:\\Apps\\.OpenBitFun.maintenance.lock"))
+            };
+            assert!(super::lock_probe_requires_elevation(probe(), false).unwrap());
+            let message = super::lock_probe_requires_elevation(probe(), true).unwrap_err();
+            assert!(message.contains("D:\\Apps\\.OpenBitFun.maintenance.lock"));
+            assert!(message.contains(&format!("os error {code}")), "{message}");
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_probe_other_errors_keep_their_diagnostics_without_requesting_elevation() {
+        for code in [32, 112, 123, 4321] {
+            let probe = Err(anyhow::Error::new(std::io::Error::from_raw_os_error(code))
+                .context("Cannot open maintenance lock D:\\Apps\\.OpenBitFun.maintenance.lock"));
+            let message = super::lock_probe_requires_elevation(probe, false).unwrap_err();
+            assert!(message.contains("D:\\Apps\\.OpenBitFun.maintenance.lock"));
+            assert!(message.contains(&format!("os error {code}")), "{message}");
+        }
+        assert!(!super::lock_probe_requires_elevation(Ok(()), false).unwrap());
+    }
 
     #[test]
     fn upgrades_accept_repair_and_prerelease_transitions_but_refuse_downgrades() {
