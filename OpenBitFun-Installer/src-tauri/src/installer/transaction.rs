@@ -1,6 +1,8 @@
 //! Same-volume, journaled file changes for the standalone maintenance host.
 //! Backups are never owned by an automatically deleted temporary directory.
 
+#[cfg(windows)]
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File, OpenOptions};
@@ -14,24 +16,44 @@ pub(super) const INVENTORY: &str = ".openbitfun-installed.json";
 /// Probe the same sibling lock used by maintenance, before an unelevated host
 /// promises it can write. Existing installations can have a writable root but
 /// a protected parent; opening an existing lock still requires write access.
-pub(super) fn probe_lock_access(root: &Path) -> std::io::Result<()> {
-    if !root.exists() {
-        return Ok(());
-    }
-    let root = root.canonicalize()?;
+#[cfg(windows)]
+pub(super) fn probe_lock_access(root: &Path) -> anyhow::Result<()> {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+
+    let root = match root.canonicalize() {
+        Ok(path) => path,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(error).with_context(|| {
+                format!("Cannot resolve installation directory {}", root.display())
+            });
+        }
+    };
     let name = root
         .file_name()
-        .ok_or_else(|| std::io::Error::other("Installation has no directory name"))?
+        .with_context(|| format!("Installation has no directory name: {}", root.display()))?
         .to_string_lossy();
     let parent = root
         .parent()
-        .ok_or_else(|| std::io::Error::other("Installation has no parent"))?;
+        .with_context(|| format!("Installation has no parent directory: {}", root.display()))?;
+    let lock_path = parent.join(format!(".{name}.maintenance.lock"));
     let _file = OpenOptions::new()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(parent.join(format!(".{name}.maintenance.lock")))?;
+        .open(&lock_path)
+        .map_err(|error| {
+            let context = if error.raw_os_error() == Some(ERROR_SHARING_VIOLATION) {
+                format!(
+                    "Cannot open maintenance lock {} because another process is using it. Close other installers and retry",
+                    lock_path.display()
+                )
+            } else {
+                format!("Cannot open maintenance lock {}", lock_path.display())
+            };
+            anyhow::Error::new(error).context(context)
+        })?;
     Ok(())
 }
 
@@ -486,11 +508,47 @@ Set-Acl -LiteralPath $env:OPENBITFUN_LOCK_PARENT -AclObject $acl
             String::from_utf8_lossy(&restored.stderr)
         );
         assert!(target_writable);
+        let error = lock.unwrap_err();
         assert_eq!(
-            lock.unwrap_err().kind(),
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
             std::io::ErrorKind::PermissionDenied
         );
+        assert!(error.to_string().contains(".OpenBitFun.maintenance.lock"));
         probe_lock_access(&root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lock_probe_reports_a_sharing_conflict_with_the_lock_path() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("OpenBitFun");
+        fs::create_dir(&root).unwrap();
+        let _held = OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .share_mode(0)
+            .open(temp.path().join(".OpenBitFun.maintenance.lock"))
+            .unwrap();
+
+        let error = probe_lock_access(&root).unwrap_err();
+        assert_eq!(
+            error
+                .downcast_ref::<std::io::Error>()
+                .unwrap()
+                .raw_os_error(),
+            Some(32)
+        );
+        let message = error.to_string();
+        assert!(
+            message.contains(".OpenBitFun.maintenance.lock"),
+            "{message}"
+        );
+        assert!(
+            message.contains("Close other installers and retry"),
+            "{message}"
+        );
     }
 
     #[cfg(windows)]
