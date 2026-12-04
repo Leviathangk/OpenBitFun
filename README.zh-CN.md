@@ -2,31 +2,26 @@
 
 <div align="center">
 
-<img src="./png/openbitfun-wordmark.png" alt="OpenBitFun" width="520" />
+<img src="./png/openbitfun-wordmark.png" alt="OpenBitFun" width="420" />
 
-### 持续推进，直到完成。
+## 持续推进，直到完成。
 
-OpenBitFun 是一个高度可定制的开源 Agent 工作台，让任务按你的方式持续推进。
+开源 Agent 工作台，支持多 Agent 协作、跨设备远程控制和按需扩展。
 
-**四种一流的 Agent Harness 模式** · **跨设备远程控制** · **从 Mini App 到源码，全面可定制**
+</div>
 
-**如果你也期待这样的 Agent，欢迎点亮 ⭐ Star，让更多人发现 OpenBitFun。**
+> [!IMPORTANT]
+> **OpenBitFun 2.0 公测现已开启** · [下载 Beta 1](https://github.com/openBitFun/OpenBitFun/releases/tag/v2.0.0-beta.1)
+>
+> 采用 Rust 和 NSH 原生 UI 技术栈重写，手机和浏览器远程控制响应更快。界面视觉仍在打磨，欢迎[反馈 Bug](https://github.com/openBitFun/OpenBitFun/issues)。
+>
+> **远控两端都要用 2.0。** 1.x 与 2.0 无法互连。请安装 2.0 客户端，或打开 2.0 设备提供的浏览器远控链接。
+>
+> **原有数据可继续使用。** 2.0 兼容 1.x 已保存的会话、聊天记录、工作区和设置。
 
-[下载桌面端](https://openbitfun.com/zh/download) · [移动端 Release](https://github.com/GCWing/OpenBitFun/releases?q=mobile-&expanded=true) · [Mini App 市场](https://market.openbitfun.com/miniapp/) · [加入社群](#加入社区群) · [参与共建](./CONTRIBUTING_CN.md)
+<div align="center">
 
-[![官网](https://img.shields.io/badge/%E5%AE%98%E7%BD%91-openbitfun.com-0b7285?style=flat-square)](https://openbitfun.com/zh)
-[![Core code: MIT](https://img.shields.io/badge/core_code-MIT-yellow?style=flat-square)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square)](https://openbitfun.com/zh/download)
-
-[![Trendshift](https://trendshift.io/api/badge/repositories/44672)](https://trendshift.io/repositories/44672)
-
-## 加入社区群
-
-使用微信扫描下方二维码，添加好友后申请加入 OpenBitFun 社区群。
-
-<a href="./png/openbitfun-community-wechat.png">
-  <img src="./png/openbitfun-community-wechat.png" alt="OpenBitFun 社区微信二维码" width="147" />
-</a>
+[官网](https://openbitfun.com/zh) · [1.x 移动端下载](https://github.com/openBitFun/OpenBitFun-Mobile/releases) · [Mini App 市场](https://market.openbitfun.com/miniapp/) · [加入社群](#加入社区群) · [参与共建](./CONTRIBUTING_CN.md)
 
 </div>
 
@@ -65,14 +60,14 @@ OpenBitFun 是一个高度可定制的开源 Agent 工作台，让任务按你�
 
 **手机就是远程控制端。** 通过手机或浏览器发送指令、查看进度、补充要求和处理授权。任务始终在所选设备上运行，切换界面或断开控制端连接后仍会继续。
 
-**官方 Relay 开箱即用，无需部署服务器。** 在各设备上使用同一个 OpenBitFun 账号登录，可选择 GitHub 或受支持的邮箱验证码登录；也可使用同一网络连接。登录、联网与自托管条件见[连接常见问题](./src/apps/relay-server/FAQ.zh-CN.md)。
+**1.x 官方 Relay 开箱即用，无需部署服务器。** 在各设备上使用同一个 OpenBitFun 账号登录，可选择 GitHub 或受支持的邮箱验证码登录；也可使用同一网络连接。登录、联网与自托管条件见[连接常见问题](./src/apps/relay-server/FAQ.zh-CN.md)。
 
 **手机端支持单屏、双屏、三屏布局自由切换。** 单屏时专注对话，展开后并排查看会话与文件；界面随屏幕形态调整，让折叠屏的空间真正用起来。
 
 ![在多台电脑间切换完整工作台，并通过手机远程控制所选设备](./png/openbitfun-multi-device.png)
 
 <details>
-<summary>连接与部署说明</summary>
+<summary>1.x 连接与部署说明</summary>
 
 工作区也可以通过 SSH 连接到远程主机、跳板机或容器，让文件访问、终端与工作区命令在目标环境中执行；Agent Runtime 仍由 OpenBitFun 宿主运行。桌面和 CLI 共享核心执行能力，移动端与消息机器人提供更多控制入口。
 
@@ -129,6 +124,14 @@ OpenBitFun 仍在演进，我们希望继续探索三个方向：
 
 更可靠的长任务、更高效的 Runtime、更从容的桌面体验，是这些探索共同的基础。
 
+## 加入社区群
+
+使用微信扫描下方二维码，添加好友后申请加入 OpenBitFun 社区群。
+
+<a href="./png/openbitfun-community-wechat.png">
+  <img src="./png/openbitfun-community-wechat.png" alt="OpenBitFun 社区微信二维码" width="147" />
+</a>
+
 ## 用它创造，也一起创造它
 
 **欢迎用作品、反馈和代码参与 OpenBitFun 的未来。**
@@ -164,6 +167,8 @@ pnpm run desktop:dev
     <img alt="OpenBitFun Star 历史图" src="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left" />
   </picture>
 </a>
+
+[![Trendshift](https://trendshift.io/api/badge/repositories/44672)](https://trendshift.io/repositories/44672)
 
 ### 原生移动端开发
 
