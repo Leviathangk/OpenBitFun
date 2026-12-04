@@ -2,31 +2,26 @@
 
 <div align="center">
 
-<img src="./png/openbitfun-wordmark.png" alt="OpenBitFun" width="520" />
+<img src="./png/openbitfun-wordmark.png" alt="OpenBitFun" width="420" />
 
-### 止まらずに進み続けるために。
+## 完了まで、着実に進む。
 
-OpenBitFun は、高度にカスタマイズできるオープンソースのエージェントワークスペースで、あなたのやり方で仕事を進め続けます。
+エージェントの協働、デバイスをまたいだリモート操作、カスタマイズに対応したオープンソースのワークスペースです。
 
-**強力な 4 つの Agent Harness モード** · **デバイスをまたいだリモート操作** · **Mini App からソースコードまでのカスタマイズ**
+</div>
 
-**これがあなたの求めるエージェントワークスペースなら、OpenBitFun に ⭐ Star を付けて、より多くの人が見つけられるよう手伝ってください。**
+> [!IMPORTANT]
+> **OpenBitFun 2.0 の公開ベータテストを開始しました** · [Beta 1 をダウンロード](https://github.com/openBitFun/OpenBitFun/releases/tag/v2.0.0-beta.1)
+>
+> Rust とネイティブ UI 技術の NSH で書き直し、スマートフォンやブラウザーからのリモート操作の応答を高速化しました。画面のデザインは調整中です。[不具合の報告](https://github.com/openBitFun/OpenBitFun/issues)をお待ちしています。
+>
+> **リモート操作には両側で 2.0 が必要です。** 1.x と 2.0 は相互に接続できません。2.0 のクライアントをインストールするか、2.0 デバイスが提供するリモート操作用のリンクをブラウザーで開いてください。
+>
+> **既存のデータは引き続き使えます。** 2.0 では、1.x で保存したセッション、チャット履歴、ワークスペース、設定を読み込めます。
 
-[デスクトップ版をダウンロード](https://openbitfun.com/download) · [モバイル版のリリース](https://github.com/GCWing/OpenBitFun/releases?q=mobile-&expanded=true) · [Mini App マーケットプレイス](https://market.openbitfun.com/miniapp/) · [コミュニティに参加](#コミュニティに参加) · [コントリビュート](./CONTRIBUTING.md)
+<div align="center">
 
-[![Website](https://img.shields.io/badge/Website-openbitfun.com-0b7285?style=flat-square)](https://openbitfun.com/)
-[![Core code: MIT](https://img.shields.io/badge/core_code-MIT-yellow?style=flat-square)](./LICENSE)
-[![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square)](https://openbitfun.com/download)
-
-[![Trendshift](https://trendshift.io/api/badge/repositories/44672)](https://trendshift.io/repositories/44672)
-
-## コミュニティに参加
-
-WeChat で QR コードを読み取って私たちを追加し、OpenBitFun のコミュニティグループへの参加を申請してください。
-
-<a href="./png/openbitfun-community-wechat.png">
-  <img src="./png/openbitfun-community-wechat.png" alt="OpenBitFun のコミュニティに参加するための WeChat の QR コード" width="147" />
-</a>
+[公式サイト](https://openbitfun.com/) · [1.x モバイル版のリリース](https://github.com/openBitFun/OpenBitFun-Mobile/releases) · [Mini App マーケットプレイス](https://market.openbitfun.com/miniapp/) · [コミュニティに参加](#コミュニティに参加) · [コントリビュート](./CONTRIBUTING.md)
 
 </div>
 
@@ -65,14 +60,14 @@ WeChat で QR コードを読み取って私たちを追加し、OpenBitFun の�
 
 **スマートフォンがリモコンになります。** スマートフォンやブラウザーから、指示を送り、進捗を確認し、承認の依頼に応えられます。タスクは選んだホストで動き、表示を切り替えたりリモコン側の接続を切ったりしても続きます。
 
-**公式の Relay はすぐに使え、サーバーをデプロイする必要はありません。** 同じ OpenBitFun アカウントで、対応していれば GitHub かメールの確認コードを使って、各デバイスでサインインします。同じネットワーク内での接続も使えます。ログイン、インターネットへのアクセス、セルフホストの要件については、[接続の FAQ](./src/apps/relay-server/FAQ.md) を参照してください。
+**1.x の公式 Relay はすぐに使え、サーバーをデプロイする必要はありません。** 同じ OpenBitFun アカウントで、対応していれば GitHub かメールの確認コードを使って、各デバイスでサインインします。同じネットワーク内での接続も使えます。ログイン、インターネットへのアクセス、セルフホストの要件については、[接続の FAQ](./src/apps/relay-server/FAQ.md) を参照してください。
 
 **モバイルでは、1 画面、2 画面、3 画面のレイアウトを切り替えられます。** 1 画面で会話に集中し、スマートフォンを開けば会話とファイルを並べて見られます。画面のレイアウトが変わると、インターフェースもそれに合わせて変わります。
 
 ![接続済みのコンピューターを切り替え、選んだデバイスをスマートフォンからリモート操作する様子](./png/openbitfun-multi-device.png)
 
 <details>
-<summary>接続とデプロイの詳細</summary>
+<summary>1.x の接続とデプロイの詳細</summary>
 
 SSH を使って、リモートのホストや、踏み台サーバーの先、あるいはコンテナーの中で作業できます。ファイルへのアクセス、ターミナル、ワークスペースのコマンドはその環境に向けられ、Agent Runtime は OpenBitFun のホストにとどまります。デスクトップアプリと CLI は中核となる実行の機能を共有し、モバイルのクライアントやメッセージングのボットは、タスクを操作する手段を増やします。
 
@@ -129,6 +124,14 @@ OpenBitFun はまだ進化の途中です。探っていきたい 3 つの方向
 
 そこにたどり着くには、長時間のタスクをより確実に、ランタイムをより効率的に、デスクトップの体験をよりなめらかにする必要があります。
 
+## コミュニティに参加
+
+WeChat で QR コードを読み取って私たちを追加し、OpenBitFun のコミュニティグループへの参加を申請してください。
+
+<a href="./png/openbitfun-community-wechat.png">
+  <img src="./png/openbitfun-community-wechat.png" alt="OpenBitFun のコミュニティに参加するための WeChat の QR コード" width="147" />
+</a>
+
 ## 使って作り、いっしょに形作る
 
 **作ったものを共有したり、フィードバックをくれたり、コードを提供したりして、OpenBitFun を形作る手助けをしてください。**
@@ -165,3 +168,5 @@ pnpm run desktop:dev
     <img alt="OpenBitFun Star History Chart" src="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left" />
   </picture>
 </a>
+
+[![Trendshift](https://trendshift.io/api/badge/repositories/44672)](https://trendshift.io/repositories/44672)
