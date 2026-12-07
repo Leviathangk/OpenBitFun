@@ -194,6 +194,7 @@ struct AcpRemoteSession {
     metadata: watch::Sender<Option<AcpSessionOptions>>,
     active: Option<ActiveSession<'static, Agent>>,
     models: Option<SessionModelState>,
+    legacy_model_selected: bool,
     config_options: Vec<SessionConfigOption>,
     context_usage: Option<AcpSessionContextUsage>,
     available_commands: Vec<AcpAvailableCommand>,
@@ -220,6 +221,7 @@ impl AcpRemoteSession {
             active: None,
             stop_requested: watch::channel(()).0,
             models: None,
+            legacy_model_selected: false,
             config_options: Vec::new(),
             context_usage: None,
             available_commands: Vec::new(),
@@ -273,11 +275,17 @@ impl AcpSessionHandle {
 }
 
 impl AcpRemoteSession {
+    fn set_config_options(&mut self, options: Vec<SessionConfigOption>) {
+        self.config_options = options;
+        self.legacy_model_selected = false;
+    }
+
     fn publish_metadata(&self) -> AcpSessionOptions {
         let mut options = session_options_from_state(
             self.models.as_ref(),
             &self.config_options,
             self.context_usage.as_ref(),
+            self.legacy_model_selected,
         );
         options.available_commands = Some(self.available_commands.clone());
         options.agent_disconnected = self.active.is_none();
@@ -1469,6 +1477,27 @@ impl AcpClientService {
         )
         .await?;
         session.publish_metadata();
+        let model_options = session_options_from_state(
+            session.models.as_ref(),
+            &session.config_options,
+            session.context_usage.as_ref(),
+            false,
+        );
+        // Saved catalogs may still contain legacy IDs. Keep those requests on
+        // the legacy setter instead of translating them into config values.
+        let prefers_config_models = model_options.model_config_id.is_some();
+        let mut selected_config_id = model_options.model_config_id.filter(|_| {
+            model_options
+                .available_models
+                .iter()
+                .any(|model| model.id == request.model_id)
+                || !session.models.as_ref().is_some_and(|models| {
+                    models
+                        .available_models
+                        .iter()
+                        .any(|model| model.model_id.to_string() == request.model_id)
+                })
+        });
         let active = session
             .active
             .as_ref()
@@ -1476,8 +1505,12 @@ impl AcpClientService {
         let remote_session_id = active.session_id().to_string();
         let connection = active.connection();
 
-        let mut set_model_error = None;
-        if session.models.is_some() {
+        if selected_config_id.is_none() {
+            if session.models.is_none() {
+                return Err(OpenBitFunError::NotFound(
+                    "ACP session does not expose selectable models".to_string(),
+                ));
+            }
             match connection
                 .send_request(SetSessionModelRequest::new(
                     remote_session_id.clone(),
@@ -1491,21 +1524,21 @@ impl AcpClientService {
                     if let Some(models) = session.models.as_mut() {
                         models.current_model_id = request.model_id.clone().into();
                     }
-                    let options = session.publish_metadata();
-                    if let Some(path) = session_storage_path.as_deref() {
-                        self.session_persistence
-                            .save_options(path, &request.session_id, &options)
-                            .await?;
-                    }
-                    return Ok(options);
+                    session.legacy_model_selected = true;
                 }
                 Err(error) => {
-                    set_model_error = Some(error);
+                    // Preserve the existing fallback for agents without a declared
+                    // model config; declared configs must not receive legacy-only IDs.
+                    selected_config_id =
+                        model_config_id(&session.config_options).filter(|_| !prefers_config_models);
+                    if selected_config_id.is_none() {
+                        return Err(error);
+                    }
                 }
             }
         }
 
-        if let Some(config_id) = model_config_id(&session.config_options) {
+        if let Some(config_id) = selected_config_id {
             let response = connection
                 .send_request(SetSessionConfigOptionRequest::new(
                     remote_session_id,
@@ -1515,22 +1548,16 @@ impl AcpClientService {
                 .block_task()
                 .await
                 .map_err(protocol_error)?;
-            session.config_options = response.config_options;
-            let options = session.publish_metadata();
-            if let Some(path) = session_storage_path.as_deref() {
-                self.session_persistence
-                    .save_options(path, &request.session_id, &options)
-                    .await?;
-            }
-            return Ok(options);
+            session.set_config_options(response.config_options);
         }
 
-        if let Some(error) = set_model_error {
-            return Err(error);
+        let options = session.publish_metadata();
+        if let Some(path) = session_storage_path.as_deref() {
+            self.session_persistence
+                .save_options(path, &request.session_id, &options)
+                .await?;
         }
-        Err(OpenBitFunError::NotFound(
-            "ACP session does not expose selectable models".to_string(),
-        ))
+        Ok(options)
     }
 
     pub async fn set_session_config_option(
@@ -1591,7 +1618,7 @@ impl AcpClientService {
             .block_task()
             .await
             .map_err(protocol_error)?;
-        session.config_options = response.config_options;
+        session.set_config_options(response.config_options);
         let options = session.publish_metadata();
         if let Some(path) = session_storage_path.as_deref() {
             self.session_persistence
@@ -2427,7 +2454,7 @@ impl AcpClientService {
         update_session_from_events(session, &metadata);
         session.models = models;
         if let Some(options) = config_options {
-            session.config_options = options;
+            session.set_config_options(options);
         }
         drain_pending_session_metadata_updates(session, true).await?;
         let options = session.publish_metadata();
@@ -3377,7 +3404,7 @@ fn update_session_config_options(session: &mut AcpRemoteSession, events: &[AcpCl
         return;
     };
 
-    session.config_options = options;
+    session.set_config_options(options);
 }
 
 pub(super) fn protocol_error(error: impl std::fmt::Display) -> OpenBitFunError {
