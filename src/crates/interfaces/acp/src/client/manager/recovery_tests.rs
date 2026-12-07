@@ -3,6 +3,7 @@ use super::*;
 use crate::client::execution::tests::Journal;
 use crate::client::execution::AcpProjectionJournal;
 use crate::client::prompt::tests::Harness;
+use crate::client::session_options::AcpSessionConfigKind;
 use agent_client_protocol::schema::{
     AgentCapabilities, SessionCapabilities, SessionResumeCapabilities,
 };
@@ -220,6 +221,130 @@ impl TestSession {
             )
             .await
     }
+}
+
+#[tokio::test]
+async fn model_config_selection_refreshes_dependent_options() -> OpenBitFunResult<()> {
+    let session = TestSession::new().await?;
+    let mut config_options = json!([
+        {
+            "id": "model", "name": "Model", "category": "model", "type": "select",
+            "currentValue": "model-a", "options": [
+                {"value": "model-a", "name": "Model A"},
+                {"value": "model-b", "name": "Model B"}
+            ]
+        },
+        {
+            "id": "effort", "name": "Reasoning", "category": "thought_level", "type": "select",
+            "currentValue": "high", "options": [
+                {"value": "low", "name": "Low"}, {"value": "high", "name": "High"}
+            ]
+        }
+    ]);
+    let mut saved_options = json!({
+        "currentModelId": "model-a-high",
+        "availableModels": [
+            {"id": "model-a-high", "name": "Model A (high)"},
+            {"id": "model-b-low", "name": "Model B (low)"}
+        ],
+        "configOptions": config_options.clone()
+    });
+    saved_options["configOptions"][0]["currentValue"] = json!("model-b");
+    session
+        .save_history(json!({"acpSessionOptions": saved_options}))
+        .await?;
+    let path = session.root.path();
+    let saved = session
+        .service
+        .observe_session_options("opencode", CHAT, path.to_str(), Some(path))
+        .await?;
+    assert_eq!(saved.current_model_id.as_deref(), Some("model-a-high"));
+
+    let mut agent = session.connect(None).await;
+    let request = SetAcpSessionModelRequest {
+        client_id: "opencode".into(),
+        session_id: CHAT.into(),
+        workspace_id: None,
+        workspace_path: Some(path.display().to_string()),
+        remote_connection_id: None,
+        remote_ssh_host: None,
+        model_id: saved.available_models[1].id.clone(),
+    };
+    let (selected, params) = tokio::join!(
+        session
+            .service
+            .set_session_model(request.clone(), Some(path.into())),
+        async {
+            agent
+                .reply(
+                    "session/new",
+                    json!({"result": {
+                        "sessionId": "original",
+                        "models": {"currentModelId": "model-a-high", "availableModels": [
+                            {"modelId": "model-a-high", "name": "Model A (high)"},
+                            {"modelId": "model-b-low", "name": "Model B (low)"}
+                        ]},
+                        "configOptions": config_options.clone()
+                    }}),
+                )
+                .await;
+            agent
+                .reply("session/set_model", json!({"result": {}}))
+                .await
+        }
+    );
+    assert_eq!(params["modelId"], "model-b-low");
+    let selected = selected?;
+    assert_eq!(selected.current_model_id.as_deref(), Some("model-b-low"));
+    assert!(selected.model_config_id.is_none());
+    let observed = session
+        .service
+        .get_session_options(
+            "opencode",
+            request.workspace_path.clone(),
+            None,
+            Some(path.into()),
+            CHAT.into(),
+        )
+        .await?;
+    assert_eq!(observed.current_model_id.as_deref(), Some("model-b-low"));
+
+    config_options[0]["currentValue"] = json!("model-b");
+    config_options[1]["currentValue"] = json!("low");
+    config_options[1]["options"] = json!([{"value": "low", "name": "Low"}]);
+    let (selected, params) = tokio::join!(
+        session.service.set_session_model(
+            SetAcpSessionModelRequest {
+                model_id: "model-b".into(),
+                ..request
+            },
+            Some(path.into()),
+        ),
+        agent.reply(
+            "session/set_config_option",
+            json!({"result": {"configOptions": config_options}}),
+        )
+    );
+    assert_eq!(params["configId"], "model");
+    assert_eq!(params["value"], "model-b");
+    let selected = selected?;
+    assert_eq!(selected.current_model_id.as_deref(), Some("model-b"));
+    assert_eq!(selected.model_config_id.as_deref(), Some("model"));
+    assert_eq!(
+        selected
+            .available_models
+            .iter()
+            .map(|model| model.id.as_str())
+            .collect::<Vec<_>>(),
+        ["model-a", "model-b"]
+    );
+    assert!(matches!(
+        &selected.config_options[1].kind,
+        AcpSessionConfigKind::Select { current_value, options }
+            if current_value == "low"
+                && options.iter().map(|option| option.value.as_str()).collect::<Vec<_>>() == ["low"]
+    ));
+    Ok(())
 }
 
 #[tokio::test]

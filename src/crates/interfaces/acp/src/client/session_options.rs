@@ -173,12 +173,29 @@ pub(super) fn session_options_from_state(
     models: Option<&SessionModelState>,
     config_options: &[SessionConfigOption],
     context_usage: Option<&AcpSessionContextUsage>,
+    prefer_legacy_models: bool,
 ) -> AcpSessionOptions {
     let context_usage = context_usage.cloned();
     let session_config_options = config_options
         .iter()
         .filter_map(session_config_option_from_protocol)
         .collect();
+    if let Some(option) = model_config_option(config_options).filter(|option| {
+        (!prefer_legacy_models
+            && matches!(option.category, Some(SessionConfigOptionCategory::Model)))
+            || models.is_none_or(|models| models.available_models.is_empty())
+    }) {
+        let (current_model_id, available_models) = select_model_values(option);
+        return AcpSessionOptions {
+            current_model_id,
+            available_models,
+            model_config_id: Some(option.id.to_string()),
+            config_options: session_config_options,
+            context_usage,
+            ..Default::default()
+        };
+    }
+
     if let Some(models) = models.filter(|models| !models.available_models.is_empty()) {
         return AcpSessionOptions {
             current_model_id: Some(models.current_model_id.to_string()),
@@ -188,18 +205,6 @@ pub(super) fn session_options_from_state(
                 .map(model_option_from_model_info)
                 .collect(),
             model_config_id: None,
-            config_options: session_config_options,
-            context_usage,
-            ..Default::default()
-        };
-    }
-
-    if let Some(option) = model_config_option(config_options) {
-        let (current_model_id, available_models) = select_model_values(option);
-        return AcpSessionOptions {
-            current_model_id,
-            available_models,
-            model_config_id: Some(option.id.to_string()),
             config_options: session_config_options,
             context_usage,
             ..Default::default()
@@ -402,7 +407,7 @@ mod tests {
     fn converts_native_model_state() {
         let state = SessionModelState::new("gpt-5.4", vec![ModelInfo::new("gpt-5.4", "GPT 5.4")]);
 
-        let options = session_options_from_state(Some(&state), &[], None);
+        let options = session_options_from_state(Some(&state), &[], None, false);
 
         assert_eq!(options.current_model_id.as_deref(), Some("gpt-5.4"));
         assert_eq!(options.available_models.len(), 1);
@@ -417,7 +422,7 @@ mod tests {
             vec![ModelInfo::new("openai/gpt-5.4", "GPT 5.4")],
         );
 
-        let options = session_options_from_state(Some(&state), &[], None);
+        let options = session_options_from_state(Some(&state), &[], None, false);
 
         assert_eq!(
             options.available_models[0].provider_name.as_deref(),
@@ -426,7 +431,7 @@ mod tests {
     }
 
     #[test]
-    fn converts_model_config_option_fallback() {
+    fn converts_model_config_option() {
         let config = SessionConfigOption::select(
             "model",
             "Model",
@@ -438,7 +443,7 @@ mod tests {
         )
         .category(SessionConfigOptionCategory::Model);
 
-        let options = session_options_from_state(None, &[config], None);
+        let options = session_options_from_state(None, &[config], None, false);
 
         assert_eq!(options.current_model_id.as_deref(), Some("fast"));
         assert_eq!(options.model_config_id.as_deref(), Some("model"));
@@ -462,7 +467,7 @@ mod tests {
         )
         .category(SessionConfigOptionCategory::Model);
 
-        let options = session_options_from_state(None, &[config], None);
+        let options = session_options_from_state(None, &[config], None, false);
 
         assert_eq!(
             options.available_models[0].provider_name.as_deref(),
@@ -491,7 +496,7 @@ mod tests {
         )
         .category(SessionConfigOptionCategory::Model);
 
-        let options = session_options_from_state(None, &[config], None);
+        let options = session_options_from_state(None, &[config], None, false);
 
         assert_eq!(
             options.available_models[0].provider_name.as_deref(),
@@ -508,7 +513,7 @@ mod tests {
             cost: Some(agent_client_protocol::schema::Cost::new(0.12, "USD")),
         };
 
-        let options = session_options_from_state(Some(&state), &[], Some(&usage));
+        let options = session_options_from_state(Some(&state), &[], Some(&usage), false);
 
         let context_usage = options.context_usage.expect("context usage");
         assert_eq!(context_usage.used, 42_000);
@@ -536,7 +541,7 @@ mod tests {
         .description("1.5x speed, increased usage");
         let boolean = SessionConfigOption::boolean("web-search", "Web search", true);
 
-        let options = session_options_from_state(None, &[select, boolean], None);
+        let options = session_options_from_state(None, &[select, boolean], None, false);
 
         assert_eq!(options.config_options.len(), 2);
         assert_eq!(options.config_options[0].id, "fast-mode");
