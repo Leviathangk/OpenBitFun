@@ -5824,6 +5824,7 @@ dependencies = [
  "futures",
  "hex",
  "image 0.25.10",
+ "imagesize",
  "keyring-core",
  "libc",
  "log",

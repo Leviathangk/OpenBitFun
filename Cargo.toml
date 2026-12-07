@@ -140,6 +140,7 @@ base64 = "0.22"
 # Keep macOS Tauri's dispatch2/bitflags expansion on the known-good bitflags release.
 bitflags = "=2.11.1"
 image = { version = "0.25", default-features = false }
+imagesize = { version = "0.14", default-features = false }
 md5 = "0.7"
 dashmap = "6"
 indexmap = "2"

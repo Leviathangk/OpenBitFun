@@ -688,16 +688,6 @@ fn wire_model(client: &AIClient, body: &mut serde_json::Value) -> String {
     }
 }
 
-#[cfg(feature = "vision-input")]
-pub(crate) fn image_budget_request_options(
-    client: &AIClient,
-    extra: Option<serde_json::Value>,
-) -> Result<serde_json::Value> {
-    let mut body = gemini_request::try_build_request_body(client, None, vec![], None, extra)?;
-    body["model"] = serde_json::Value::String(wire_model(client, &mut body));
-    Ok(body)
-}
-
 pub(crate) async fn send_stream(
     client: &AIClient,
     messages: Vec<Message>,

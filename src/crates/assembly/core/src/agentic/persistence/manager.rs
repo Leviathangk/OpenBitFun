@@ -1088,6 +1088,7 @@ impl PersistenceManager {
             MessageContent::Multimodal { images, .. } => {
                 for image in images.iter_mut() {
                     if image.data_url.as_ref().is_some_and(|v| !v.is_empty()) {
+                        let dimensions = Message::user_image_dimensions(image);
                         image.data_url = None;
 
                         let mut metadata = image
@@ -1098,6 +1099,10 @@ impl PersistenceManager {
                             metadata = serde_json::json!({ "raw_metadata": metadata });
                         }
                         if let Some(obj) = metadata.as_object_mut() {
+                            if let Some((width, height)) = dimensions {
+                                obj.insert("width".into(), width.into());
+                                obj.insert("height".into(), height.into());
+                            }
                             obj.insert("has_data_url".to_string(), serde_json::json!(true));
                         }
                         image.metadata = Some(metadata);
@@ -1110,8 +1115,18 @@ impl PersistenceManager {
                 ..
             } => {
                 Self::redact_data_url_in_json(result);
-                if image_attachments.is_some() {
-                    *image_attachments = None;
+                if let Some(images) = image_attachments.take() {
+                    if !sanitized.metadata.tool_image_references.is_empty() {
+                        sanitized.metadata.tool_image_dimensions = images
+                            .iter()
+                            .map(|image| {
+                                openbitfun_ai_adapters::vision_tokens::inline_image_dimensions(
+                                    &image.mime_type,
+                                    &image.data_base64,
+                                )
+                            })
+                            .collect();
+                    }
                 }
             }
             _ => {}
@@ -9572,6 +9587,7 @@ mod image_persistence_tests {
             panic!("image message")
         };
         assert!(images[0].data_url.is_none());
+        assert_eq!(Message::user_image_dimensions(&images[0]), Some((8, 6)));
         assert!(images[0].metadata.as_ref().unwrap()["has_data_url"]
             .as_bool()
             .unwrap());

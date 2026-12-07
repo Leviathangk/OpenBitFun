@@ -69,6 +69,9 @@ pub struct MessageMetadata {
     /// Runtime snapshots of tool output pixels, retained when inline bytes are redacted on disk.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tool_image_references: Vec<String>,
+    /// Pixel dimensions in snapshot reference order after inline bytes are redacted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tool_image_dimensions: Vec<Option<(u32, u32)>>,
     /// Anthropic extended thinking signature (for passing back in multi-turn conversations)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thinking_signature: Option<String>,
@@ -738,7 +741,7 @@ impl Message {
         tokens
     }
 
-    fn user_image_dimensions(image: &ImageContextData) -> Option<(u32, u32)> {
+    pub(crate) fn user_image_dimensions(image: &ImageContextData) -> Option<(u32, u32)> {
         if let Some(size) = image
             .data_url
             .as_deref()
@@ -772,9 +775,18 @@ impl Message {
             MessageContent::ToolResult {
                 image_attachments: Some(images),
                 ..
-            } => images
+            } if !images.is_empty() => images
                 .iter()
                 .map(|image| inline_image_dimensions(&image.mime_type, &image.data_base64))
+                .fold(text_tokens, add_image),
+            MessageContent::ToolResult { .. } => (0..self.metadata.tool_image_references.len())
+                .map(|i| {
+                    self.metadata
+                        .tool_image_dimensions
+                        .get(i)
+                        .copied()
+                        .flatten()
+                })
                 .fold(text_tokens, add_image),
             _ => text_tokens,
         }

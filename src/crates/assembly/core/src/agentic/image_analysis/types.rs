@@ -1,5 +1,6 @@
 //! Image analysis related type definitions
 
+use openbitfun_core_types::tool_image_attachment::{MAX_IMAGE_BASE64_BYTES, MAX_IMAGE_EDGE};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -108,9 +109,9 @@ pub struct ImageLimits {
 impl Default for ImageLimits {
     fn default() -> Self {
         Self {
-            max_size: 20 * 1024 * 1024, // 20MB
-            max_width: 2048,
-            max_height: 2048,
+            max_size: MAX_IMAGE_BASE64_BYTES / 4 * 3,
+            max_width: MAX_IMAGE_EDGE,
+            max_height: MAX_IMAGE_EDGE,
             max_images_per_request: usize::MAX,
         }
     }
@@ -120,22 +121,10 @@ impl ImageLimits {
     /// Get limits based on model provider
     pub fn for_provider(provider: &str) -> Self {
         match provider.to_lowercase().as_str() {
-            "openai" | "response" | "responses" | "nvidia" | "openrouter" => Self {
-                max_size: 20 * 1024 * 1024, // 20MB
-                max_width: 2048,
-                max_height: 2048,
-                max_images_per_request: usize::MAX,
-            },
             "anthropic" => Self {
-                max_size: 5 * 1024 * 1024, // 5MB
+                max_size: 3_700_000, // Leave room for base64 within the provider limit.
                 max_width: 1568,
-                max_height: 2390,
-                max_images_per_request: usize::MAX,
-            },
-            "google" | "gemini" => Self {
-                max_size: 10 * 1024 * 1024, // 10MB
-                max_width: 4096,
-                max_height: 4096,
+                max_height: MAX_IMAGE_EDGE,
                 max_images_per_request: usize::MAX,
             },
             _ => Self::default(),
