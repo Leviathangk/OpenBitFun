@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   configureDesktopWebFontProfile,
+  configureWindowsCrtLinkage,
   configureWindowsSigning,
   prepareMacOSFlashgrepForSigning,
   prepareTauriConfig,
@@ -23,6 +24,21 @@ import {
 const FAILED_BUILD = { status: 1 };
 const DMG_ARGS = ['--target', 'x86_64-apple-darwin', '--bundles', 'app,dmg'];
 const ROOT = join(import.meta.dirname, '..');
+
+test('Windows desktop builds link the MSVC runtime statically', () => {
+  const windowsEnv = { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C debuginfo=0' };
+  configureWindowsCrtLinkage(['--target', 'x86_64-pc-windows-msvc'], { env: windowsEnv, platform: 'darwin' });
+  assert.match(windowsEnv.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, /-C debuginfo=0/);
+  assert.match(windowsEnv.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, /target-feature=\+crt-static/);
+
+  const existingFeatureEnv = { CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+sse2' };
+  configureWindowsCrtLinkage(['--target=x86_64-pc-windows-msvc'], { env: existingFeatureEnv, platform: 'darwin' });
+  assert.match(existingFeatureEnv.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, /target-feature=\+sse2,\+crt-static/);
+
+  const linuxEnv = {};
+  configureWindowsCrtLinkage(['--target', 'x86_64-unknown-linux-gnu'], { env: linuxEnv, platform: 'linux' });
+  assert.equal(linuxEnv.CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS, undefined);
+});
 
 test('Windows installer stages generated Tauri resources beside the signed executable', (t) => {
   const root = mkdtempSync(join(tmpdir(), 'openbitfun-windows-payload-'));

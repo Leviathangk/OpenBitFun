@@ -42,6 +42,7 @@ async function main() {
   const { productConfig, forwardArgs: forward } = extractProductConfigArg(tauriBuildArgsFromArgv());
   const bundleOnly = forward.includes('--bundle-only');
   if (bundleOnly) forward.splice(forward.indexOf('--bundle-only'), 1);
+  configureWindowsCrtLinkage(forward);
   const resolution = resolveProductDefinition({ rootDir: ROOT, productConfig, member: 'desktop' });
   Object.assign(process.env, productBuildEnvironment(resolution));
   console.log(`[product] ${resolution.assembly.member} ${resolution.assembly.assemblyDigest}`);
@@ -143,6 +144,29 @@ export function requestsMacosBundle(args, platform = process.platform) {
   if (args.includes('--no-bundle')) return false;
   const target = optionValue(args, '--target');
   return target ? target.endsWith('-apple-darwin') : platform === 'darwin';
+}
+
+export function configureWindowsCrtLinkage(args, runtime = {}) {
+  const env = runtime.env ?? process.env;
+  const platform = runtime.platform ?? process.platform;
+  const target = optionValue(args, '--target');
+  const isWindowsMsvc = target
+    ? target.endsWith('-pc-windows-msvc')
+    : platform === 'win32';
+  if (!isWindowsMsvc) return;
+
+  // Match the Windows CLI package contract so a clean Windows installation
+  // does not need a separately installed Visual C++ Redistributable.
+  const targetName = (target ?? 'x86_64-pc-windows-msvc').replace(/-/g, '_').toUpperCase();
+  const key = `CARGO_TARGET_${targetName}_RUSTFLAGS`;
+  const rustflags = (env[key] || '').split(/\s+/).filter(Boolean);
+  if (rustflags.some((flag) => flag.includes('target-feature=') && flag.includes('+crt-static'))) return;
+  const featureFlag = rustflags.findIndex((flag) => flag.startsWith('target-feature='));
+  const compactFeatureFlag = rustflags.findIndex((flag) => flag.startsWith('-Ctarget-feature='));
+  if (featureFlag >= 0) rustflags[featureFlag] = `${rustflags[featureFlag]},+crt-static`;
+  else if (compactFeatureFlag >= 0) rustflags[compactFeatureFlag] = `${rustflags[compactFeatureFlag]},+crt-static`;
+  else rustflags.push('-C', 'target-feature=+crt-static');
+  env[key] = rustflags.join(' ');
 }
 
 function rustHostTargetTriple() {
