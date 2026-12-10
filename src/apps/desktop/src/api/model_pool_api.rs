@@ -123,9 +123,9 @@ pub async fn get_session_model_target(
         request.include_internal,
     )
     .await?;
-    Ok(openbitfun_core::agentic::session::session_model_target(
-        session,
-    ))
+    openbitfun_core::agentic::session::read_session_model_target(session)
+        .await
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]

@@ -61,29 +61,27 @@ impl ExecutionEngine {
                 )
             })?;
         let (model_id, pool_budget) =
-            if session.config.model_binding_policy == SessionModelBindingPolicy::Pool {
-                let pool_id = session.config.model_pool_id.as_deref().ok_or_else(|| {
-                    OpenBitFunError::validation("Pool session has no pool selection")
-                })?;
+            if let openbitfun_core_types::model_pool::ModelSelection::Pool { pool_id } =
+                crate::agentic::session::session_model_selection(session, Some(&ai_config))?
+            {
                 // preview does not reserve a member or advance the pool cursor.
                 let (id, _) = self
                     .model_pools
                     .preview(
                         &session.session_id,
                         session.config.model_pool_selection_revision,
-                        pool_id,
+                        &pool_id,
                         session.config.enable_tools,
                         ImageInputRequirement::None,
                     )
                     .await?;
-                (id, Some(self.model_pools.context_budget(pool_id).await?))
+                (id, Some(self.model_pools.context_budget(&pool_id).await?))
             } else {
                 let (id, _) = self
-                    .resolve_model_id_for_turn(
+                    .session_manager
+                    .resolve_session_model_binding(
                         session,
-                        &session.agent_type,
-                        Some(&workspace),
-                        inputs.turn_index,
+                        &ai_config,
                         None,
                         None,
                         ImageInputRequirement::None,

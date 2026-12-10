@@ -17,6 +17,279 @@ use openbitfun_core_types::model_pool::ModelSelection;
 use openbitfun_runtime_ports::{DelegationPolicy, PermissionRuntimeCeiling, SubagentContextMode};
 use std::collections::HashMap;
 
+async fn pool_config(
+    root: &std::path::Path,
+) -> std::sync::Arc<crate::service::config::ConfigService> {
+    use crate::infrastructure::PathManager;
+    use crate::service::config::{manager::ConfigManagerSettings, ConfigService};
+    use serde_json::json;
+    use std::sync::Arc;
+
+    let service = ConfigService::with_settings(ConfigManagerSettings {
+        path_manager: Some(Arc::new(PathManager::with_user_root_for_tests(
+            root.to_owned(),
+        ))),
+        auto_save: true,
+        backup_count: 0,
+    })
+    .await
+    .unwrap();
+    let mut ai: AIConfig = service.get_config(Some("ai")).await.unwrap();
+    ai.models = ["fixed", "member"]
+        .into_iter()
+        .map(|id| AIModelConfig {
+            id: id.into(),
+            name: id.into(),
+            provider: "openai".into(),
+            capabilities: vec![
+                crate::service::config::types::ModelCapability::TextChat,
+                crate::service::config::types::ModelCapability::FunctionCalling,
+            ],
+            base_url: "http://127.0.0.1:1/v1".into(),
+            api_key: "test-key".into(),
+            model_name: id.into(),
+            enabled: true,
+            ..Default::default()
+        })
+        .collect();
+    ai.default_models.primary = Some("fixed".into());
+    ai.task_models.session_title = crate::service::config::types::TaskModelSelection::Inherit;
+    ai.model_pools.pools =
+        vec![json!({"id":"pool","name":"Pool","strategy":"ordered","member_model_ids":["member"]})];
+    ai.set_model_selections(AgentModelSelections {
+        mode: ModelSelection::Pool {
+            pool_id: "pool".into(),
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    service.set_config("ai", ai).await.unwrap();
+    Arc::new(service)
+}
+
+#[tokio::test]
+async fn pool_default_keeps_fixed_model_for_remote_submission() {
+    use super::super::{DialogSubmissionPolicy, DialogTriggerSource};
+    use crate::agentic::session::INTERRUPTED_TURN_RESOLVED_MODEL_ID_METADATA_KEY;
+    use crate::service::config::global::TEST_CONFIG_SERVICE;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let record =
+        crate::service::workspace::legacy_compat::register_local_fixture_blocking(workspace.path());
+    let (coordinator, manager) = test_coordinator();
+    let session = manager
+        .create_session(
+            "Fixed model".into(),
+            "Standard".into(),
+            SessionConfig {
+                workspace_id: Some(record.id),
+                workspace_path: Some(workspace.path().to_string_lossy().into()),
+                model_id: Some("fixed".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    let config_dir = tempfile::tempdir().unwrap();
+    TEST_CONFIG_SERVICE
+        .scope(pool_config(config_dir.path()).await, async {
+            coordinator
+                .start_dialog_turn(
+                    session.session_id.clone(),
+                    "hello".into(),
+                    None,
+                    Some("remote-turn".into()),
+                    "Standard".into(),
+                    session.config.workspace_path.clone(),
+                    None,
+                    None,
+                    DialogSubmissionPolicy::for_source(DialogTriggerSource::RemoteRelay),
+                    None,
+                )
+                .await
+                .expect(
+                    "remote submission must admit the host's fixed selection under a pool default",
+                );
+            let selected = manager
+                .with_transient_session_turns(&session.session_id, |turns| {
+                    turns[0].user_message.metadata.as_ref().unwrap()
+                        [INTERRUPTED_TURN_RESOLVED_MODEL_ID_METADATA_KEY]
+                        .clone()
+                })
+                .unwrap();
+            assert_eq!(selected, "fixed");
+            let _ = coordinator
+                .cancel_dialog_turn(&session.session_id, "remote-turn")
+                .await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn legacy_model_selection_projects_then_persists_pool_on_first_use() {
+    use super::super::test_support::test_persistent_coordinator;
+    use crate::agentic::core::Session;
+    use crate::agentic::image_analysis::image_processing::ImageInputRequirement;
+    use crate::agentic::session::read_session_model_target;
+    use crate::service::config::global::TEST_CONFIG_SERVICE;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let record =
+        crate::service::workspace::legacy_compat::register_local_fixture_blocking(workspace.path());
+    let (coordinator, manager) = test_persistent_coordinator();
+    let config_dir = tempfile::tempdir().unwrap();
+    let service = pool_config(config_dir.path()).await;
+    TEST_CONFIG_SERVICE
+        .scope(service.clone(), async {
+            let session = manager
+                .create_session(
+                    "Legacy".into(),
+                    "Standard".into(),
+                    SessionConfig {
+                        workspace_id: Some(record.id),
+                        workspace_path: Some(workspace.path().to_string_lossy().into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            let storage = manager
+                .effective_session_storage_path(&session.session_id)
+                .await
+                .unwrap();
+            let persistence = manager.persistence_manager();
+            let read_header = || persistence.load_session_header(&storage, &session.session_id);
+            let header: Session = read_header().await.unwrap();
+            assert!(header.config.model_id.is_none());
+            let target = read_session_model_target(header).await.unwrap();
+            assert_eq!(
+                target.selection,
+                ModelSelection::Pool {
+                    pool_id: "pool".into()
+                }
+            );
+            assert!(read_header().await.unwrap().config.model_pool_id.is_none());
+            manager.evict_loaded_session_for_test(&session.session_id);
+            // Exercise the same cold restore + admission used by the desktop host.
+            coordinator
+                .start_dialog_turn(
+                    session.session_id.clone(),
+                    "hello".into(),
+                    None,
+                    Some("legacy-turn".into()),
+                    "Standard".into(),
+                    session.config.workspace_path.clone(),
+                    None,
+                    None,
+                    super::super::DialogSubmissionPolicy::for_source(
+                        super::super::DialogTriggerSource::DesktopUi,
+                    ),
+                    None,
+                )
+                .await
+                .unwrap();
+            let turn = persistence
+                .load_dialog_turn(&storage, &session.session_id, 0)
+                .await
+                .unwrap()
+                .unwrap();
+            let metadata = turn.user_message.metadata.unwrap();
+            assert_eq!(
+                metadata[crate::agentic::execution::model_pool::POOL_CONTEXT_KEY],
+                "pool"
+            );
+            assert_eq!(
+                metadata[crate::agentic::session::INTERRUPTED_TURN_RESOLVED_MODEL_ID_METADATA_KEY],
+                "member"
+            );
+            let _ = coordinator
+                .cancel_dialog_turn(&session.session_id, "legacy-turn")
+                .await;
+            let bound = manager.get_session(&session.session_id).unwrap();
+            assert_eq!(
+                bound.config.model_binding_policy,
+                SessionModelBindingPolicy::Pool
+            );
+            assert!(bound.config.model_id.is_none());
+            assert_eq!(bound.config.model_pool_selection_revision, 1);
+            assert_eq!(
+                read_header().await.unwrap().config.model_pool_id.as_deref(),
+                Some("pool")
+            );
+
+            service
+                .set_config(
+                    "ai.agent_model_selections.mode",
+                    serde_json::json!({"kind":"model","model_ref":"fixed"}),
+                )
+                .await
+                .unwrap();
+            manager.evict_loaded_session_for_test(&session.session_id);
+            let restored = manager
+                .restore_session_from_storage_path(&storage, &session.session_id)
+                .await
+                .unwrap();
+            let bound = manager.bind_legacy_model_for_turn(restored).await.unwrap();
+            assert_eq!(bound.config.model_pool_selection_revision, 1);
+            let (member, fingerprint) = coordinator
+                .execution_engine
+                .resolve_model_id_for_turn(&bound, 0, None, None, ImageInputRequirement::None)
+                .await
+                .unwrap();
+            assert_eq!(member, "member");
+            let ai = service.get_effective_ai_config().await.unwrap();
+            let factory = crate::infrastructure::ai::AIClientFactory::new_for_test(service.clone());
+            let expected = factory.get_client_by_id("member").await.unwrap();
+            let title_client = manager
+                .session_title_client(&bound, &ai, None, &factory)
+                .await
+                .unwrap();
+            assert!(std::sync::Arc::ptr_eq(&title_client, &expected));
+
+            let fixed = manager
+                .update_session_model_target(
+                    &session.session_id,
+                    &ModelSelection::Model {
+                        model_ref: "fixed".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let title_client = manager
+                .session_title_client(&fixed, &ai, Some((&member, &fingerprint)), &factory)
+                .await
+                .unwrap();
+            assert!(std::sync::Arc::ptr_eq(&title_client, &expected));
+            assert!(manager
+                .bind_legacy_model_for_turn(session.clone())
+                .await
+                .is_err());
+            assert_eq!(
+                read_header().await.unwrap().config.model_id.as_deref(),
+                Some("fixed")
+            );
+            service
+                .set_config(
+                    "ai.agent_model_selections.mode",
+                    serde_json::json!({"kind":"pool","pool_id":"pool"}),
+                )
+                .await
+                .unwrap();
+            manager.evict_loaded_session_for_test(&session.session_id);
+            let restored = manager
+                .restore_session_from_storage_path(&storage, &session.session_id)
+                .await
+                .unwrap();
+            let (id, _) = coordinator
+                .execution_engine
+                .resolve_model_id_for_turn(&restored, 1, None, None, ImageInputRequirement::None)
+                .await
+                .unwrap();
+            assert_eq!(id, "fixed");
+        })
+        .await;
+}
+
 #[test]
 fn external_command_delegation_uses_the_resolved_primary_binding() {
     let source = include_str!("../../coordinator.rs").replace("\r\n", "\n");

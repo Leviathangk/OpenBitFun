@@ -3,7 +3,11 @@
 //! Responsible for session CRUD, lifecycle management, and resource association
 
 mod context_estimate;
+mod model_selection;
 pub(crate) use context_estimate::ContextEstimateInputs;
+use model_selection::effective_session_model_selector;
+pub(crate) use model_selection::session_model_selection;
+pub use model_selection::{read_session_model_target, session_model_target};
 
 use crate::agentic::agents::get_agent_registry;
 use crate::agentic::context_normalization::normalize_incomplete_tool_calls;
@@ -59,6 +63,7 @@ use crate::util::sanitize_plain_model_output;
 use crate::util::timing::elapsed_ms_u64;
 use dashmap::{mapref::entry::Entry, DashMap};
 use log::{debug, error, info, warn};
+use openbitfun_core_types::model_pool::{ModelSelection, SessionModelTarget};
 use openbitfun_core_types::SessionExecutionTarget;
 pub use openbitfun_runtime_ports::SessionViewRestoreTiming;
 use openbitfun_runtime_ports::{
@@ -246,51 +251,11 @@ fn session_model_allows_fallback(binding_policy: SessionModelBindingPolicy) -> b
     binding_policy == SessionModelBindingPolicy::Mutable
 }
 
-/// Project the same authoritative selection for runtime and persisted headers.
-pub fn session_model_target(
-    session: Session,
-) -> openbitfun_core_types::model_pool::SessionModelTarget {
-    use openbitfun_core_types::model_pool::{ModelSelection, SessionModelTarget};
-    let selection = if let Some(pool_id) = session.config.model_pool_id {
-        ModelSelection::Pool { pool_id }
-    } else {
-        ModelSelection::Model {
-            model_ref: session.config.model_id.unwrap_or_else(|| "primary".into()),
-        }
-    };
-    SessionModelTarget {
-        session_id: session.session_id,
-        selection,
-        reasoning_preset: session.config.reasoning_preset,
-        binding: session.config.model_pool_binding,
-    }
-}
-
-fn effective_session_model_selector(
-    ai_config: &crate::service::config::types::AIConfig,
-    session: &Session,
-) -> String {
-    session
-        .config
-        .model_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-        .map(str::to_owned)
-        .unwrap_or_else(|| {
-            if session.kind == SessionKind::Subagent {
-                "primary".into()
-            } else {
-                ai_config.mode_model_reference().unwrap_or_default()
-            }
-        })
-}
-
 fn concrete_model_for_session_selection<'a>(
     ai_config: &'a crate::service::config::types::AIConfig,
     session: &Session,
 ) -> Option<&'a crate::service::config::types::AIModelConfig> {
-    let configured_model_id = effective_session_model_selector(ai_config, session);
+    let configured_model_id = effective_session_model_selector(ai_config, session)?;
 
     let resolved_model_id = if matches!(
         session.config.model_binding_policy,
@@ -378,6 +343,7 @@ enum SessionResourceCleanupPolicy {
 
 /// Session manager
 pub struct SessionManager {
+    pub(crate) model_pools: Arc<crate::agentic::execution::model_pool::ModelPoolRuntime>,
     /// Active sessions in memory
     sessions: Arc<DashMap<String, Session>>,
 
@@ -876,7 +842,7 @@ impl SessionManager {
     ) -> Option<usize> {
         Self::context_window_for_model_selection(
             ai_config,
-            &effective_session_model_selector(ai_config, session),
+            &effective_session_model_selector(ai_config, session)?,
         )
     }
 
@@ -2093,6 +2059,7 @@ impl SessionManager {
         ));
 
         let manager = Self {
+            model_pools: Default::default(),
             sessions: Arc::new(DashMap::new()),
             active_turn_permission_modes: Arc::new(DashMap::new()),
             transient_session_ids: Arc::new(DashMap::new()),
@@ -2627,6 +2594,7 @@ impl SessionManager {
         let persistence_manager = self.persistence_manager.clone();
         let memory_database = self.memory_database.clone();
         let manager_config = self.config.clone();
+        let model_pools = self.model_pools.clone();
 
         tokio::spawn(async move {
             let Some(mut receiver) = subscribe_config_updates() else {
@@ -2640,6 +2608,7 @@ impl SessionManager {
             // We can't move `self` into a 'static task, so we recreate the
             // surface area we need from the cloned shared fields above.
             let manager = Self {
+                model_pools,
                 sessions,
                 active_turn_permission_modes,
                 transient_session_ids,
@@ -10562,6 +10531,7 @@ impl SessionManager {
         session_id: &str,
         user_message: &str,
         max_length: usize,
+        admitted: Option<(&str, &str)>,
     ) -> OpenBitFunResult<Option<String>> {
         use crate::util::types::Message;
 
@@ -10628,68 +10598,9 @@ impl SessionManager {
             .ok_or_else(|| {
                 OpenBitFunError::AIClient("Failed to load AI configuration".to_string())
             })?;
-        let ai_client = match &ai_config.task_models.session_title {
-            crate::service::config::types::TaskModelSelection::Fixed { model_id } => {
-                ai_client_factory.get_client_resolved(model_id).await
-            }
-            crate::service::config::types::TaskModelSelection::Inherit => {
-                let session = self.get_session(session_id).ok_or_else(|| {
-                    OpenBitFunError::NotFound(format!("Session not found: {session_id}"))
-                })?;
-                let explicit_model_id = session
-                    .config
-                    .model_id
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|model_id| !model_id.is_empty());
-                let fallback_model_id = if explicit_model_id.is_none() {
-                    let workspace = session.config.workspace_id.as_deref();
-                    Some(
-                        get_agent_registry()
-                            .get_model_id_for_agent(&session.agent_type, workspace)
-                            .await
-                            .map_err(|error| {
-                                OpenBitFunError::AIClient(format!(
-                                    "Failed to resolve session Agent model: {error}"
-                                ))
-                            })?,
-                    )
-                } else {
-                    None
-                };
-                let configured_model_id = explicit_model_id
-                    .or(fallback_model_id.as_deref())
-                    .unwrap_or("primary");
-                let selector = configured_model_id;
-                let resolved_model_id =
-                    ai_config.resolve_model_selection(selector).ok_or_else(|| {
-                        OpenBitFunError::AIClient(format!(
-                            "Failed to resolve inherited session model: {selector}"
-                        ))
-                    })?;
-                if matches!(
-                    session.config.model_binding_policy,
-                    SessionModelBindingPolicy::ApprovedImmutable
-                ) {
-                    let fingerprint = session
-                        .config
-                        .model_binding_fingerprint
-                        .as_deref()
-                        .ok_or_else(|| {
-                            OpenBitFunError::AIClient(
-                                "Inherited immutable session model has no approved fingerprint"
-                                    .to_string(),
-                            )
-                        })?;
-                    ai_client_factory
-                        .get_client_by_approved_binding(&resolved_model_id, fingerprint)
-                        .await
-                } else {
-                    ai_client_factory.get_client_by_id(&resolved_model_id).await
-                }
-            }
-        }
-        .map_err(|e| OpenBitFunError::AIClient(format!("Failed to get AI client: {}", e)))?;
+        let ai_client = self
+            .session_title_client(&title_session, &ai_config, admitted, &ai_client_factory)
+            .await?;
 
         let response = ai_client
             .send_message(messages, None)
@@ -10719,11 +10630,23 @@ impl SessionManager {
         max_length: Option<usize>,
         allow_ai: bool,
     ) -> ResolvedSessionTitle {
+        self.resolve_session_title_for_turn(session_id, user_message, max_length, allow_ai, None)
+            .await
+    }
+
+    pub(crate) async fn resolve_session_title_for_turn(
+        &self,
+        session_id: &str,
+        user_message: &str,
+        max_length: Option<usize>,
+        allow_ai: bool,
+        admitted: Option<(&str, &str)>,
+    ) -> ResolvedSessionTitle {
         let max_length = max_length.unwrap_or(20).max(1);
 
         if allow_ai {
             match self
-                .try_generate_session_title_with_ai(session_id, user_message, max_length)
+                .try_generate_session_title_with_ai(session_id, user_message, max_length, admitted)
                 .await
             {
                 Ok(Some(title)) => {

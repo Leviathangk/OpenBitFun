@@ -354,6 +354,30 @@ impl ModelPoolRuntime {
             .collect())
     }
 
+    pub(crate) async fn preview_session_pool(
+        &self,
+        session: &crate::agentic::core::Session,
+        pool_id: &str,
+        image_requirement: ImageInputRequirement,
+    ) -> OpenBitFunResult<(String, String)> {
+        if let Some(binding) = session.config.model_pool_binding.clone() {
+            self.restore_binding(
+                &session.session_id,
+                session.config.model_pool_selection_revision,
+                binding,
+            )
+            .await?;
+        }
+        self.preview(
+            &session.session_id,
+            session.config.model_pool_selection_revision,
+            pool_id,
+            session.config.enable_tools,
+            image_requirement,
+        )
+        .await
+    }
+
     /// Preview is read-only: admission/UI reads never advance the shared cursor.
     pub(crate) async fn preview(
         &self,

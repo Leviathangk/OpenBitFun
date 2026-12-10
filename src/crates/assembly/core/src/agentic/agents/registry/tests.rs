@@ -518,10 +518,10 @@ async fn builtin_subagent_model_fallbacks_use_fast_except_memory_phase2() {
         );
         assert_eq!(
             registry
-                .get_model_id_for_agent(agent_type, None)
-                .await
-                .unwrap(),
-            "fast"
+                .model_preference_for_agent(agent_type, None)
+                .unwrap()
+                .as_deref(),
+            Some("fast")
         );
     }
     assert_eq!(
@@ -530,10 +530,10 @@ async fn builtin_subagent_model_fallbacks_use_fast_except_memory_phase2() {
     );
     assert_eq!(
         registry
-            .get_model_id_for_agent("MemoryPhase2", None)
-            .await
-            .unwrap(),
-        "primary"
+            .model_preference_for_agent("MemoryPhase2", None)
+            .unwrap()
+            .as_deref(),
+        Some("primary")
     );
 }
 
@@ -1787,10 +1787,10 @@ async fn external_routes_use_the_same_workspace_id_for_all_operations() {
     assert_eq!(routed_entry.agent.id(), runtime_key);
     assert_eq!(
         registry
-            .get_model_id_for_agent("canonical-profile", Some(&workspace_alias))
-            .await
-            .expect("external logical id should resolve a model fallback"),
-        default_model_id_for_builtin_agent("canonical-profile").to_string()
+            .model_preference_for_agent("canonical-profile", Some(&workspace_alias))
+            .expect("external logical id should resolve a model fallback")
+            .as_deref(),
+        Some(default_model_id_for_builtin_agent("canonical-profile"))
     );
     assert!(registry
         .get_modes_info_for_workspace(Some(&workspace_alias), true)

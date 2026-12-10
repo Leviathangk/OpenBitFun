@@ -2985,7 +2985,21 @@ impl PersistenceManager {
                 .filter(|host| host != LOCAL_WORKSPACE_SSH_HOST && host != "_unresolved");
         }
         crate::agentic::workspace::normalize_session_workspace(&mut config).await?;
-        if config.model_id.is_none() && !metadata.model_name.is_empty() {
+        // Native metadata used "default" as a display label for an unbound session.
+        // Old metadata-only records can still supply an actual model selection.
+        let native_default_label = metadata.model_name == "default"
+            && !metadata.agent_type.starts_with("acp:")
+            && !metadata
+                .custom_metadata
+                .as_ref()
+                .and_then(|custom| custom.get(openbitfun_core_types::SESSION_PROVIDER_METADATA_KEY))
+                .and_then(serde_json::Value::as_str)
+                .is_some_and(|provider| !provider.is_empty());
+        if config.model_id.is_none()
+            && config.model_pool_id.is_none()
+            && !metadata.model_name.is_empty()
+            && !native_default_label
+        {
             config.model_id = Some(metadata.model_name.clone());
         }
         if let Some(model_id) = config.model_id.as_mut() {

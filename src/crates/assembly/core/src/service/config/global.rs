@@ -12,6 +12,11 @@ use tokio::sync::RwLock;
 /// Global configuration service singleton.
 static GLOBAL_CONFIG_SERVICE: OnceLock<Arc<RwLock<Option<Arc<ConfigService>>>>> = OnceLock::new();
 
+#[cfg(test)]
+tokio::task_local! {
+    pub(crate) static TEST_CONFIG_SERVICE: Arc<ConfigService>;
+}
+
 /// Configuration update notification channel.
 static CONFIG_UPDATE_SENDER: OnceLock<tokio::sync::broadcast::Sender<ConfigUpdateEvent>> =
     OnceLock::new();
@@ -119,6 +124,10 @@ impl GlobalConfigManager {
 
     /// Returns the global configuration service instance.
     pub async fn get_service() -> OpenBitFunResult<Arc<ConfigService>> {
+        #[cfg(test)]
+        if let Ok(service) = TEST_CONFIG_SERVICE.try_with(Arc::clone) {
+            return Ok(service);
+        }
         let service_wrapper = GLOBAL_CONFIG_SERVICE.get().ok_or_else(|| {
             OpenBitFunError::config("Global config service not initialized".to_string())
         })?;
