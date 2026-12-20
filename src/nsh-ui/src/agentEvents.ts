@@ -64,6 +64,7 @@ import {
   linkSubagentSession,
   recordSubagentTurnEnded,
   recordSubagentTurnStarted,
+  refreshSubagentActivity,
 } from "./subagentLinkStore";
 import { clearQuestionsForSession, dropQuestionByToolId } from "./userQuestionStore";
 import {
@@ -1754,8 +1755,10 @@ export function subscribeAgentEvents(): void {
 
   onSessionSwitch((phase, sessionId, key) => {
     if (phase === "leave") parkSlotTurn(primarySlot, sessionId, key, false);
-    else if (phase === "enter") restoreSlotTurn(primarySlot, sessionId, key);
-    else {
+    else if (phase === "enter") {
+      restoreSlotTurn(primarySlot, sessionId, key);
+      if (key) refreshSubagentActivity(key, primarySlot.getWorkspaceId());
+    } else {
       clearReviewQueueOrigins(null);
       resetParkedTurns();
     }
@@ -1763,7 +1766,10 @@ export function subscribeAgentEvents(): void {
 
   onSecondarySessionSwitch((phase, sessionId, key) => {
     if (phase === "leave" || phase === "close") parkSlotTurn(secondarySlot, sessionId, key, true);
-    else if (phase === "enter") restoreSlotTurn(secondarySlot, sessionId, key);
+    else if (phase === "enter") {
+      restoreSlotTurn(secondarySlot, sessionId, key);
+      if (key) refreshSubagentActivity(key, secondarySlot.getWorkspaceId());
+    }
   });
 
   onSplitPaneTransfer(event => {
@@ -1944,7 +1950,7 @@ export function subscribeAgentEvents(): void {
       turnStarts.set(key, Date.now());
       clearReviewQueue(key);
       clearSessionFailed(sessionId, eventOrigin);
-      recordSubagentTurnStarted(key);
+      recordSubagentTurnStarted(key, running ?? undefined);
       runningTurns.update(current => {
         const next = { ...current };
         if (running) next[key] = running;
@@ -2029,7 +2035,7 @@ export function subscribeAgentEvents(): void {
     }
     endTurn(payload);
     if (sessionId) {
-      recordSubagentTurnEnded(keyOf(sessionId), kind);
+      recordSubagentTurnEnded(keyOf(sessionId), kind, eventTurnId ?? undefined);
       clearQuestionsForSession(sessionId, eventOrigin);
       clearPermissionsForSession(sessionId, eventOrigin);
       if (kind === "completed") clearSessionFailed(sessionId, eventOrigin);
@@ -2050,6 +2056,7 @@ export function subscribeAgentEvents(): void {
     }
 
     flushSlotStreams(slot);
+    if (rawSession) refreshSubagentActivity(keyOf(rawSession), slot.getWorkspaceId());
 
     const effectiveTurnId = eventTurnId ?? slot.liveTurn()?.turnId ?? (slot.pane === 0 ? runningTurnId() : null);
     const message = kind === "failed" ? payload?.error ?? payload?.message ?? payload?.reason : undefined;
@@ -2173,6 +2180,7 @@ export function subscribeAgentEvents(): void {
     const turnId = turnOf(payload);
     if (sessionId && turnId) {
       const key = keyOf(sessionId);
+      recordSubagentTurnStarted(key, turnId);
       runningTurns.update(current => ({ ...current, [key]: turnId }));
       if (!turnStarts.has(key)) turnStarts.set(key, Date.now());
     }

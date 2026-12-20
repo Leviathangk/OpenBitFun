@@ -5613,6 +5613,8 @@ export const enUSMessages = {
   "subagentIdentity.names.moonBunny": "Moon Bunny",
   "subagent.status.incubating": "Spawning",
   "subagent.status.running": "Running",
+  "subagent.stopAll": "Stop all subagents",
+  "subagent.stopUnconfirmed": "The subagent hasn't confirmed it stopped. You can retry.",
   "subagent.status.waiting": "Needs you",
   "subagent.status.completed": "Done",
   "subagent.status.failed": "Failed",

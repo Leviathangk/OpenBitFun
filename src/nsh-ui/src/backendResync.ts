@@ -16,6 +16,7 @@ import { fleetDevices, refreshFleetNavigator, refreshFleetPrompts } from "./flee
 import { resetPermissions } from "./permissionStore";
 import { loadQueueForSession } from "./queueStore";
 import { clearReviewQueueOrigins } from "./reviewQueueStore";
+import { refreshSubagentActivity } from "./subagentLinkStore";
 import {
   activeSessionDevice,
   activeSessionId,
@@ -26,6 +27,8 @@ import {
   refreshSessionsSilently,
   secondarySessionDevice,
   secondarySessionId,
+  secondaryWorkspaceId,
+  sessionKey,
   splitPaneOpen,
 } from "./state";
 import {
@@ -98,6 +101,7 @@ async function rehydrateDroppedBatch(origins: ReadonlySet<string> | null): Promi
 
   if (openHere && sessionId) {
     const dev = activeSessionDevice();
+    refreshSubagentActivity(sessionKey(sessionId, dev), activeWorkspaceId());
     reads.push(
       loadTurns(sessionId, { silent: true }),
       loadQuestionMailbox(sessionId, dev),
@@ -106,6 +110,7 @@ async function rehydrateDroppedBatch(origins: ReadonlySet<string> | null): Promi
   }
   if (secOpenHere && secSessionId) {
     const dev = secondarySessionDevice();
+    refreshSubagentActivity(sessionKey(secSessionId, dev), secondaryWorkspaceId());
     const bridge = getSecondaryPaneBridge();
     if (bridge) reads.push(bridge.loadTurns(secSessionId, { silent: true }));
     reads.push(loadQuestionMailbox(secSessionId, dev), loadQueueForSession(secSessionId, true, dev));

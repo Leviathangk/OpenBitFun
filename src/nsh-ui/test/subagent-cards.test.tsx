@@ -266,7 +266,8 @@ test("parallel AgentSpawn cards surface directly in a grid between folded explor
             parentSessionId: "session-1",
             parentToolCallId: "spawn-2",
             subagentType: "SwarmWorker",
-            status: "completed",
+            status: "active",
+            unreadCompletion: "completed",
           },
         ],
       },
@@ -288,6 +289,7 @@ test("parallel AgentSpawn cards surface directly in a grid between folded explor
   // Lineage hydration reflects live running vs completed status.
   await app.waitFor("Running");
   expect(app.texts()).toContain("Done");
+  expect(app.shows("id:session-header >> label:1 background task running")).toBe(true);
 
   // Surrounding non-subagent tools remain collapsed in their own exploration groups.
   expect(app.shows("label:explore-group-explore:tool:read-before")).toBe(true);
@@ -298,6 +300,46 @@ test("parallel AgentSpawn cards surface directly in a grid between folded explor
   await app.waitFor("text:Inspect workspace crates");
   await app.press("label:subagent-card-spawn-1");
   await app.waitFor("Found 55 Rust workspace crates.");
+});
+
+test("after the parent settles, background controls stop only its live child turns and wait for confirmation", async () => {
+  resetSubagentLinkStore();
+  const backend = createBackend();
+  // The client missed b's next turn. The refreshed lineage must supersede the old stop target.
+  withTurns(backend, {}, { "session-1": { sessions: [
+    { sessionId: "b", parentSessionId: "session-1", activeTurnId: "turn-b" },
+  ] } });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  const send = (event: string, sessionId: string, extra = {}) => app.host.send("openbitfun.event", {
+    event: `agentic://${event}`, payload: { sessionId, turnId: `turn-${sessionId}`, ...extra },
+  });
+  await send("dialog-turn-started", "session-1", { userInput: "Check in parallel" });
+  for (const id of ["a", "b", "c", "other"]) {
+    await send("subagent-session-linked", id, {
+      parentSessionId: id === "other" ? "session-2" : "session-1", parentToolCallId: `call-${id}`,
+    });
+    await send("dialog-turn-started", id, id === "b" ? { turnId: "old-b" } : {});
+  }
+  await send("dialog-turn-completed", "session-1");
+  await app.waitFor("id:session-header >> label:3 background tasks running");
+  await app.press("background-commands-button");
+  await app.waitFor("label:background-commands-dialog >> text:" + resolveSubagentName("call-a"));
+  const stops = () => backend.calls.filter(c => c.action === "stop_dialog_turn").map(c => c.request);
+  await app.press("stop-subagent-a");
+  await app.waitUntil(() => stops().length === 1);
+  expect(app.shows("stop-subagent-a")).toBe(true);
+  await send("dialog-turn-cancelled", "a");
+  await app.waitFor("stop-subagent-a", { state: "gone" });
+  await app.press("Stop all subagents");
+  await app.waitUntil(() => stops().length >= 3);
+  for (const id of ["a", "b", "c"]) {
+    expect(stops()).toContainEqual({ sessionId: id, dialogTurnId: `turn-${id}` });
+  }
+  expect(stops()).toHaveLength(3);
+  await send("dialog-turn-cancelled", "b");
+  await send("dialog-turn-completed", "c");
+  await app.waitFor("No background tasks are running in this session.");
 });
 
 test("each agent prompt stays open for selection and copying in a card-width hover panel", async () => {
@@ -504,13 +546,15 @@ test("reopened turns keep the launch character even when lineage points to a lat
     }] }],
   })) }, { "session-1": { sessions: [{
     sessionId: "child-live-1", parentSessionId: "session-1", parentToolCallId: "follow-up",
-    agentId: "worker-a", agentType: "SwarmWorker", status: "completed",
+    agentId: "worker-a", agentType: "SwarmWorker", status: "active", activeTurnId: "child-followup",
   }] } });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.waitFor("label:subagent-card-follow-up >> text:SwarmWorker");
   expectCharacter(app, "spawn-live-1");
   expectCharacter(app, "follow-up", "spawn-live-1");
+  await app.press("background-commands-button");
+  expect(app.shows("label:background-commands-dialog >> text:" + resolveSubagentName("spawn-live-1"))).toBe(true);
 });
 
 test("a streamed follow-up waits for the full alias and reuses the original fork character", async () => {

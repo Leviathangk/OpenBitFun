@@ -128,7 +128,7 @@ interface ResolvedSubagentCardModel {
   model: string;
   prompt: string;
   hoverPrompt: string;
-  state: SubagentCharacterState;
+  state: SubagentCharacterState | null;
   durationMs: number | undefined;
   hasInlineDetails: boolean;
 }
@@ -204,7 +204,7 @@ function resolveSubagentCardModel(
   const toolState = persistedToolState(call);
   const childRuntime = childSubagentRuntimeState(linkedSessionId, deviceId);
 
-  let state: SubagentCharacterState;
+  let state: SubagentCharacterState | null;
   if (
     call.streamingParams ||
     rawStatus === "preparing" ||
@@ -223,14 +223,17 @@ function resolveSubagentCardModel(
     state = childRuntime.status;
   } else if (lineage?.needsUserAttention) {
     state = "waiting";
-  } else if (lineage?.unreadCompletion === "error" || lineage?.unreadCompletion === "interrupted") {
-    state = "failed";
   } else if (lineage?.activeTurnId) {
     state = "running";
-  } else if (lineage?.status === "completed") {
+  } else if (lineage?.unreadCompletion === "error") {
+    state = "failed";
+  } else if (lineage?.unreadCompletion === "interrupted") {
+    state = "cancelled";
+  } else if (lineage?.unreadCompletion === "completed" || lineage?.status === "completed") {
     state = "completed";
   } else if (isBackgroundCall && toolState === "completed" && result?.status === "started") {
-    state = live ? "running" : "completed";
+    // A live receipt precedes the child link. A saved receipt cannot prove completion.
+    state = live ? "running" : null;
   } else if (toolState === "running") {
     state = "running";
   } else {
@@ -269,8 +272,10 @@ function resolveSubagentCardModel(
   };
 }
 
-function statusLabelOf(state: SubagentCharacterState, durationMs: number | undefined): string {
+function statusLabelOf(state: SubagentCharacterState | null, durationMs: number | undefined): string {
   switch (state) {
+    case null:
+      return tr("common.unknown");
     case "incubating":
       return tr("subagent.status.incubating");
     case "running":
@@ -466,7 +471,7 @@ function SubagentCardItem(props: {
             <SubagentCharacterCanvas
               id={() => model().avatarId}
               size={40}
-              state={() => model().state}
+              state={() => model().state ?? "cancelled"}
               phaseOffset={phaseOffset}
               hovered={hovered}
               pressed={pressed}
