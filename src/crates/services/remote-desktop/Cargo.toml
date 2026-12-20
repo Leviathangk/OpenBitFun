@@ -38,6 +38,7 @@ host = [
     "windows/Win32_System_StationsAndDesktops",
     "windows/Win32_System_Threading",
     "windows/Win32_UI_Input_KeyboardAndMouse",
+    "windows/Win32_UI_Shell",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
 # Desktop controller: tunnels Link TCP to host and supervises local `openbitfun-rustdesk --viewer`.
