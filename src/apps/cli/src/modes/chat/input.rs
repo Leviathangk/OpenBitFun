@@ -900,6 +900,9 @@ impl ChatMode {
                         .this
                         .activate_mcp_item(item, context.chat_view, context.chat_state);
                 }
+                if let Some(session_id) = context.chat_view.take_pending_session_switch() {
+                    Self::apply_exit_reason(ChatExitReason::SwitchSession(session_id), context);
+                }
                 outcome.request_redraw = true;
             }
             Event::Paste(text) => {
