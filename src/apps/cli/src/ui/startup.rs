@@ -375,12 +375,13 @@ impl StartupPage {
             || self.login_form.is_visible()
     }
 
-    pub(crate) fn run<B: Backend>(&mut self, terminal: &mut Terminal<B>) -> Result<StartupResult> {
+    pub(crate) fn run(&mut self, terminal: &mut super::TerminalGuard) -> Result<StartupResult> {
         terminal.clear()?;
         let mut event_reader = crate::ui::input::EventReader::default();
 
         loop {
             self.poll_github_login_events();
+            terminal.set_mouse_capture(!self.login_form.github_link_visible())?;
             terminal.draw(|f| self.render(f))?;
 
             if let Some(events) = event_reader.read_event_batch(Duration::from_millis(50))? {
@@ -411,7 +412,7 @@ impl StartupPage {
         terminal: &mut Terminal<B>,
     ) -> Result<Option<StartupResult>> {
         match ev {
-            Event::Mouse(mouse) => {
+            Event::Mouse(mouse) if !self.login_form.github_link_visible() => {
                 if self.command_palette.captures_mouse(&mouse) {
                     let action = self.command_palette.handle_mouse_event(&mouse);
                     match action {

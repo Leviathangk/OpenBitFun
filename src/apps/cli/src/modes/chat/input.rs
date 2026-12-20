@@ -755,7 +755,7 @@ impl ChatMode {
     ) -> Result<NonKeyEventOutcome> {
         let mut outcome = NonKeyEventOutcome::default();
         match event {
-            Event::Mouse(mouse) => {
+            Event::Mouse(mouse) if !context.chat_view.github_link_visible() => {
                 if context.chat_view.command_palette_captures_mouse(&mouse) {
                     let action = context.chat_view.command_palette_handle_mouse(&mouse);
                     match action {
