@@ -1,88 +1,100 @@
 // Remote Desktop viewer surface (rendered inside a standalone OS window on Desktop,
-// or as a full-viewport overlay on surfaces without multi-window support) and the
-// controlled-host indicator pill.
+// or as a full-viewport overlay on Mobile/Browser) and the controlled-host indicator pill.
 //
-// A dedicated media document handles decoding and low-latency input. The NSH
-// toolbar sends typed intents. Only v1 sessions need the legacy Moonlight shim.
+// Backed by the isolated `openbitfun-rustdesk` sidecar: the NSH toolbar sends typed
+// JSON intents directly to the loopback RustDesk Web Viewer via `WebView.postMessage`.
 
-import { cleanup, effect, Keyboard, keyboardFrame, lifecycle, platform, safeArea, Scroll, signal, Text, untracked, View, WebView, windowSize, type JSX, type KeyEvent, type ViewRef, type WebViewRef } from "nsh";
+import {
+  cleanup,
+  effect,
+  Keyboard,
+  keyboardFrame,
+  lifecycle,
+  platform,
+  safeArea,
+  Scroll,
+  signal,
+  Text,
+  View,
+  WebView,
+  windowSize,
+  type JSX,
+  type KeyEvent,
+  type ViewRef,
+  type WebViewRef,
+} from "nsh";
 import { isAvailable as desktopMenusAvailable, Menu, type MenuItem } from "nsh/desktop";
 import { controllerPort } from "../controller/controllerPort";
-import { formatBytes, formatCount, formatPercent } from "../format";
-import {
-  controlDesktopTransfer, desktopFileBusy, desktopFileEndpoint, desktopFilePicking,
-  desktopFileReceiving, desktopFileStatus, desktopTransferLabel, dismissDesktopTransfer,
-  retryDesktopTransfer, revealDesktopTransfer, startDesktopTransfer,
-} from "../remoteDesktopFiles";
+import { formatCount } from "../format";
 import { tr } from "../i18n";
 import {
   closeRemoteDesktop,
+  disconnectIncomingHostSession,
   failRemoteDesktopViewer,
+  installRemoteDesktopWebViewBridge,
+  lockAndDisconnect,
+  openRemoteDesktop,
+  openRemoteDesktopKeyboard,
   receiveRemoteDesktopViewerEvent,
   remoteDesktopActiveDisplay,
   remoteDesktopAudio,
-  remoteDesktopDisplays,
-  remoteDesktopPlatform,
-  remoteDesktopReconnecting,
-  remoteDesktopTransportMode,
-  remoteDesktopViewOnly,
-  remoteDesktopViewerKeyboardVisible,
-  switchRemoteDesktopAccess,
-  switchRemoteDesktopDisplay,
-  toggleRemoteDesktopAudio,
-  type ViewerCommand,
-  disconnectIncomingHostSession,
-  installRemoteDesktopWebViewBridge,
-  lockRemoteDesktopMouse,
-  openRemoteDesktop,
-  openRemoteDesktopKeyboard,
+  remoteDesktopAvailableCodecs,
   remoteDesktopBitrateKbps,
+  remoteDesktopCanLock,
+  remoteDesktopCanTransferFiles,
   remoteDesktopClipboardSync,
+  remoteDesktopDisplays,
   remoteDesktopError,
-  remoteDesktopInputUnavailable,
   remoteDesktopFps,
   remoteDesktopHostAllowUnlock,
-  remoteDesktopCanLock,
-  remoteDesktopLocking,
-  lockAndDisconnect,
   remoteDesktopHostScreenLocked,
   remoteDesktopHostSessions,
-  remoteDesktopMouseMode,
+  remoteDesktopInputUnavailable,
+  remoteDesktopLocking,
+  remoteDesktopNativeTouch,
   remoteDesktopNativeWindowAvailable,
   remoteDesktopOpen,
   remoteDesktopPhase,
+  remoteDesktopPlatform,
+  remoteDesktopPreferredCodec,
+  remoteDesktopReconnecting,
   remoteDesktopResolution,
   remoteDesktopRouteTier,
   remoteDesktopSessionId,
   remoteDesktopShowStats,
   remoteDesktopTarget,
   remoteDesktopTouchMode,
-  remoteDesktopNativeTouch,
   remoteDesktopUnlocking,
+  remoteDesktopViewerKeyboardVisible,
   remoteDesktopViewerUrl,
+  remoteDesktopViewOnly,
   sendRemoteDesktopShortcut,
   setRemoteDesktopBitrateKbps,
+  setRemoteDesktopCodec,
   setRemoteDesktopFps,
-  setRemoteDesktopMouseMode,
   setRemoteDesktopResolution,
   setRemoteDesktopTouchMode,
+  switchRemoteDesktopAccess,
+  switchRemoteDesktopDisplay,
+  toggleRemoteDesktopAudio,
   toggleRemoteDesktopClipboardSync,
+  toggleRemoteDesktopFiles,
   toggleRemoteDesktopStats,
   unlockRemoteDesktop,
   type RemoteDesktopBitrateKbps,
-  type RemoteDesktopHostSessionInfo,
+  type RemoteDesktopCodecChoice,
   type RemoteDesktopFps,
-  type RemoteDesktopMouseMode,
+  type RemoteDesktopHostSessionInfo,
   type RemoteDesktopResolution,
   type RemoteDesktopRouteTier,
   type RemoteDesktopShortcutId,
-  type RemoteDesktopStreamPreferences,
   type RemoteDesktopTouchMode,
+  type ViewerCommand,
 } from "../remoteDesktopStore";
-import { compactLayout, elevationShadow, layout, palette, radii, space, textStyle, uiFontWeight, type Palette } from "../theme";
+import { compactLayout, elevationShadow, layout, palette, radii, space, textStyle, uiFontWeight } from "../theme";
 import { Icon } from "./icons";
 import { desktopWheelLineHeight, Spinner } from "./motion";
-import { DropdownMenu, ModalDialog, pushToast, registerEscapeDismiss, type DropdownMenuItem } from "./overlays";
+import { DropdownMenu, ModalDialog, registerEscapeDismiss, type DropdownMenuItem } from "./overlays";
 import { Badge, Button, IconButton } from "./primitives";
 import { WindowsChromeTitleBar } from "./titleBar";
 
@@ -116,7 +128,7 @@ function routeTierTone(tier: RemoteDesktopRouteTier): "success" | "warning" | "n
 
 function resolutionShortLabel(res: RemoteDesktopResolution): string {
   switch (res) {
-    case "window":
+    case "auto":
       return tr("remoteDesktop.resolution.windowShort");
     case "720p":
       return "720p";
@@ -131,8 +143,8 @@ function resolutionShortLabel(res: RemoteDesktopResolution): string {
 
 function resolutionMenuLabel(res: RemoteDesktopResolution): string {
   switch (res) {
-    case "window":
-      return tr("remoteDesktop.resolution.window");
+    case "auto":
+      return tr("remoteDesktop.resolution.windowShort");
     case "720p":
       return "720p (1280×720)";
     case "1080p":
@@ -144,22 +156,34 @@ function resolutionMenuLabel(res: RemoteDesktopResolution): string {
   }
 }
 
+function fpsMenuLabel(fps: RemoteDesktopFps): string {
+  return fps === 0 ? tr("remoteDesktop.resolution.windowShort") : `${fps} fps`;
+}
+
 function bitrateShortLabel(kbps: RemoteDesktopBitrateKbps): string {
-  return `${Math.round(kbps / 1000)}M`;
+  return kbps === 0 ? tr("remoteDesktop.resolution.windowShort") : `${Math.round(kbps / 1000)}M`;
 }
 
 function bitrateMenuLabel(kbps: RemoteDesktopBitrateKbps): string {
-  return `${Math.round(kbps / 1000)} Mbps`;
+  return kbps === 0 ? tr("remoteDesktop.resolution.windowShort") : `${Math.round(kbps / 1000)} Mbps`;
 }
 
-function mouseModeLabel(mode: RemoteDesktopMouseMode): string {
-  switch (mode) {
-    case "follow":
-      return tr("remoteDesktop.mouseMode.follow");
-    case "relative":
-      return tr("remoteDesktop.mouseMode.relative");
-    case "localCursor":
-      return tr("remoteDesktop.mouseMode.localCursor");
+function codecMenuLabel(codec: RemoteDesktopCodecChoice): string {
+  switch (codec) {
+    case "auto":
+      return tr("remoteDesktop.resolution.windowShort");
+    case "hevc":
+      return "H.265 / HEVC";
+    case "h264":
+      return "H.264 / AVC";
+    case "vp9":
+      return "VP9";
+    case "vp8":
+      return "VP8";
+    case "av1":
+      return "AV1";
+    case "jpeg":
+      return "JPEG";
   }
 }
 
@@ -178,840 +202,11 @@ function touchModeLabel(mode: RemoteDesktopTouchMode): string {
   }
 }
 
-/**
- * Builds the theme & chrome-override script injected into Moonlight-Web's `<WebView>`.
- * Hides Moonlight's neon-blue sidebar drawer before first paint and styles remaining
- * connection dialogs, stats HUD, and notifications with OpenBitFun's live `palette()`.
- */
-export function buildMoonlightThemeScript(
-  p: Palette,
-  sync?: { mouseMode: RemoteDesktopMouseMode; touchMode?: RemoteDesktopTouchMode; showStats: boolean },
-): string {
-  const css = [
-    `:root {`,
-    `  --bg-0: ${p.canvas};`,
-    `  --bg-1: ${p.surfaceElevated};`,
-    `  --bg-2: ${p.canvas};`,
-    `  --bg-3: ${p.surfaceElevated};`,
-    `  --text-1: ${p.text};`,
-    `  --text-2: ${p.text};`,
-    `  --accent-cyan: ${p.accent};`,
-    `  --accent-cyan-2: ${p.accentHover};`,
-    `  --accent-cyan-light: ${p.accent};`,
-    `  --error: ${p.danger};`,
-    `  --error-light: ${p.danger};`,
-    `  --success: ${p.success};`,
-    `  --warning: ${p.warning};`,
-    `  --shadow-1: none;`,
-    `  --shadow-2: none;`,
-    `  --shadow-3: none;`,
-    `  --shadow-button: none;`,
-    `  --glow-cyan: none;`,
-    `  --glow-cyan-bright: none;`,
-    `}`,
-    `html.stream, body.stream {`,
-    `  background: ${p.canvas} !important;`,
-    `  color: ${p.text} !important;`,
-    `  text-shadow: none !important;`,
-    `  user-select: none !important;`,
-    `  -webkit-user-select: none !important;`,
-    `  overscroll-behavior: none !important;`,
-    `  touch-action: none !important;`,
-    `}`,
-    `#input, #root {`,
-    `  user-select: none !important;`,
-    `  -webkit-user-select: none !important;`,
-    `  overscroll-behavior: none !important;`,
-    `  touch-action: none !important;`,
-    `}`,
-    `body::before { background: ${p.canvas} !important; }`,
-    `#sidebar-root, .sidebar-overlay, #sidebar-button {`,
-    `  display: none !important;`,
-    `  visibility: hidden !important;`,
-    `  pointer-events: none !important;`,
-    `}`,
-    `.modal-background {`,
-    `  background-color: ${p.scrimBg} !important;`,
-    `  backdrop-filter: blur(8px) !important;`,
-    `}`,
-    `.modal-content {`,
-    `  background: ${p.surfaceElevated} !important;`,
-    `  border: 1px solid ${p.border} !important;`,
-    `  border-radius: 12px !important;`,
-    `  box-shadow: none !important;`,
-    `  color: ${p.text} !important;`,
-    `  text-shadow: none !important;`,
-    `  font-size: 13px !important;`,
-    `  line-height: 1.5 !important;`,
-    `  max-width: 440px !important;`,
-    `  padding: 16px 20px !important;`,
-    `}`,
-    `.modal-content h2, .modal-content h3 {`,
-    `  color: ${p.text} !important;`,
-    `  text-shadow: none !important;`,
-    `  font-size: 14px !important;`,
-    `  font-weight: 600 !important;`,
-    `}`,
-    `.modal-content p, .modal-content div, .modal-content span {`,
-    `  color: ${p.textSecondary} !important;`,
-    `  text-shadow: none !important;`,
-    `}`,
-    `.modal-content button {`,
-    `  background: ${p.buttonSecondaryBg} !important;`,
-    `  color: ${p.text} !important;`,
-    `  border: 1px solid ${p.border} !important;`,
-    `  border-radius: 8px !important;`,
-    `  box-shadow: none !important;`,
-    `  text-shadow: none !important;`,
-    `  font-size: 13px !important;`,
-    `  padding: 6px 12px !important;`,
-    `}`,
-    `.modal-content button:hover {`,
-    `  background: ${p.buttonSecondaryHover} !important;`,
-    `  border-color: ${p.borderStrong} !important;`,
-    `}`,
-    `.video-stats {`,
-    `  position: fixed !important;`,
-    `  top: 10px !important;`,
-    `  left: 10px !important;`,
-    `  padding: 8px 12px !important;`,
-    `  border-radius: 8px !important;`,
-    `  background: ${p.glassOverlayBg} !important;`,
-    `  border: 1px solid ${p.borderSubtle} !important;`,
-    `  color: ${p.text} !important;`,
-    `  text-shadow: none !important;`,
-    `  font-size: 11px !important;`,
-    `  line-height: 1.45 !important;`,
-    `  font-variant-numeric: tabular-nums !important;`,
-    `  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;`,
-    `  backdrop-filter: blur(10px) !important;`,
-    `  white-space: pre !important;`,
-    `}`,
-    `#notification-list > * {`,
-    `  background: ${p.surfaceElevated} !important;`,
-    `  border: 1px solid ${p.border} !important;`,
-    `  color: ${p.text} !important;`,
-    `  box-shadow: none !important;`,
-    `  text-shadow: none !important;`,
-    `  border-radius: 8px !important;`,
-    `}`,
-  ].join("\n");
-
-  const syncBlock = sync
-    ? `
-    (function syncAppState(attempt) {
-      var app = window.app;
-      var stream = app && typeof app.getStream === "function" ? app.getStream() : null;
-      if (app && stream) {
-        try {
-          if (typeof app.getInputConfig === "function" && typeof app.setInputConfig === "function") {
-            var cfg = app.getInputConfig();
-            if (cfg) {
-              var changed = false;
-              if (cfg.mouseMode !== ${JSON.stringify(sync.mouseMode)}) {
-                cfg.mouseMode = ${JSON.stringify(sync.mouseMode)};
-                changed = true;
-              }
-              ${
-                sync.touchMode
-                  ? `if (cfg.touchMode !== ${JSON.stringify(sync.touchMode)}) {
-                cfg.touchMode = ${JSON.stringify(sync.touchMode)};
-                changed = true;
-              }`
-                  : ""
-              }
-              if (changed) app.setInputConfig(cfg);
-            }
-          }
-          var stats = typeof stream.getStats === "function" ? stream.getStats() : null;
-          if (stats && typeof stats.setEnabled === "function") {
-            stats.setEnabled(${sync.showStats ? "true" : "false"});
-          }
-        } catch (_e) {}
-        return;
-      }
-      if (attempt < 60) {
-        window.setTimeout(function () { syncAppState(attempt + 1); }, 50);
-      }
-    })(0);`
-    : "";
-
-  const inputEnhancementBlock = `
-    (function installRemoteInputEnhancements(attempt) {
-      var app = window.app;
-      var stream = app && typeof app.getStream === "function" ? app.getStream() : null;
-      var input = stream && typeof stream.getInput === "function" ? stream.getInput() : null;
-      if (!app || !stream || !input) {
-        if (attempt < 80) {
-          window.setTimeout(function () { installRemoteInputEnhancements(attempt + 1); }, 50);
-        }
-        return;
-      }
-
-      function patchControlStream(ctrl) {
-        if (!ctrl || ctrl.__obfInputPatched) return;
-        ctrl.__obfInputPatched = true;
-        ctrl.__obfLastAbs = null;
-
-        if (typeof ctrl.trySendOn === "function") {
-          var origTrySendOn = ctrl.trySendOn.bind(ctrl);
-          ctrl.trySendOn = function (dc, packet) {
-            if (packet && (packet.tag === "MouseScroll" || packet.tag === "MouseHorizontalScroll")) {
-              if (ctrl.channel && ctrl.channel.readyState === "open") {
-                return origTrySendOn(ctrl.channel, packet);
-              }
-              if (typeof ctrl.sendRaw === "function") {
-                ctrl.sendRaw(packet);
-                return;
-              }
-            }
-            if (packet && packet.tag === "MouseMoveAbsolute" && packet.inner) {
-              if (!ctrl.__obfMouseMoveAbsCtor && typeof packet.constructor === "function") {
-                ctrl.__obfMouseMoveAbsCtor = packet.constructor;
-              }
-              var cur = packet.inner;
-              var prev = ctrl.__obfLastAbs;
-              if (
-                prev &&
-                prev.x === cur.x &&
-                prev.y === cur.y &&
-                prev.w === cur.referenceWidth &&
-                prev.h === cur.referenceHeight
-              ) {
-                return;
-              }
-              ctrl.__obfLastAbs = {
-                x: cur.x,
-                y: cur.y,
-                w: cur.referenceWidth,
-                h: cur.referenceHeight,
-              };
-            }
-            return origTrySendOn(dc, packet);
-          };
-        }
-
-        if (typeof ctrl.send === "function") {
-          var origCtrlSend = ctrl.send.bind(ctrl);
-          ctrl.send = function (ev) {
-            if (ev && (ev.tag === "MouseButton" || ev.tag === "MouseMoveRelative")) {
-              ctrl.__obfLastAbs = null;
-            }
-            return origCtrlSend(ev);
-          };
-        }
-      }
-
-      patchControlStream(input.controlStream);
-      if (input.__obfInputEnhanced) return;
-      input.__obfInputEnhanced = true;
-
-      if (typeof input.setControlStream === "function") {
-        var origSetControlStream = input.setControlStream.bind(input);
-        input.setControlStream = function (next) {
-          patchControlStream(next);
-          return origSetControlStream(next);
-        };
-      }
-
-      var isMacHost = /Mac|iPhone|iPad|iPod/i.test((navigator.platform || "") + " " + (navigator.userAgent || ""));
-      var lastWheelTs = 0;
-      input.onMouseWheel = function (e) {
-        var now = typeof performance !== "undefined" ? performance.now() : Date.now();
-        var dt = now - lastWheelTs;
-        lastWheelTs = now;
-        var rawX = Number(e.deltaX) || (typeof e.wheelDeltaX === "number" && e.wheelDeltaX !== 0 ? -e.wheelDeltaX / 3 : 0);
-        var rawY = Number(e.deltaY) || (typeof e.wheelDeltaY === "number" && e.wheelDeltaY !== 0 ? -e.wheelDeltaY / 3 : 0);
-        if (rawX === 0 && rawY === 0) return;
-        var mode = e.deltaMode || 0;
-        var singleAxis = (rawX === 0) !== (rawY === 0);
-
-        function scaleAxis(val) {
-          if (val === 0) return 0;
-          var scaled;
-          if (mode === 1) {
-            scaled = val * 40;
-            if (dt > 40 && singleAxis && Math.abs(scaled) < 120) {
-              scaled = (val > 0 ? 1 : -1) * 120;
-            }
-          } else if (mode === 2) {
-            scaled = val * 360;
-          } else if (isMacHost) {
-            var looksDiscreteWheel =
-              dt > 35 &&
-              singleAxis &&
-              Math.abs(val) >= 3 &&
-              Math.abs(val) <= 20 &&
-              Math.abs(val - Math.round(val)) < 0.001;
-            if (looksDiscreteWheel) {
-              scaled = (val > 0 ? 1 : -1) * Math.max(Math.round(Math.abs(val) * 12), 120);
-            } else {
-              scaled = val * 6;
-            }
-          } else {
-            scaled = val * 1.2;
-          }
-          if (scaled > 32760) return 32760;
-          if (scaled < -32760) return -32760;
-          return scaled;
-        }
-
-        var sx = scaleAxis(rawX);
-        var sy = -scaleAxis(rawY);
-        if (typeof input.sendAccumulatedScroll === "function") {
-          input.sendAccumulatedScroll(sx, sy);
-        }
-      };
-
-      var EXTRA_CODE_VK = {
-        F13: 0x7c, F14: 0x7d, F15: 0x7e, F16: 0x7f,
-        F17: 0x80, F18: 0x81, F19: 0x82, F20: 0x83,
-        F21: 0x84, F22: 0x85, F23: 0x86, F24: 0x87,
-        NumpadEqual: 0xbb,
-        NumpadComma: 0xbc,
-        IntlYen: 0xdc,
-        OSLeft: 0x5b,
-        OSRight: 0x5c,
-        Help: 0x2f,
-        Clear: 0x90,
-        VolumeMute: 0xad,
-        VolumeDown: 0xae,
-        VolumeUp: 0xaf,
-      };
-      var FALLBACK_KEY_VK = {
-        " ": 0x20,
-        Enter: 0x0d,
-        Backspace: 0x08,
-        Tab: 0x09,
-        Escape: 0x1b,
-        Delete: 0x2e,
-        ArrowLeft: 0x25,
-        ArrowUp: 0x26,
-        ArrowRight: 0x27,
-        ArrowDown: 0x28,
-        Home: 0x24,
-        End: 0x23,
-        PageUp: 0x21,
-        PageDown: 0x22,
-        Insert: 0x2d,
-        Shift: 0xa0,
-        Control: 0xa2,
-        Alt: 0xa4,
-        Meta: 0x5b,
-      };
-      var MODIFIER_CODES = {
-        ShiftLeft: 1, ShiftRight: 1,
-        ControlLeft: 1, ControlRight: 1,
-        AltLeft: 1, AltRight: 1,
-        MetaLeft: 1, MetaRight: 1,
-        OSLeft: 1, OSRight: 1,
-        CapsLock: 1, NumLock: 1, ScrollLock: 1,
-      };
-      function readMods(e) {
-        return {
-          shift: Boolean(e.shiftKey),
-          ctrl: Boolean(e.ctrlKey),
-          alt: Boolean(e.altKey),
-          meta: Boolean(e.metaKey),
-        };
-      }
-      function resolveExtraVk(e) {
-        if (e.code && Object.prototype.hasOwnProperty.call(EXTRA_CODE_VK, e.code)) {
-          return EXTRA_CODE_VK[e.code];
-        }
-        if ((!e.code || e.code === "Unidentified") && e.key && Object.prototype.hasOwnProperty.call(FALLBACK_KEY_VK, e.key)) {
-          return FALLBACK_KEY_VK[e.key];
-        }
-        return null;
-      }
-
-      var codeToVk = new Map();
-      var extraPressed = new Map();
-      var origOnKeyDown = input.onKeyDown.bind(input);
-      var origOnKeyUp = input.onKeyUp.bind(input);
-
-      input.onKeyDown = function (e) {
-        if (e.isComposing || e.keyCode === 229) return;
-        var mods = readMods(e);
-        var keyId = e.code || e.key || "";
-        var cfg = typeof input.getConfig === "function" ? input.getConfig() : null;
-        if (e.repeat && !MODIFIER_CODES[e.code] && (!cfg || cfg.mouseMode !== "relative")) {
-          var repeatVk = codeToVk.get(keyId);
-          if (repeatVk == null) repeatVk = extraPressed.get(keyId);
-          if (repeatVk != null && typeof input.sendKey === "function") {
-            input.sendKey(false, repeatVk, mods);
-            input.sendKey(true, repeatVk, mods);
-            return;
-          }
-        }
-
-        var before = input.pressedKeys ? new Set(input.pressedKeys) : null;
-        origOnKeyDown(e);
-        var matched = false;
-        if (before && input.pressedKeys) {
-          input.pressedKeys.forEach(function (vk) {
-            if (!before.has(vk)) {
-              codeToVk.set(keyId, vk);
-              matched = true;
-            }
-          });
-        }
-        if (!matched) {
-          var extraVk = resolveExtraVk(e);
-          if (extraVk != null && typeof input.sendKey === "function") {
-            if (!extraPressed.has(keyId) || e.repeat) {
-              if (e.repeat && !MODIFIER_CODES[e.code] && (!cfg || cfg.mouseMode !== "relative")) {
-                input.sendKey(false, extraVk, mods);
-              }
-              extraPressed.set(keyId, extraVk);
-              input.sendKey(true, extraVk, mods);
-            }
-          }
-        }
-      };
-
-      input.onKeyUp = function (e) {
-        if (e.isComposing || e.keyCode === 229) return;
-        var keyId = e.code || e.key || "";
-        codeToVk.delete(keyId);
-        origOnKeyUp(e);
-        var extraVk = extraPressed.get(keyId);
-        if (extraVk != null && typeof input.sendKey === "function") {
-          extraPressed.delete(keyId);
-          input.sendKey(false, extraVk, readMods(e));
-        }
-      };
-
-      var pressedButtons = new Set();
-      if (typeof input.sendMouseButton === "function") {
-        var origSendMouseButton = input.sendMouseButton.bind(input);
-        input.sendMouseButton = function (isDown, btn) {
-          if (isDown) {
-            pressedButtons.add(btn);
-          } else {
-            pressedButtons.delete(btn);
-          }
-          return origSendMouseButton(isDown, btn);
-        };
-      }
-
-      if (typeof input.onMouseDown === "function") {
-        var origOnMouseDown = input.onMouseDown.bind(input);
-        input.onMouseDown = function (e, rect) {
-          var cfg = typeof input.getConfig === "function" ? input.getConfig() : null;
-          if (
-            cfg &&
-            cfg.mouseMode === "follow" &&
-            rect &&
-            typeof input.sendMousePositionClientCoordinates === "function"
-          ) {
-            var ctrl = input.controlStream;
-            if (ctrl) ctrl.__obfLastAbs = null;
-            input.sendMousePositionClientCoordinates(e.clientX, e.clientY, rect);
-            if (
-              ctrl &&
-              ctrl.__obfMouseMoveAbsCtor &&
-              ctrl.mouseAbsolute &&
-              ctrl.mouseState &&
-              "x" in ctrl.mouseState &&
-              typeof ctrl.trySendOn === "function"
-            ) {
-              try {
-                ctrl.trySendOn(
-                  ctrl.mouseAbsolute,
-                  new ctrl.__obfMouseMoveAbsCtor({
-                    x: ctrl.mouseState.x,
-                    y: ctrl.mouseState.y,
-                    referenceWidth: ctrl.mouseState.referenceWidth,
-                    referenceHeight: ctrl.mouseState.referenceHeight,
-                    unused: 0,
-                  }),
-                );
-              } catch (_e) {}
-            }
-          }
-          return origOnMouseDown(e, rect);
-        };
-      }
-
-      function releaseAllMouseButtons() {
-        if (typeof input.sendMouseButton === "function" && pressedButtons.size > 0) {
-          var btns = Array.from(pressedButtons);
-          for (var i = 0; i < btns.length; i++) {
-            input.sendMouseButton(false, btns[i]);
-          }
-        }
-        pressedButtons.clear();
-      }
-      input.__obfReleaseMouseButtons = releaseAllMouseButtons;
-
-      function releaseAllExtraAndMouse() {
-        if (typeof input.sendKey === "function") {
-          extraPressed.forEach(function (vk) {
-            input.sendKey(false, vk, { shift: false, ctrl: false, alt: false, meta: false });
-          });
-        }
-        extraPressed.clear();
-        codeToVk.clear();
-        releaseAllMouseButtons();
-      }
-
-      if (typeof input.raiseAllKeys === "function") {
-        var origRaiseAllKeys = input.raiseAllKeys.bind(input);
-        input.raiseAllKeys = function () {
-          origRaiseAllKeys();
-          releaseAllExtraAndMouse();
-        };
-      }
-
-      if (!window.__obfDomInputBound) {
-        window.__obfDomInputBound = true;
-        window.addEventListener(
-          "keydown",
-          function (e) {
-            var isUnblocked =
-              e.code === "F11" || (e.ctrlKey && e.shiftKey && e.code === "KeyV");
-            if (!isUnblocked) return;
-            var curStream = window.app && typeof window.app.getStream === "function" ? window.app.getStream() : null;
-            var curInput = curStream && typeof curStream.getInput === "function" ? curStream.getInput() : null;
-            if (!curInput) return;
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            curInput.onKeyDown(e);
-          },
-          true,
-        );
-        window.addEventListener(
-          "compositionend",
-          function (e) {
-            var text = e && typeof e.data === "string" ? e.data : "";
-            if (!text) return;
-            var curStream = window.app && typeof window.app.getStream === "function" ? window.app.getStream() : null;
-            var curInput = curStream && typeof curStream.getInput === "function" ? curStream.getInput() : null;
-            if (curInput && typeof curInput.sendText === "function") {
-              curInput.sendText(text);
-            }
-          },
-          true,
-        );
-        window.addEventListener(
-          "mouseup",
-          function (e) {
-            if (e.buttons === 0) {
-              window.setTimeout(function () {
-                var curStream = window.app && typeof window.app.getStream === "function" ? window.app.getStream() : null;
-                var curInput = curStream && typeof curStream.getInput === "function" ? curStream.getInput() : null;
-                if (curInput && typeof curInput.__obfReleaseMouseButtons === "function") {
-                  curInput.__obfReleaseMouseButtons();
-                }
-              }, 0);
-            }
-          },
-          true,
-        );
-        ["auxclick", "dragstart", "selectstart", "gesturestart", "gesturechange", "gestureend"].forEach(function (evName) {
-          window.addEventListener(
-            evName,
-            function (e) {
-              e.preventDefault();
-            },
-            { capture: true, passive: false },
-          );
-        });
-      }
-    })(0);`;
-
-  return `(function () {
-    try {
-      var rawSettings = window.localStorage && window.localStorage.getItem("mlSettings");
-      if (rawSettings) {
-        var parsed = JSON.parse(rawSettings);
-        if (parsed && parsed.videoCodec === "h264") {
-          delete parsed.videoCodec;
-          window.localStorage.setItem("mlSettings", JSON.stringify(parsed));
-        }
-      }
-    } catch (_e) {}
-    var css = ${JSON.stringify(css)};
-    function applyStyle() {
-      var target = document.head || document.documentElement;
-      if (!target) return;
-      var el = document.getElementById("openbitfun-rd-theme");
-      if (!el) {
-        el = document.createElement("style");
-        el.id = "openbitfun-rd-theme";
-        target.appendChild(el);
-      }
-      if (el.textContent !== css) el.textContent = css;
-    }
-    applyStyle();
-    if (!document.head && document.addEventListener) {
-      document.addEventListener("DOMContentLoaded", applyStyle, { once: true });
-    }
-    ${syncBlock}
-    ${inputEnhancementBlock}
-  })();`;
-}
-
-export function buildStreamReloadScript(prefs: RemoteDesktopStreamPreferences): string {
-  return `(async function () {
-    try {
-      var url = new URL(window.location.href);
-      var res = ${JSON.stringify(prefs.resolution)};
-      if (res === "window") {
-        var dpr = Math.min(window.devicePixelRatio || 1, 2);
-        var w = Math.max(640, Math.min(3840, Math.floor((window.innerWidth * dpr) / 2) * 2));
-        var h = Math.max(360, Math.min(2160, Math.floor((window.innerHeight * dpr) / 2) * 2));
-        url.searchParams.set("videoSize", "custom");
-        url.searchParams.set("videoSizeCustom.width", String(w));
-        url.searchParams.set("videoSizeCustom.height", String(h));
-      } else {
-        url.searchParams.set("videoSize", res);
-        url.searchParams.delete("videoSizeCustom.width");
-        url.searchParams.delete("videoSizeCustom.height");
-      }
-      url.searchParams.set("fps", String(${prefs.fps}));
-      url.searchParams.set("bitrate", String(${prefs.bitrateKbps}));
-      url.searchParams.set("dataTransport", ${JSON.stringify(prefs.dataTransport ?? "auto")});
-      url.searchParams.set("language", ${JSON.stringify(prefs.language)});
-
-      // Coalesce rapid resolution / FPS / bitrate picks so two reloads never race each other.
-      window.__obfPendingReloadUrl = url.toString();
-      if (window.__obfStreamReloading) return;
-      window.__obfStreamReloading = true;
-
-      var app = window.app;
-      var stream = app && typeof app.getStream === "function" ? app.getStream() : null;
-      if (stream && typeof stream.stop === "function") {
-        await Promise.race([
-          stream.stop().catch(function () {}),
-          new Promise(function (resolve) { window.setTimeout(resolve, 1200); }),
-        ]);
-      }
-
-      // Explicitly cancel the active Sunshine session so the reload triggers a fresh /launch
-      // with the updated resolution / FPS / bitrate instead of stalling on /resume.
-      var hostIdRaw = url.searchParams.get("hostId");
-      var hostId = hostIdRaw !== null ? Number(hostIdRaw) : NaN;
-      if (Number.isFinite(hostId)) {
-        await Promise.race([
-          fetch("/api/host/cancel", {
-            method: "POST",
-            credentials: "same-origin",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ host_id: hostId }),
-          }).catch(function () {}),
-          new Promise(function (resolve) { window.setTimeout(resolve, 1500); }),
-        ]);
-      }
-
-      await new Promise(function (resolve) { window.setTimeout(resolve, 250); });
-      window.location.replace(window.__obfPendingReloadUrl || url.toString());
-    } catch (_e) {
-      window.__obfStreamReloading = false;
-    }
-  })();`;
-}
-
-function buildMouseModeScript(mode: RemoteDesktopMouseMode): string {
-  return `(function () {
-    var app = window.app;
-    if (!app || typeof app.getInputConfig !== "function" || typeof app.setInputConfig !== "function") return;
-    var cfg = app.getInputConfig();
-    if (!cfg) return;
-    cfg.mouseMode = ${JSON.stringify(mode)};
-    app.setInputConfig(cfg);
-  })();`;
-}
-
-function buildTouchModeScript(mode: RemoteDesktopTouchMode): string {
-  return `(function () {
-    var app = window.app;
-    if (!app || typeof app.getInputConfig !== "function" || typeof app.setInputConfig !== "function") return;
-    var cfg = app.getInputConfig();
-    if (!cfg) return;
-    cfg.touchMode = ${JSON.stringify(mode)};
-    app.setInputConfig(cfg);
-  })();`;
-}
-
-function buildOpenKeyboardScript(): string {
-  return `(function () {
-    var kb = window.app && typeof window.app.getScreenKeyboard === "function" ? window.app.getScreenKeyboard() : null;
-    if (kb && typeof kb.setVisible === "function") {
-      kb.setVisible(true);
-    }
-  })();`;
-}
-
-function buildStatsToggleScript(enabled: boolean): string {
-  return `(function () {
-    var stats = window.app && window.app.getStream && window.app.getStream() && window.app.getStream().getStats();
-    if (stats && typeof stats.setEnabled === "function") {
-      stats.setEnabled(${enabled ? "true" : "false"});
-    }
-  })();`;
-}
-
-function buildLockMouseScript(): string {
-  return `(function () {
-    if (window.app && typeof window.app.requestPointerLock === "function") {
-      void window.app.requestPointerLock(true);
-    }
-  })();`;
-}
-
-function buildShortcutScript(shortcut: RemoteDesktopShortcutId): string {
-  // Win32 virtual-key codes matching Moonlight-Web `StreamKeys` (`api_bindings.ts`).
-  type KeyStep = { down: boolean; key: number; shift?: boolean; ctrl?: boolean; alt?: boolean; meta?: boolean };
-  let steps: KeyStep[];
-  switch (shortcut) {
-    case "win":
-      steps = [
-        { down: true, key: 91 },
-        { down: false, key: 91 },
-      ];
-      break;
-    case "task_manager":
-      steps = [
-        { down: true, key: 162, ctrl: true },
-        { down: true, key: 160, ctrl: true, shift: true },
-        { down: true, key: 27, ctrl: true, shift: true },
-        { down: false, key: 27, ctrl: true, shift: true },
-        { down: false, key: 160, ctrl: true },
-        { down: false, key: 162 },
-      ];
-      break;
-    case "alt_tab":
-      steps = [
-        { down: true, key: 164, alt: true },
-        { down: true, key: 9, alt: true },
-        { down: false, key: 9, alt: true },
-        { down: false, key: 164 },
-      ];
-      break;
-    case "print_screen":
-      steps = [
-        { down: true, key: 44 },
-        { down: false, key: 44 },
-      ];
-      break;
-    default:
-      return "";
-  }
-  return `(function () {
-    var stream = window.app && window.app.getStream && window.app.getStream();
-    var input = stream && typeof stream.getInput === "function" ? stream.getInput() : null;
-    if (!input || typeof input.sendKey !== "function") return;
-    var steps = ${JSON.stringify(steps)};
-    for (var i = 0; i < steps.length; i++) {
-      var s = steps[i];
-      input.sendKey(s.down, s.key, {
-        shift: Boolean(s.shift),
-        ctrl: Boolean(s.ctrl),
-        alt: Boolean(s.alt),
-        meta: Boolean(s.meta),
-      });
-    }
-  })();`;
-}
-
-const RESOLUTIONS: readonly RemoteDesktopResolution[] = ["window", "720p", "1080p", "1440p", "4k"];
-const FPS_OPTIONS: readonly RemoteDesktopFps[] = [15, 30, 60, 120];
-const BITRATE_OPTIONS: readonly RemoteDesktopBitrateKbps[] = [2000, 4000, 8000, 15000, 30000];
-const MOUSE_MODES: readonly RemoteDesktopMouseMode[] = ["follow", "relative", "localCursor"];
-const GLASS_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = ["pointAndDrag", "mouseRelative"];
-const TABLET_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = [...GLASS_TOUCH_MODES, "tablet"];
-const TOUCH_MODES: readonly RemoteDesktopTouchMode[] = [...GLASS_TOUCH_MODES, "touch", "localCursor"];
-
-function DesktopTransferProgress(): JSX.Element {
-  const fraction = () => {
-    const status = desktopFileStatus();
-    return status && status.totalBytes > 0 ? Math.min(1, status.transferredBytes / status.totalBytes) : 0;
-  };
-  return (
-    <If when={desktopFileStatus()}>
-      {status => (
-        <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-          <View style={{ flex: 1, minWidth: 0, height: 3, backgroundColor: palette().borderSubtle }}>
-            <View style={{ height: 3, backgroundColor: palette().accent, width: `${100 * fraction()}%` }} />
-          </View>
-          <Text testID="rd-file-progress" style={textStyle("caption", { color: palette().textSecondary })}>
-            {formatPercent(fraction())} · {formatBytes(status().transferredBytes)} / {formatBytes(status().totalBytes)}
-          </Text>
-        </View>
-      )}
-    </If>
-  );
-}
-
-function DesktopTransferStrip(): JSX.Element {
-  const paused = () => desktopFileStatus()?.phase === "paused";
-  const active = () => desktopFileBusy() && !desktopFilePicking();
-  const narrow = signal(untracked(compactLayout));
-  const reveal = async () => {
-    const before = desktopFileStatus();
-    if (!await revealDesktopTransfer() && desktopFileStatus() === before) {
-      pushToast(tr("remoteDesktop.files.revealFailed"), "error");
-    }
-  };
-  return (
-    <If when={desktopFileStatus()}>
-      {status => (
-        <View testID="remote-desktop-transfer"
-          onLayout={event => narrow.set(event.bounds.size.width < 520)}
-          style={{
-            flexShrink: 0, paddingHorizontal: space.md, paddingVertical: space.xs, gap: space.xs,
-            borderBottomWidth: 1, borderBottomColor: palette().borderSubtle,
-            backgroundColor: palette().surfaceElevated,
-          }}>
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-            <Icon name={desktopFileReceiving() ? "download" : "upload"} size={15}
-              color={status().phase === "failed" ? palette().danger : palette().textSecondary} />
-            <View style={{ flex: 1, minWidth: 0, gap: space.xs }}>
-              <Text testID="rd-file-label" style={{
-                ...textStyle("caption", { color: status().phase === "failed" ? palette().danger : palette().text }),
-                numberOfLines: active() ? (narrow() ? 2 : 1) : 3, textOverflow: "ellipsis",
-              }}>{desktopTransferLabel(status())}</Text>
-              <If when={status().destinationPath}>
-                {path => <Text testID="rd-file-path" style={{
-                  ...textStyle("caption", { color: palette().textSecondary }),
-                  numberOfLines: 2, textOverflow: "ellipsis",
-                }}>{path()}</Text>}
-              </If>
-              <If when={!narrow() && active() && status().totalBytes > 0}>
-                <DesktopTransferProgress />
-              </If>
-            </View>
-            <If when={active()}>
-              <Button testID="rd-file-pause" size="sm" variant="secondary"
-                label={tr(paused() ? "remoteDesktop.files.resume" : "remoteDesktop.files.pause")}
-                onPress={() => void controlDesktopTransfer(paused() ? "resume" : "pause")} />
-              <Button testID="rd-file-cancel" label={tr("common.cancel")} size="sm" variant="ghost"
-                onPress={() => void controlDesktopTransfer("cancel")} />
-            </If>
-            <If when={!desktopFileBusy()}>
-              <If when={status().phase === "failed"}>
-                <Button testID="rd-file-retry" label={tr("common.retry")} size="sm" variant="secondary"
-                  onPress={() => void retryDesktopTransfer()} />
-              </If>
-              <If when={status().destinationPath}>
-                <IconButton testID="rd-file-reveal" icon="folder-open" size="sm"
-                  accessibilityLabel={tr("files.revealInFinder")} tooltip={tr("files.revealInFinder")}
-                  onPress={() => void reveal()} />
-              </If>
-              <IconButton testID="rd-file-dismiss" icon="close" size="sm"
-                accessibilityLabel={tr("common.dismiss")} onPress={dismissDesktopTransfer} />
-            </If>
-          </View>
-          <If when={narrow() && active() && status().totalBytes > 0}>
-            <DesktopTransferProgress />
-          </If>
-        </View>
-      )}
-    </If>
-  );
-}
+const RESOLUTIONS: readonly RemoteDesktopResolution[] = ["auto", "720p", "1080p", "1440p", "4k"];
+const FPS_OPTIONS: readonly RemoteDesktopFps[] = [0, 15, 30, 60, 120];
+const BITRATE_OPTIONS: readonly RemoteDesktopBitrateKbps[] = [0, 2000, 4000, 8000, 15000, 30000];
+const RUSTDESK_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = ["pointAndDrag", "mouseRelative"];
+const TABLET_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = [...RUSTDESK_TOUCH_MODES, "tablet"];
 
 export function RemoteDesktopSurface(props: {
   nativeWindow?: boolean;
@@ -1020,9 +215,11 @@ export function RemoteDesktopSurface(props: {
 }): JSX.Element {
   const os = platform.os;
   let webViewRef: WebViewRef | undefined;
-  const glass = () => remoteDesktopTransportMode() === "glass_link";
   const post = (intent: ViewerCommand) => {
-    if (glass()) webViewRef?.postMessage(JSON.stringify(intent));
+    if (intent.type === "keyboard" && os === "android") {
+      webViewRef?.focus();
+    }
+    webViewRef?.postMessage(JSON.stringify(intent));
   };
 
   const displayMenuOpen = signal(false);
@@ -1045,36 +242,57 @@ export function RemoteDesktopSurface(props: {
   const compactToolbar = () => isMobileSurface() && compactLayout();
   const useNativeWindowMenu = () => Boolean(props.nativeWindow) && desktopMenusAvailable;
 
-  // Android's native menu takes focus from the page. WebViewRef.focus() can
-  // only focus its NSH wrapper. Keep hardware input in the viewport until
-  // the user touches the page or opens another menu.
   let viewport: ViewRef | undefined;
   const keySession = signal<string | null>(null);
-  const androidViewport = () => os === "android" && controllerPort()?.kind === "native" &&
-    remoteDesktopOpen() && glass() && !remoteDesktopViewOnly() &&
-    remoteDesktopPhase() === "connected" && !remoteDesktopReconnecting();
-  const captureViewportKeys = () => androidViewport() && !!keySession() &&
-    keySession() === remoteDesktopSessionId() && lifecycle() === "active" &&
-    !controlsMenuOpen() && !displayMenuOpen() && !lockSession() && keyboardFrame().height === 0;
+  const androidViewport = () =>
+    os === "android" &&
+    controllerPort()?.kind === "native" &&
+    remoteDesktopOpen() &&
+    !remoteDesktopViewOnly() &&
+    remoteDesktopPhase() === "connected" &&
+    !remoteDesktopReconnecting();
+  const captureViewportKeys = () =>
+    androidViewport() &&
+    !!keySession() &&
+    keySession() === remoteDesktopSessionId() &&
+    lifecycle() === "active" &&
+    !controlsMenuOpen() &&
+    !displayMenuOpen() &&
+    !lockSession() &&
+    keyboardFrame().height === 0;
   const forwardViewportKey = (event: KeyEvent, down: boolean) => {
     if (!captureViewportKeys() || !event.defaultPrevented || event.isComposing) return;
     if (event.cancelled) return post({ type: "release" });
     const m = event.modifiers;
     post({
-      type: "hardwareKey", down, key: event.key, code: event.code, repeat: event.repeat,
-      ctrlKey: m.control, shiftKey: m.shift, altKey: m.alt, metaKey: m.platform,
+      type: "hardwareKey",
+      down,
+      key: event.key,
+      code: event.code,
+      repeat: event.repeat,
+      ctrlKey: m.control,
+      shiftKey: m.shift,
+      altKey: m.alt,
+      metaKey: m.platform,
     });
   };
-  const viewportKeys = os !== "android" ? {} : {
-    ref: (node: ViewRef) => { viewport = node; },
-    onFocus: () => { if (androidViewport()) keySession.set(remoteDesktopSessionId()); },
-    onBlur: () => {
-      if (captureViewportKeys()) post({ type: "release" });
-      keySession.set(null);
-    },
-    onKeyDown: (event: KeyEvent) => forwardViewportKey(event, true),
-    onKeyUp: (event: KeyEvent) => forwardViewportKey(event, false),
-  };
+  const viewportKeys =
+    os !== "android"
+      ? {}
+      : {
+          ref: (node: ViewRef) => {
+            viewport = node;
+          },
+          onFocus: () => {
+            if (androidViewport()) keySession.set(remoteDesktopSessionId());
+          },
+          onBlur: () => {
+            if (captureViewportKeys()) post({ type: "release" });
+            keySession.set(null);
+          },
+          onKeyDown: (event: KeyEvent) => forwardViewportKey(event, true),
+          onKeyUp: (event: KeyEvent) => forwardViewportKey(event, false),
+        };
 
   const unregisterEsc = registerEscapeDismiss(() => {
     if (displayMenuOpen()) {
@@ -1088,61 +306,11 @@ export function RemoteDesktopSurface(props: {
     return false;
   });
 
-  const focusRemoteViewport = () => {
-    webViewRef?.injectJavaScript(
-      `(function(){try{window.focus();var i=document.getElementById("input");if(i)i.focus();}catch(_e){}})();`,
-    );
-  };
-
-  const prevBridge = installRemoteDesktopWebViewBridge({
-    sendViewerCommand: post,
-    reloadStream: prefs => {
-      webViewRef?.injectJavaScript(buildStreamReloadScript(prefs));
-    },
-    setMouseMode: mode => {
-      if (glass()) return post({ type: "mouse", mode });
-      webViewRef?.injectJavaScript(buildMouseModeScript(mode));
-      focusRemoteViewport();
-    },
-    setTouchMode: mode => {
-      if (glass()) return post({ type: "touch", mode });
-      webViewRef?.injectJavaScript(buildTouchModeScript(mode));
-    },
-    openKeyboard: () => {
-      if (glass()) {
-        if (os === "android") webViewRef?.focus();
-        return post({ type: "keyboard" });
-      }
-      webViewRef?.injectJavaScript(buildOpenKeyboardScript());
-    },
-    setShowStats: enabled => {
-      if (glass()) return post({ type: "stats", enabled });
-      webViewRef?.injectJavaScript(buildStatsToggleScript(enabled));
-      focusRemoteViewport();
-    },
-    lockMouse: () => {
-      if (glass()) return post({ type: "lock" });
-      webViewRef?.injectJavaScript(buildLockMouseScript());
-    },
-    sendShortcut: shortcut => {
-      if (glass()) return post({ type: "shortcut", action: shortcut });
-      webViewRef?.injectJavaScript(buildShortcutScript(shortcut));
-      focusRemoteViewport();
-    },
-  });
-
-  // Live-sync OpenBitFun theme changes into the running Moonlight-Web viewport.
-  effect(() => {
-    if (glass()) return;
-    const p = palette();
-    const url = remoteDesktopViewerUrl();
-    if (!url || !webViewRef) return;
-    webViewRef.injectJavaScript(buildMoonlightThemeScript(p));
-  });
+  installRemoteDesktopWebViewBridge({ sendViewerCommand: post });
 
   cleanup(() => {
     unregisterEsc();
-    installRemoteDesktopWebViewBridge(prevBridge);
+    installRemoteDesktopWebViewBridge(null);
   });
 
   const isFullscreen = () => props.getHandle?.()?.isFullscreen() ?? false;
@@ -1160,15 +328,12 @@ export function RemoteDesktopSurface(props: {
     return right > 0 ? Math.max(space.md, Math.ceil(right) + space.sm) : space.md;
   };
   const topSafeInset = () => (isMobileSurface() ? safeArea().top : 0);
-  // Keep the desktop at its original scale when typing. WKWebView exposes
-  // the occluded area through visualViewport. Android's edge-to-edge activity
-  // reports it to NSH instead, including the gesture bar we already reserve.
   const bottomSafeInset = () => {
     if (!isMobileSurface()) return 0;
     return os === "android" || platform.name === "harmonyos" ? safeArea().bottom : 0;
   };
   const syncKeyboardInset = () => {
-    if (os !== "android" || !glass()) return;
+    if (os !== "android") return;
     post({ type: "keyboardInset", bottom: Math.max(0, keyboardFrame().height - bottomSafeInset()) });
   };
   effect(syncKeyboardInset);
@@ -1196,53 +361,65 @@ export function RemoteDesktopSurface(props: {
   };
 
   const displayTriggerLabel = () => {
-    const res = resolutionShortLabel(remoteDesktopResolution());
+    const res = remoteDesktopResolution();
     const fps = remoteDesktopFps();
-    if (isMobileSurface()) {
-      return `${res} · ${fps}`;
-    }
-    return `${res} · ${fps}fps · ${bitrateShortLabel(remoteDesktopBitrateKbps())}`;
+    const kbps = remoteDesktopBitrateKbps();
+    const parts: string[] = [];
+    if (res !== "auto") parts.push(resolutionShortLabel(res));
+    if (fps !== 0) parts.push(isMobileSurface() ? String(fps) : `${fps}fps`);
+    if (!isMobileSurface() && kbps !== 0) parts.push(bitrateShortLabel(kbps));
+    return parts.length > 0 ? parts.join(" · ") : tr("remoteDesktop.resolution.windowShort");
   };
 
-  const monitors = () => glass() && (remoteDesktopDisplays().length > 1 || remoteDesktopPhase() === "select_display")
-    ? remoteDesktopDisplays().map((d, i) => ({
-        id: "rd-monitor-" + d.id,
-        label: tr("remoteDesktop.monitor", { index: String(i + 1) }) + "  " + d.name,
-        checked: remoteDesktopPhase() !== "select_display" && remoteDesktopActiveDisplay() === d.id,
-        onSelect: () => {
-          displayMenuOpen.set(false);
-          switchRemoteDesktopDisplay(d.id);
-        },
-      })) : [];
+  const codecOptions = (): RemoteDesktopCodecChoice[] => ["auto", ...remoteDesktopAvailableCodecs()];
+
+  const monitors = () =>
+    remoteDesktopDisplays().length > 1 || remoteDesktopPhase() === "select_display"
+      ? remoteDesktopDisplays().map((d, i) => ({
+          id: "rd-monitor-" + d.id,
+          label: tr("remoteDesktop.monitor", { index: String(i + 1) }) + "  " + d.name,
+          checked: remoteDesktopPhase() !== "select_display" && remoteDesktopActiveDisplay() === d.id,
+          onSelect: () => {
+            displayMenuOpen.set(false);
+            switchRemoteDesktopDisplay(d.id);
+          },
+        }))
+      : [];
 
   const displayNativeMenuItems = (): MenuItem[] => [
     ...monitors(),
     { label: tr("remoteDesktop.resolution"), disabled: true },
-    ...RESOLUTIONS.map(res => ({
+    ...RESOLUTIONS.map((res) => ({
       label: resolutionMenuLabel(res),
       checked: remoteDesktopResolution() === res,
       onSelect: () => setRemoteDesktopResolution(res),
     })),
     { type: "separator" },
     { label: tr("remoteDesktop.fps"), disabled: true },
-    ...FPS_OPTIONS.map(fps => ({
-      label: `${fps} fps`,
+    ...FPS_OPTIONS.map((fps) => ({
+      label: fpsMenuLabel(fps),
       checked: remoteDesktopFps() === fps,
       onSelect: () => setRemoteDesktopFps(fps),
     })),
     { type: "separator" },
     { label: tr("remoteDesktop.bitrate"), disabled: true },
-    ...BITRATE_OPTIONS.map(kbps => ({
+    ...BITRATE_OPTIONS.map((kbps) => ({
       label: bitrateMenuLabel(kbps),
       checked: remoteDesktopBitrateKbps() === kbps,
       onSelect: () => setRemoteDesktopBitrateKbps(kbps),
     })),
+    { type: "separator" },
+    ...codecOptions().map((codec) => ({
+      label: codecMenuLabel(codec),
+      checked: remoteDesktopPreferredCodec() === codec,
+      onSelect: () => setRemoteDesktopCodec(codec),
+    })),
   ];
 
   const displayDropdownItems = (): DropdownMenuItem[] => [
-    ...monitors().map(item => ({ ...item, active: item.checked })),
+    ...monitors().map((item) => ({ ...item, active: item.checked })),
     { id: "rd-hdr-res", label: tr("remoteDesktop.resolution"), header: true },
-    ...RESOLUTIONS.map(res => ({
+    ...RESOLUTIONS.map((res) => ({
       id: `rd-res-${res}`,
       label: resolutionMenuLabel(res),
       active: remoteDesktopResolution() === res,
@@ -1252,9 +429,9 @@ export function RemoteDesktopSurface(props: {
       },
     })),
     { id: "rd-hdr-fps", label: tr("remoteDesktop.fps"), header: true, separator: true },
-    ...FPS_OPTIONS.map(fps => ({
+    ...FPS_OPTIONS.map((fps) => ({
       id: `rd-fps-${fps}`,
-      label: `${fps} fps`,
+      label: fpsMenuLabel(fps),
       active: remoteDesktopFps() === fps,
       onSelect: () => {
         displayMenuOpen.set(false);
@@ -1262,7 +439,7 @@ export function RemoteDesktopSurface(props: {
       },
     })),
     { id: "rd-hdr-bitrate", label: tr("remoteDesktop.bitrate"), header: true, separator: true },
-    ...BITRATE_OPTIONS.map(kbps => ({
+    ...BITRATE_OPTIONS.map((kbps) => ({
       id: `rd-bitrate-${kbps}`,
       label: bitrateMenuLabel(kbps),
       active: remoteDesktopBitrateKbps() === kbps,
@@ -1271,52 +448,57 @@ export function RemoteDesktopSurface(props: {
         setRemoteDesktopBitrateKbps(kbps);
       },
     })),
+    ...codecOptions().map((codec, idx) => ({
+      id: `rd-codec-${codec}`,
+      label: codecMenuLabel(codec),
+      active: remoteDesktopPreferredCodec() === codec,
+      separator: idx === 0,
+      onSelect: () => {
+        displayMenuOpen.set(false);
+        setRemoteDesktopCodec(codec);
+      },
+    })),
   ];
 
-  const sessionLabel = () => [
-    routeTierLabel(remoteDesktopRouteTier()),
-    tr(remoteDesktopViewOnly() ? "remoteDesktop.viewOnly" : "remoteDesktop.controlMode"),
-  ].join(" · ");
+  const sessionLabel = () =>
+    [
+      routeTierLabel(remoteDesktopRouteTier()),
+      tr(remoteDesktopViewOnly() ? "remoteDesktop.viewOnly" : "remoteDesktop.controlMode"),
+    ].join(" · ");
+
   const statsItem = () => ({
-    id: "rd-show-stats", label: tr("remoteDesktop.showStats"),
-    checked: remoteDesktopShowStats(), onSelect: toggleRemoteDesktopStats,
+    id: "rd-show-stats",
+    label: tr("remoteDesktop.showStats"),
+    checked: remoteDesktopShowStats(),
+    onSelect: toggleRemoteDesktopStats,
   });
   const reconnectItem = () => ({
-    id: "rd-reconnect", label: tr("remoteDesktop.reconnect"), checked: false, onSelect: handleReconnect,
+    id: "rd-reconnect",
+    label: tr("remoteDesktop.reconnect"),
+    checked: false,
+    onSelect: handleReconnect,
   });
-  const mediaControls = () => glass() ? [
+  const mediaControls = () => [
     {
-      id: "rd-view-only", label: tr("remoteDesktop.viewOnly"),
-      checked: remoteDesktopViewOnly(), onSelect: switchRemoteDesktopAccess,
+      id: "rd-view-only",
+      label: tr("remoteDesktop.viewOnly"),
+      checked: remoteDesktopViewOnly(),
+      onSelect: switchRemoteDesktopAccess,
     },
     {
-      id: "rd-audio", label: tr("remoteDesktop.audio"),
-      checked: remoteDesktopAudio(), onSelect: toggleRemoteDesktopAudio,
+      id: "rd-audio",
+      label: tr("remoteDesktop.audio"),
+      checked: remoteDesktopAudio(),
+      onSelect: toggleRemoteDesktopAudio,
     },
     {
-      id: "rd-fit", label: tr("remoteDesktop.fit"),
-      checked: false, onSelect: () => post({ type: "resetZoom" }),
+      id: "rd-fit",
+      label: tr("remoteDesktop.fit"),
+      checked: false,
+      onSelect: () => post({ type: "resetZoom" }),
     },
     ...(remoteDesktopViewOnly() ? [statsItem(), reconnectItem()] : []),
-  ] : [];
-
-  const transferItems = () => {
-    const endpoint = desktopFileEndpoint();
-    if (!endpoint || remoteDesktopPhase() !== "connected" || remoteDesktopViewOnly()) return [];
-    const pick = (kind: "file" | "folder" | "photo" | "receive") => () => {
-      controlsMenuOpen.set(false);
-      void startDesktopTransfer(kind);
-    };
-    return [
-      { id: "rd-file-send", label: tr("remoteDesktop.files.send"), icon: "upload" as const, onSelect: pick("file") },
-      "files" in endpoint
-        ? { id: "rd-file-photo", label: tr("remoteDesktop.files.photo"), icon: "image" as const, onSelect: pick("photo") }
-        : { id: "rd-file-folder", label: tr("remoteDesktop.files.folder"), icon: "folder-open" as const, onSelect: pick("folder") },
-      { id: "rd-file-receive", label: tr("remoteDesktop.files.receive"), icon: "download" as const, onSelect: pick("receive") },
-    ].map(item => ({ ...item, testID: item.id, disabled: desktopFileBusy() }));
-  };
-
-  const fileMenu = (): MenuItem[] => transferItems().map(({ label, disabled, onSelect }) => ({ label, disabled, onSelect }));
+  ];
 
   const shortcutItem = (action: RemoteDesktopShortcutId, label: string) => ({
     id: "rd-key-" + action,
@@ -1328,83 +510,80 @@ export function RemoteDesktopSurface(props: {
       sendRemoteDesktopShortcut(action);
     },
   });
-  const shortcuts = (pasteInClipboardSection = false) => {
-    const mac = glass() && remoteDesktopPlatform() === "macos";
+
+  const shortcuts = () => {
+    const mac = remoteDesktopPlatform() === "macos";
     const items: [RemoteDesktopShortcutId, string][] = [
+      ...(mac ? [] : ([["ctrl_alt_del", "Ctrl+Alt+Del"]] as [RemoteDesktopShortcutId, string][])),
       ["win", mac ? "Mission Control" : tr("remoteDesktop.shortcut.win")],
       ["task_manager", mac ? "⌘ ⌥ Esc" : tr("remoteDesktop.shortcut.taskManager")],
       ["alt_tab", mac ? "⌘ Tab" : tr("remoteDesktop.shortcut.altTab")],
       ["print_screen", mac ? "⌘ ⇧ 3" : tr("remoteDesktop.shortcut.printScreen")],
+      ["copy", tr("common.copy")],
+      ["paste", tr("common.paste")],
+      ["select_all", mac ? "⌘ A" : "Ctrl+A"],
+      ["undo", mac ? "⌘ Z" : "Ctrl+Z"],
+      ["run", mac ? "⌘ Space" : "Win+R"],
+      ["desktop", mac ? "F11" : "Win+D"],
+      ["escape", "Esc"],
+      ["tab", "Tab"],
+      ["delete", "Del"],
     ];
-    if (glass()) items.push(
-      ["copy", tr("common.copy")], ["paste", tr("common.paste")],
-      ["select_all", mac ? "⌘ A" : "Ctrl+A"], ["undo", mac ? "⌘ Z" : "Ctrl+Z"],
-      ["run", mac ? "⌘ Space" : "Win+R"], ["desktop", mac ? "F11" : "Win+D"],
-      ["escape", "Esc"], ["tab", "Tab"], ["delete", "Del"],
-    );
-    return items
-      .filter(([action]) => action !== "paste" || !pasteInClipboardSection)
-      .map(([action, label]) => shortcutItem(action, label));
+    return items.map(([action, label]) => shortcutItem(action, label));
   };
 
   const interactiveNativeMenuItems = (): MenuItem[] => [
-    ...(transferItems().length ? [{ label: tr("remoteDesktop.files.title"), submenu: fileMenu() }] : []),
-    { label: tr("remoteDesktop.mouseMode"), disabled: true },
-    ...MOUSE_MODES.map(mode => ({
-      label: mouseModeLabel(mode),
-      checked: remoteDesktopMouseMode() === mode,
-      onSelect: () => setRemoteDesktopMouseMode(mode),
-    })),
-    { type: "separator" },
-    {
-      label: tr("remoteDesktop.lockMouse"),
-      onSelect: () => lockRemoteDesktopMouse(),
-    },
+    ...(remoteDesktopCanTransferFiles()
+      ? [
+          {
+            label: tr("remoteDesktop.files.title"),
+            onSelect: () => toggleRemoteDesktopFiles(),
+          },
+          { type: "separator" as const },
+        ]
+      : []),
     {
       label: tr("remoteDesktop.clipboardSync"),
       checked: remoteDesktopClipboardSync(),
-      onSelect: () => toggleRemoteDesktopClipboardSync(),
+      onSelect: () => void toggleRemoteDesktopClipboardSync(),
     },
     statsItem(),
-    {
-      label: tr("remoteDesktop.shortcuts"),
-      submenu: shortcuts(),
-    },
-    ...(remoteDesktopHostAllowUnlock() && (!glass() || remoteDesktopHostScreenLocked())
+    { label: tr("remoteDesktop.shortcuts"), submenu: shortcuts() },
+    ...(remoteDesktopHostAllowUnlock() && remoteDesktopHostScreenLocked()
       ? [
           { type: "separator" as const },
-          {
-            label: tr("remoteDesktop.unlockDevice"),
-            onSelect: () => void unlockRemoteDesktop(),
-          },
+          { label: tr("remoteDesktop.unlockDevice"), onSelect: () => void unlockRemoteDesktop() },
         ]
       : []),
     { type: "separator" },
     reconnectItem(),
-    ...(remoteDesktopCanLock() ? [{
-      label: tr("remoteDesktop.lockAndDisconnect"), onSelect: askToLock, disabled: remoteDesktopLocking(),
-    }] : []),
+    ...(remoteDesktopCanLock()
+      ? [{ label: tr("remoteDesktop.lockAndDisconnect"), onSelect: askToLock, disabled: remoteDesktopLocking() }]
+      : []),
   ];
 
   const controlsNativeMenuItems = (): MenuItem[] => [
-    ...(glass() ? [{ label: sessionLabel(), disabled: true }] : []),
+    { label: sessionLabel(), disabled: true },
     ...mediaControls(),
     ...(remoteDesktopViewOnly() ? [] : interactiveNativeMenuItems()),
   ];
 
   const controlsDropdownItems = (): DropdownMenuItem[] => {
     const mobile = isMobileSurface();
-    const items: DropdownMenuItem[] = mediaControls().map(item => ({
-      ...item,
-      testID: item.id,
-      active: item.checked,
-      onSelect: () => { controlsMenuOpen.set(false); item.onSelect(); },
-    }));
-    if (glass()) items.unshift({ id: "rd-session-mode", label: sessionLabel(), header: true });
+    const items: DropdownMenuItem[] = [
+      { id: "rd-session-mode", label: sessionLabel(), header: true },
+      ...mediaControls().map((item) => ({
+        ...item,
+        testID: item.id,
+        active: item.checked,
+        onSelect: () => {
+          controlsMenuOpen.set(false);
+          item.onSelect();
+        },
+      })),
+    ];
     if (remoteDesktopViewOnly()) return items;
-    // Keep the explicit send action in the first phone viewport, even when
-    // the host offers both file transfers and unlocking.
-    const phonePaste = mobile && controllerPort()?.kind === "native" && glass() && remoteDesktopClipboardSync();
+
     const clipboardItem: DropdownMenuItem = {
       id: "rd-clipboard-sync",
       testID: "rd-clipboard-sync",
@@ -1412,20 +591,30 @@ export function RemoteDesktopSurface(props: {
       active: remoteDesktopClipboardSync(),
       onSelect: () => {
         controlsMenuOpen.set(false);
-        toggleRemoteDesktopClipboardSync();
+        void toggleRemoteDesktopClipboardSync();
       },
     };
     if (mobile) items.push(clipboardItem);
-    if (phonePaste) items.push(shortcutItem("paste", tr("remoteDesktop.pastePhoneClipboard")));
-    items.push(...transferItems());
+    if (remoteDesktopCanTransferFiles()) {
+      items.push({
+        id: "rd-files-drawer",
+        testID: "rd-files-drawer",
+        label: tr("remoteDesktop.files.title"),
+        icon: "files",
+        onSelect: () => {
+          controlsMenuOpen.set(false);
+          toggleRemoteDesktopFiles();
+        },
+      });
+    }
+
     if (mobile) {
-      // Glass maps the two additional Moonlight modes to its direct and trackpad gestures.
       const selected = remoteDesktopTouchMode();
-      const active = !glass() ? selected
-        : selected === "touch" ? "pointAndDrag" : selected === "localCursor" ? "mouseRelative" : selected;
+      const active =
+        selected === "touch" ? "pointAndDrag" : selected === "localCursor" ? "mouseRelative" : selected;
       items.push(
         { id: "rd-hdr-touch", label: tr("remoteDesktop.touchMode"), header: true },
-        ...(glass() ? (remoteDesktopNativeTouch() ? TABLET_TOUCH_MODES : GLASS_TOUCH_MODES) : TOUCH_MODES).map(mode => ({
+        ...(remoteDesktopNativeTouch() ? TABLET_TOUCH_MODES : RUSTDESK_TOUCH_MODES).map((mode) => ({
           id: `rd-touch-${mode}`,
           testID: `rd-touch-${mode}`,
           label: touchModeLabel(mode),
@@ -1446,31 +635,9 @@ export function RemoteDesktopSurface(props: {
           },
         },
       );
-    } else {
-      items.push(
-        { id: "rd-hdr-mouse", label: tr("remoteDesktop.mouseMode"), header: true },
-        ...MOUSE_MODES.map(mode => ({
-          id: `rd-mouse-${mode}`,
-          label: mouseModeLabel(mode),
-          active: remoteDesktopMouseMode() === mode,
-          onSelect: () => {
-            controlsMenuOpen.set(false);
-            setRemoteDesktopMouseMode(mode);
-          },
-        })),
-        {
-          id: "rd-lock-mouse",
-          label: tr("remoteDesktop.lockMouse"),
-          separator: true,
-          onSelect: () => {
-            controlsMenuOpen.set(false);
-            lockRemoteDesktopMouse();
-          },
-        },
-      );
     }
 
-    if (remoteDesktopHostAllowUnlock() && (!glass() || remoteDesktopHostScreenLocked())) {
+    if (remoteDesktopHostAllowUnlock() && remoteDesktopHostScreenLocked()) {
       items.push({
         id: "rd-unlock-device",
         label: tr("remoteDesktop.unlockDevice"),
@@ -1485,9 +652,12 @@ export function RemoteDesktopSurface(props: {
 
     if (remoteDesktopCanLock()) {
       items.push({
-        id: "rd-lock-and-disconnect", testID: "rd-lock-and-disconnect",
-        label: tr("remoteDesktop.lockAndDisconnect"), separator: true,
-        disabled: remoteDesktopLocking(), onSelect: askToLock,
+        id: "rd-lock-and-disconnect",
+        testID: "rd-lock-and-disconnect",
+        label: tr("remoteDesktop.lockAndDisconnect"),
+        separator: true,
+        disabled: remoteDesktopLocking(),
+        onSelect: askToLock,
       });
     }
     if (!mobile) items.push(clipboardItem);
@@ -1502,7 +672,7 @@ export function RemoteDesktopSurface(props: {
         },
       },
       { id: "rd-hdr-shortcuts", label: tr("remoteDesktop.shortcuts"), header: true, separator: true },
-      ...shortcuts(phonePaste),
+      ...shortcuts(),
     );
 
     if (mobile) {
@@ -1532,9 +702,8 @@ export function RemoteDesktopSurface(props: {
   };
 
   const dismissViewerKeyboard = () => {
-    if (!isMobileSurface() || !glass()) return;
+    if (!isMobileSurface()) return;
     post({ type: "keyboard", visible: false });
-    // Blurring the DOM input alone can leave Gboard covering the sheet.
     if (keyboardFrame().height > 0) {
       webViewRef?.blur();
       Keyboard.dismiss();
@@ -1548,7 +717,7 @@ export function RemoteDesktopSurface(props: {
     }
     dismissViewerKeyboard();
     controlsMenuOpen.set(false);
-    displayMenuOpen.update(v => !v);
+    displayMenuOpen.update((v) => !v);
   };
 
   const openControlsMenu = () => {
@@ -1558,15 +727,8 @@ export function RemoteDesktopSurface(props: {
     }
     dismissViewerKeyboard();
     displayMenuOpen.set(false);
-    controlsMenuOpen.update(v => !v);
+    controlsMenuOpen.update((v) => !v);
   };
-
-  const initialShim = () =>
-    buildMoonlightThemeScript(untracked(palette), {
-      mouseMode: untracked(remoteDesktopMouseMode),
-      touchMode: untracked(remoteDesktopTouchMode),
-      showStats: untracked(remoteDesktopShowStats),
-    });
 
   return (
     <View
@@ -1583,13 +745,9 @@ export function RemoteDesktopSurface(props: {
       }}
     >
       <If when={hasWindowsTitleBar()}>
-        <WindowsChromeTitleBar
-          testID="remote-desktop-windows-title-bar"
-          title={windowTitle}
-        />
+        <WindowsChromeTitleBar testID="remote-desktop-windows-title-bar" title={windowTitle} />
       </If>
 
-      {/* Compact top control toolbar (also acts as macOS window drag strip; collapsible on mobile) */}
       <If when={!toolbarCollapsed() || remoteDesktopPhase() !== "connected"}>
         <View
           testID="remote-desktop-toolbar"
@@ -1630,8 +788,12 @@ export function RemoteDesktopSurface(props: {
                 <Badge label={tr("remoteDesktop.viewOnly")} tone="accent" size={isMobileSurface() ? "xs" : "sm"} />
               </View>
             </If>
-            <If when={(!compactToolbar() || !remoteDesktopViewOnly()) &&
-              (!isMobileSurface() || remoteDesktopRouteTier() !== "unknown")}>
+            <If
+              when={
+                (!compactToolbar() || !remoteDesktopViewOnly()) &&
+                (!isMobileSurface() || remoteDesktopRouteTier() !== "unknown")
+              }
+            >
               <Badge
                 label={routeTierLabel(remoteDesktopRouteTier())}
                 tone={routeTierTone(remoteDesktopRouteTier())}
@@ -1641,19 +803,28 @@ export function RemoteDesktopSurface(props: {
           </View>
 
           <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
-            <If when={remoteDesktopPhase() === "connected" && !remoteDesktopViewOnly() &&
-              remoteDesktopHostAllowUnlock() && remoteDesktopHostScreenLocked()}>
-              <If when={compactToolbar()} else={
-                <Button
-                  testID="remote-desktop-unlock-button"
-                  label={tr("remoteDesktop.unlockDevice")}
-                  leadingIcon="key"
-                  variant="secondary"
-                  size="sm"
-                  loading={remoteDesktopUnlocking()}
-                  onPress={() => void unlockRemoteDesktop()}
-                />
-              }>
+            <If
+              when={
+                remoteDesktopPhase() === "connected" &&
+                !remoteDesktopViewOnly() &&
+                remoteDesktopHostAllowUnlock() &&
+                remoteDesktopHostScreenLocked()
+              }
+            >
+              <If
+                when={compactToolbar()}
+                else={
+                  <Button
+                    testID="remote-desktop-unlock-button"
+                    label={tr("remoteDesktop.unlockDevice")}
+                    leadingIcon="key"
+                    variant="secondary"
+                    size="sm"
+                    loading={remoteDesktopUnlocking()}
+                    onPress={() => void unlockRemoteDesktop()}
+                  />
+                }
+              >
                 <IconButton
                   testID="remote-desktop-unlock-button"
                   icon="key"
@@ -1666,7 +837,14 @@ export function RemoteDesktopSurface(props: {
               </If>
             </If>
 
-            <If when={isMobileSurface() && !remoteDesktopViewOnly() && !remoteDesktopViewerKeyboardVisible() && remoteDesktopPhase() === "connected"}>
+            <If
+              when={
+                isMobileSurface() &&
+                !remoteDesktopViewOnly() &&
+                !remoteDesktopViewerKeyboardVisible() &&
+                remoteDesktopPhase() === "connected"
+              }
+            >
               <IconButton
                 testID="remote-desktop-keyboard-button"
                 icon="keyboard"
@@ -1677,30 +855,33 @@ export function RemoteDesktopSurface(props: {
               />
             </If>
 
-            <If when={useNativeWindowMenu() && transferItems().length > 0}>
+            <If when={remoteDesktopCanTransferFiles()}>
               <IconButton
                 testID="remote-desktop-files"
                 icon="files"
                 size="sm"
-                disabled={desktopFileBusy()}
                 accessibilityLabel={tr("remoteDesktop.files.title")}
                 tooltip={tr("remoteDesktop.files.title")}
-                onPress={() => void Menu.popup(fileMenu())}
+                onPress={() => toggleRemoteDesktopFiles()}
               />
             </If>
-            <View ref={node => displayAnchor.set(node)}>
-              <If when={compactToolbar()} else={
-                <Button
-                  testID="remote-desktop-display-menu"
-                  label={displayTriggerLabel()}
-                  variant="ghost"
-                  size="sm"
-                  trailingIcon="chevron-down"
-                  tooltip={tr("remoteDesktop.displaySettings")}
-                  accessibilityLabel={tr("remoteDesktop.displaySettings")}
-                  onPress={openDisplayMenu}
-                />
-              }>
+
+            <View ref={(node) => displayAnchor.set(node)}>
+              <If
+                when={compactToolbar()}
+                else={
+                  <Button
+                    testID="remote-desktop-display-menu"
+                    label={displayTriggerLabel()}
+                    variant="ghost"
+                    size="sm"
+                    trailingIcon="chevron-down"
+                    tooltip={tr("remoteDesktop.displaySettings")}
+                    accessibilityLabel={tr("remoteDesktop.displaySettings")}
+                    onPress={openDisplayMenu}
+                  />
+                }
+              >
                 <IconButton
                   testID="remote-desktop-display-menu"
                   icon="monitor"
@@ -1721,7 +902,7 @@ export function RemoteDesktopSurface(props: {
               />
             </If>
 
-            <View ref={node => controlsAnchor.set(node)}>
+            <View ref={(node) => controlsAnchor.set(node)}>
               <IconButton
                 testID="remote-desktop-controls-menu"
                 icon="sliders"
@@ -1750,14 +931,12 @@ export function RemoteDesktopSurface(props: {
               />
             </If>
 
-            <If when={compactToolbar()} else={
-              <Button
-                label={tr("remoteDesktop.disconnect")}
-                variant="danger"
-                size="sm"
-                onPress={handleClose}
-              />
-            }>
+            <If
+              when={compactToolbar()}
+              else={
+                <Button label={tr("remoteDesktop.disconnect")} variant="danger" size="sm" onPress={handleClose} />
+              }
+            >
               <IconButton
                 testID="remote-desktop-disconnect"
                 icon="close"
@@ -1772,7 +951,6 @@ export function RemoteDesktopSurface(props: {
         </View>
       </If>
 
-      <DesktopTransferStrip />
       <If when={remoteDesktopPhase() === "connected" && remoteDesktopRouteTier() === "relayed_server"}>
         <View
           style={{
@@ -1802,16 +980,26 @@ export function RemoteDesktopSurface(props: {
         onClose={() => lockSession.set(null)}
         footer={
           <View style={{ flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: space.sm }}>
-            <Button testID="rd-lock-cancel" label={tr("common.cancel")} size="sm"
-              variant="ghost" onPress={() => lockSession.set(null)} />
-            <Button testID="rd-lock-confirm" label={tr("remoteDesktop.lockAndDisconnect")}
-              variant="primary" size="sm" loading={remoteDesktopLocking()}
+            <Button
+              testID="rd-lock-cancel"
+              label={tr("common.cancel")}
+              size="sm"
+              variant="ghost"
+              onPress={() => lockSession.set(null)}
+            />
+            <Button
+              testID="rd-lock-confirm"
+              label={tr("remoteDesktop.lockAndDisconnect")}
+              variant="primary"
+              size="sm"
+              loading={remoteDesktopLocking()}
               disabled={!remoteDesktopCanLock() || remoteDesktopLocking()}
               onPress={() => {
                 const id = lockSession();
                 lockSession.set(null);
                 if (id) void lockAndDisconnect(id);
-              }} />
+              }}
+            />
           </View>
         }
       >
@@ -1820,7 +1008,6 @@ export function RemoteDesktopSurface(props: {
         </Text>
       </ModalDialog>
 
-      {/* The bootstrap fragment stays inside a private, loopback-only document. */}
       <View
         {...viewportKeys}
         focusable={androidViewport() || undefined}
@@ -1834,9 +1021,9 @@ export function RemoteDesktopSurface(props: {
         }}
       >
         <If when={remoteDesktopViewerUrl()}>
-          {url => (
+          {(url) => (
             <WebView
-              ref={node => {
+              ref={(node) => {
                 webViewRef = node;
               }}
               accessibilityLabel="remote-desktop-webview"
@@ -1845,23 +1032,13 @@ export function RemoteDesktopSurface(props: {
               javaScriptEnabled={true}
               incognito={true}
               scrollable={false}
-              injectedJavaScriptBeforeContentLoaded={glass() ? undefined : initialShim()}
-              onMessage={event => receiveRemoteDesktopViewerEvent(event.data)}
+              onMessage={(event) => receiveRemoteDesktopViewerEvent(event.data)}
               onError={() => {
                 if (remoteDesktopViewerUrl() === url()) failRemoteDesktopViewer("viewer_load_failed");
               }}
               onLoad={() => {
-                if (glass()) {
-                  syncKeyboardInset();
-                  return post({ type: "state" });
-                }
-                webViewRef?.injectJavaScript(
-                  buildMoonlightThemeScript(untracked(palette), {
-                    mouseMode: untracked(remoteDesktopMouseMode),
-                    touchMode: untracked(remoteDesktopTouchMode),
-                    showStats: untracked(remoteDesktopShowStats),
-                  }),
-                );
+                syncKeyboardInset();
+                post({ type: "state" });
               }}
               style={{
                 flex: 1,
@@ -1874,7 +1051,6 @@ export function RemoteDesktopSurface(props: {
           )}
         </If>
 
-        {/* Floating restore pill when mobile user collapses the top toolbar for full-screen landscape control */}
         <If when={toolbarCollapsed() && remoteDesktopPhase() === "connected"}>
           <View
             style={{
@@ -1956,12 +1132,7 @@ export function RemoteDesktopSurface(props: {
                     onPress={openDisplayMenu}
                   />
                 </If>
-                <Button
-                  label={tr("remoteDesktop.disconnect")}
-                  variant="ghost"
-                  size="sm"
-                  onPress={handleClose}
-                />
+                <Button label={tr("remoteDesktop.disconnect")} variant="ghost" size="sm" onPress={handleClose} />
               </View>
             </If>
 
@@ -1979,12 +1150,7 @@ export function RemoteDesktopSurface(props: {
                 {remoteDesktopError() ?? tr("error.unsupported")}
               </Text>
               <View style={{ flexDirection: "row", justifyContent: "center", flexWrap: "wrap", gap: space.sm }}>
-                <Button
-                  label={tr("shell.retryNow")}
-                  variant="primary"
-                  size="sm"
-                  onPress={handleReconnect}
-                />
+                <Button label={tr("shell.retryNow")} variant="primary" size="sm" onPress={handleReconnect} />
                 <If when={remoteDesktopInputUnavailable() && !remoteDesktopViewOnly()}>
                   <Button
                     testID="remote-desktop-retry-view-only"
@@ -1994,12 +1160,7 @@ export function RemoteDesktopSurface(props: {
                     onPress={handleViewOnly}
                   />
                 </If>
-                <Button
-                  label={tr("remoteDesktop.disconnect")}
-                  variant="ghost"
-                  size="sm"
-                  onPress={handleClose}
-                />
+                <Button label={tr("remoteDesktop.disconnect")} variant="ghost" size="sm" onPress={handleClose} />
               </View>
             </If>
           </View>
@@ -2009,11 +1170,6 @@ export function RemoteDesktopSurface(props: {
   );
 }
 
-/**
- * Full-viewport fallback overlay rendered inside `App.tsx` ONLY on surfaces without
- * multi-window support (Mobile NSH and Browser web controller). On Desktop NSH,
- * `startRemoteDesktopWindow` opens a dedicated standalone OS window instead.
- */
 export function RemoteDesktopOverlay(): JSX.Element {
   return (
     <If when={remoteDesktopOpen() && !remoteDesktopNativeWindowAvailable()}>
@@ -2040,8 +1196,12 @@ export function RemoteDesktopOverlay(): JSX.Element {
 function IncomingSessionRow(props: { session: RemoteDesktopHostSessionInfo }) {
   const pending = signal(false);
   const name = () => props.session.controllerName || tr("device.remoteDesktop");
-  const access = () => props.session.viewOnly === true ? tr("remoteDesktop.viewOnly")
-    : props.session.viewOnly === false ? tr("remoteDesktop.controlMode") : tr("common.connected");
+  const access = () =>
+    props.session.viewOnly === true
+      ? tr("remoteDesktop.viewOnly")
+      : props.session.viewOnly === false
+        ? tr("remoteDesktop.controlMode")
+        : tr("common.connected");
   async function disconnect() {
     if (pending()) return;
     pending.set(true);
@@ -2054,29 +1214,40 @@ function IncomingSessionRow(props: { session: RemoteDesktopHostSessionInfo }) {
   return (
     <View style={{ flexDirection: "row", minWidth: 0, alignItems: "center", gap: space.sm }}>
       <Icon name="monitor" size={14} color={palette().accent} />
-      <Text style={{
-        ...textStyle("caption", { color: palette().text }), fontWeight: uiFontWeight("600"),
-        minWidth: 0, flexShrink: 1, numberOfLines: 1, textOverflow: "ellipsis",
-      }}>{name()}</Text>
+      <Text
+        style={{
+          ...textStyle("caption", { color: palette().text }),
+          fontWeight: uiFontWeight("600"),
+          minWidth: 0,
+          flexShrink: 1,
+          numberOfLines: 1,
+          textOverflow: "ellipsis",
+        }}
+      >
+        {name()}
+      </Text>
       <Badge label={access()} size="xs" />
       <Button
         testID={`remote-desktop-end-${props.session.sessionId}`}
         label={tr("remoteDesktop.disconnect")}
         accessibilityLabel={tr("remoteDesktop.disconnectController", { controller: name() })}
-        variant="danger" size="sm" loading={pending()} disabled={pending()}
+        variant="danger"
+        size="sm"
+        loading={pending()}
+        disabled={pending()}
         onPress={() => void disconnect()}
       />
     </View>
   );
 }
 
-/** Keep a single session one click away. Expand concurrent sessions by id,
- * so a newly attached viewer can never change which session a row ends. */
 export function RemoteDesktopHostBanner(): JSX.Element {
   const expanded = signal(false);
   const multiple = () => remoteDesktopHostSessions().length > 1;
   const width = () => Math.min(layout.inspectorMinWidth, windowSize().width - 2 * space.md);
-  effect(() => { if (!multiple()) expanded.set(false); });
+  effect(() => {
+    if (!multiple()) expanded.set(false);
+  });
   return (
     <If when={remoteDesktopHostSessions().length > 0}>
       <View
@@ -2097,19 +1268,32 @@ export function RemoteDesktopHostBanner(): JSX.Element {
           boxShadow: elevationShadow(2),
         }}
       >
-        <If when={multiple()} else={
-          <If when={remoteDesktopHostSessions()[0]}>{session => <IncomingSessionRow session={session()} />}</If>
-        }>
-          <Button testID="remote-desktop-incoming-list" size="sm" variant="ghost" leadingIcon="monitor"
+        <If
+          when={multiple()}
+          else={
+            <If when={remoteDesktopHostSessions()[0]}>{(session) => <IncomingSessionRow session={session()} />}</If>
+          }
+        >
+          <Button
+            testID="remote-desktop-incoming-list"
+            size="sm"
+            variant="ghost"
+            leadingIcon="monitor"
             label={tr("remoteDesktop.incomingCount", { count: formatCount(remoteDesktopHostSessions().length) })}
             trailingIcon={expanded() ? "chevron-up" : "chevron-down"}
-            expanded={expanded()} onPress={() => expanded.update(value => !value)} />
+            expanded={expanded()}
+            onPress={() => expanded.update((value) => !value)}
+          />
           <If when={expanded()}>
-            <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel scrollbar
+            <Scroll
+              wheelLineHeight={desktopWheelLineHeight()}
+              smoothWheel
+              scrollbar
               style={{ width: width() - 2 * space.sm, maxHeight: windowSize().height / 2, minHeight: 0 }}
-              contentStyle={{ gap: space.xs }}>
-              <Each of={remoteDesktopHostSessions()} key={s => s.sessionId}>
-                {session => <IncomingSessionRow session={session()} />}
+              contentStyle={{ gap: space.xs }}
+            >
+              <Each of={remoteDesktopHostSessions()} key={(s) => s.sessionId}>
+                {(session) => <IncomingSessionRow session={session()} />}
               </Each>
             </Scroll>
           </If>

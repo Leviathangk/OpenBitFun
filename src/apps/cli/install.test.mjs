@@ -80,7 +80,7 @@ for (const shell of shells) test(shell + ' serializes CLI updates, publishes com
     ...process.env,
     OPENBITFUN_INSTALL_TEST_ROOT: temp,
     OPENBITFUN_INSTALL_TEST_STAGER: fileURLToPath(new URL('../../../scripts/cli/stage-remote-desktop.mjs', import.meta.url)),
-    MEDIA_BIN: process.platform === 'win32' ? 'openbitfun-rd-stream.exe' : 'openbitfun-rd-stream',
+    MEDIA_BIN: process.platform === 'win32' ? 'openbitfun-rustdesk.exe' : 'openbitfun-rustdesk',
   };
   let result;
   if (shell !== 'bash') {
@@ -109,7 +109,7 @@ function Move-Item {
     if ($scenario -eq 'helper') {
       [IO.File]::WriteAllText((Join-Path $Destination $env:MEDIA_BIN), 'corrupt')
     } else {
-      [IO.File]::Delete((Join-Path $Destination 'viewer/input.js'))
+      [IO.File]::Delete((Join-Path $Destination 'NOTICES.txt'))
     }
   }
 }
@@ -126,11 +126,13 @@ Install-OpenBitFunCli $source $hostSource $destination
 Check ([IO.File]::ReadAllText((Join-Path $destination 'openbitfun.exe')) -eq 'new')
 Check ([IO.File]::ReadAllText((Join-Path $destination 'user.txt')) -eq 'keep')
 $stageMedia = $env:OPENBITFUN_INSTALL_TEST_STAGER
-$media = Join-Path $destination 'resources/openbitfun-rd-stream'
+$media = Join-Path $destination 'resources/openbitfun-rustdesk'
 $bin = Join-Path $fixture $env:MEDIA_BIN
 [IO.File]::WriteAllText($bin, 'media')
+[IO.File]::WriteAllText((Join-Path $fixture 'LICENCE'), 'AGPL-3.0')
+[IO.File]::WriteAllText((Join-Path $fixture 'NOTICES.txt'), 'bobleer/rustdesk')
 Install-OpenBitFunCli $source $hostSource $destination $stageMedia
-foreach ($file in @($env:MEDIA_BIN, 'viewer/index.html', 'viewer/audio-worklet.js', 'third-party/glass/LICENSE', 'third-party/glass/NOTICES.txt')) {
+foreach ($file in @($env:MEDIA_BIN, 'LICENCE', 'NOTICES.txt')) {
   Check ([IO.File]::Exists((Join-Path $media $file)))
 }
 Install-OpenBitFunCli $source $hostSource $destination
@@ -148,7 +150,7 @@ Check ([IO.File]::ReadAllText((Join-Path $destination 'openbitfun.exe')) -eq 'ol
 Check ([IO.File]::ReadAllText((Join-Path $external 'ext-host/extension-host.js')) -eq 'old host')
 foreach ($scenario in @('missing', 'corrupt', 'helper', 'restore-media')) {
   Prepare $scenario
-  $media = Join-Path $destination 'resources/openbitfun-rd-stream'
+  $media = Join-Path $destination 'resources/openbitfun-rustdesk'
   [IO.Directory]::CreateDirectory($media) | Out-Null
   [IO.File]::WriteAllText((Join-Path $media 'prior'), 'old media')
   if ($scenario -eq 'missing') { [IO.File]::Delete($bin) } else { [IO.File]::WriteAllText($bin, 'updated') }
@@ -219,12 +221,12 @@ install_bundle "$fixture/source" "$fixture/host" "$DESTINATION"
 [ "$(cat "$DESTINATION/user.txt")" = keep ]
 stage_media="$OPENBITFUN_INSTALL_TEST_STAGER"
 printf media > "$fixture/$MEDIA_BIN"
-if [ "$(uname -s)" = Linux ]; then printf gst > "$fixture/libglass_gst.so"; fi
+printf 'AGPL-3.0' > "$fixture/LICENCE"
+printf 'bobleer/rustdesk' > "$fixture/NOTICES.txt"
 install_bundle "$fixture/source" "$fixture/host" "$DESTINATION" "$stage_media"
-media="$DESTINATION/resources/openbitfun-rd-stream"
+media="$DESTINATION/resources/openbitfun-rustdesk"
 [ -x "$media/$MEDIA_BIN" ]
-if [ "$(uname -s)" = Linux ]; then [ "$(cat "$media/libglass_gst.so")" = gst ]; fi
-for file in viewer/index.html viewer/audio-worklet.js third-party/glass/LICENSE third-party/glass/NOTICES.txt; do
+for file in LICENCE NOTICES.txt; do
   [ -s "$media/$file" ]
 done
 install_bundle "$fixture/source" "$fixture/host" "$DESTINATION"
@@ -240,7 +242,7 @@ mv() {
     */previous-stream) if [ "$SCENARIO" = restore-media ]; then return 91; fi ;;
     */stream)
       command mv "$@" || return 1
-      if [ "$SCENARIO" = helper ]; then printf corrupt > "$2/$MEDIA_BIN"; else rm "$2/viewer/input.js"; fi
+      if [ "$SCENARIO" = helper ]; then printf corrupt > "$2/$MEDIA_BIN"; else rm "$2/NOTICES.txt"; fi
       return ;;
   esac
   command mv "$@"
@@ -248,7 +250,7 @@ mv() {
 export SCENARIO
 for SCENARIO in missing corrupt helper restore-media; do
   prepare "$SCENARIO"
-  media="$DESTINATION/resources/openbitfun-rd-stream"
+  media="$DESTINATION/resources/openbitfun-rustdesk"
   mkdir -p "$media"
   printf 'old media' > "$media/prior"
   if [ "$SCENARIO" = missing ]; then rm "$fixture/$MEDIA_BIN"; else printf updated > "$fixture/$MEDIA_BIN"; fi

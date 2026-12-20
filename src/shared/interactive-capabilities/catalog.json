@@ -6645,8 +6645,6 @@
             "command:remote_desktop_host_status",
             "command:remote_desktop_local_viewer_open",
             "command:remote_desktop_local_viewer_close",
-            "command:remote_desktop_local_transfer",
-            "command:remote_desktop_local_prepare_paste",
             "command:remote_desktop_local_setup",
             "command:remote_desktop_unlock_status",
             "command:remote_desktop_set_unlock"

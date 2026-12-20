@@ -15,7 +15,7 @@
 //   resources/dsh-profile/            DeepSeek Harness bridge
 //                                     (`acp/src/client/dsh_profile.rs::bundled_profile_source`)
 //                                     (`services-integrations/src/workspace_search/service.rs`)
-//   remote-desktop/                   Managed Sunshine + Moonlight-Web sidecars
+//   remote-desktop/                   Managed `openbitfun-rustdesk` sidecar + AGPL-3.0 notices
 //                                     (`services/remote-desktop/src/binaries.rs`)
 //
 // Product customization: `--product-config <path>` selects a product
@@ -59,9 +59,8 @@ import { ensureNsh, findMatchingNsh, pruneStaleNshRustCaches } from "./ci/instal
 import {
   ensureRemoteDesktop,
   findInstalledBinary,
-  moonlightWebBinaryCandidates,
   remoteDesktopTargetDir,
-  sunshineBinaryCandidates,
+  rustdeskBinaryCandidates,
   targetTripleToPlatformArch,
 } from "./ci/install-remote-desktop.mjs";
 import { baseSource, platformSource } from "./nsh-motion-runtime.mjs";
@@ -484,12 +483,6 @@ export function backendCargoArgs({ profile, target }) {
     "openbitfun-remote-desktop",
     "--bin",
     "openbitfun-rd-service",
-    "-p",
-    "openbitfun-rd-stream",
-    "--bin",
-    "openbitfun-rd-stream",
-    "--features",
-    "openbitfun-rd-stream/media",
     ...profileArgs,
     ...targetArgs,
   ];
@@ -549,12 +542,12 @@ export async function buildAll({ profile, target, nshOut, webOut, skipWeb = fals
     runAsync(process.execPath, ["scripts/prepare-dsh-profile.mjs"]),
     // Ensure the OpenCode extension Host bundle exists when Bun is available.
     runAsync(process.execPath, ["scripts/prepare-plugin-host.mjs", "--optional"]),
-    // Ensure target-matched Sunshine + Moonlight-Web sidecars are staged for packaging.
+    // Ensure target-matched `openbitfun-rustdesk` sidecar is staged for packaging.
     ensureRemoteDesktop({ target, env: process.env }).catch(error => {
       if (process.env.OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL === "1") {
         throw error;
       }
-      console.warn(`[desktop-package] Remote desktop sidecars unavailable, continuing without them: ${error.message}`);
+      console.warn(`[desktop-package] Remote desktop sidecar unavailable, continuing without it: ${error.message}`);
     }),
   ];
 
@@ -645,10 +638,10 @@ export function dshProfileResource(source = DSH_PROFILE_DIR) {
 }
 
 /**
- * The staged Remote Desktop sidecars directory (`[source, "remote-desktop"]`),
- * containing `sunshine/` and `moonlight-web/` for `target`. Returns null when
- * explicitly skipped or absent in non-strict builds; throws when
- * `OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL=1` and either sidecar is missing.
+ * The staged Remote Desktop sidecar directory (`[source, "remote-desktop"]`),
+ * containing `rustdesk/openbitfun-rustdesk(.exe)`, `LICENCE`, and `NOTICES.txt`
+ * for `target`. Returns null when explicitly skipped or absent in non-strict
+ * builds; throws when `OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL=1` and missing.
  */
 export function remoteDesktopResource({
   target = null,
@@ -656,26 +649,24 @@ export function remoteDesktopResource({
   source = null,
 } = {}) {
   if (env.OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL === "1" && !source) {
-    console.warn("Remote desktop sidecars skipped (OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1).");
+    console.warn("Remote desktop sidecar skipped (OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1).");
     return null;
   }
   const resolved = target ? targetTripleToPlatformArch(target) : { platform: process.platform, arch: process.arch };
   const dir = source ?? remoteDesktopTargetDir({ target, env });
-  const sunshineBin = findInstalledBinary(
-    join(dir, "sunshine"),
-    sunshineBinaryCandidates(join(dir, "sunshine"), resolved.platform),
+  const rustdeskDir = join(dir, "rustdesk");
+  const rustdeskBin = findInstalledBinary(
+    rustdeskDir,
+    rustdeskBinaryCandidates(rustdeskDir, resolved.platform),
   );
-  const moonlightBin = findInstalledBinary(
-    join(dir, "moonlight-web"),
-    moonlightWebBinaryCandidates(join(dir, "moonlight-web"), resolved.platform),
-  );
-  if (!sunshineBin || !moonlightBin) {
+  const noticesPresent = existsSync(join(rustdeskDir, "LICENCE")) && existsSync(join(rustdeskDir, "NOTICES.txt"));
+  if (!rustdeskBin || !noticesPresent) {
     const missing = [
-      !sunshineBin ? "sunshine" : null,
-      !moonlightBin ? "moonlight-web" : null,
+      !rustdeskBin ? "openbitfun-rustdesk" : null,
+      !noticesPresent ? "LICENCE/NOTICES.txt" : null,
     ].filter(Boolean).join(", ");
     const message =
-      `Remote desktop sidecars missing (${missing}) in ${dir} for ${resolved.platform}-${resolved.arch}` +
+      `Remote desktop sidecar missing (${missing}) in ${dir} for ${resolved.platform}-${resolved.arch}` +
       ` (run: node scripts/ci/install-remote-desktop.mjs${target ? ` --target ${target}` : ""})`;
     if (env.OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL === "1") {
       throw new Error(message);
@@ -703,10 +694,6 @@ export function backendResources({ webSite, dshProfile = null, remoteDesktop = n
     [join(root, "src/crates/services/services-integrations/assets/models-dev.provenance.json"), "third-party/models.dev/provenance.json"],
     ...(dshProfile ? [dshProfile] : []),
     ...(remoteDesktop ? [remoteDesktop] : []),
-    // The Link viewer always ships, including builds without the legacy sidecars.
-    [join(root, "third_party/glass/web"), "remote-desktop/viewer"],
-    [join(root, "third_party/glass/LICENSE"), "third-party/glass/LICENSE"],
-    [join(root, "third_party/glass/NOTICES.txt"), "third-party/glass/NOTICES.txt"],
   ];
 }
 

@@ -15,7 +15,6 @@
 mod account;
 mod controller;
 mod crypto;
-mod desktop_picker;
 mod device;
 mod keystore;
 #[cfg(target_os = "android")]
@@ -256,12 +255,11 @@ impl Controller {
 
     /// Opens a loopback TCP tunnel (`127.0.0.1:<localPort>`) forwarding to `remotePort`
     /// (restricted to the Remote Desktop Link range `47984..=48175`) on `targetDeviceId`.
-    /// Only an interactive viewer with negotiated file support supplies `fileSessionId`.
     /// Resolves with JSON `{ tunnelId, localPort }`.
     pub async fn open_tcp_tunnel(
         target_device_id: String,
         remote_port: u32,
-        file_session_id: Option<String>,
+        _file_session_id: Option<String>,
     ) -> Result<String, String> {
         let inner = controller().map_err(port_error)?;
         let port = u16::try_from(remote_port).map_err(|_| {
@@ -269,49 +267,12 @@ impl Controller {
         })?;
         run(async move {
             inner
-                .open_tcp_tunnel(target_device_id, port, file_session_id)
+                .open_tcp_tunnel(target_device_id, port)
                 .await
                 .map(|value| value.to_string())
         })
         .await
         .map_err(port_error)
-    }
-
-    /// Opens the phone's system file picker. Only the displayed name comes
-    /// back to JS. The selected file stays in native storage throughout.
-    pub fn pick_desktop_file(
-        selection_id: String,
-        sys: System,
-    ) -> Result<Later<Option<String>>, String> {
-        desktop_picker::pick(selection_id, sys)
-    }
-
-    /// Copies one binary slice of a system picker selection into the app's
-    /// private export folder. A null slice cancels that selection.
-    pub async fn stage_desktop_selection(
-        selection_id: String,
-        name: String,
-        total_bytes: u32,
-        offset: u32,
-        bytes: Option<Vec<u8>>,
-    ) -> Result<(), String> {
-        let inner = controller()?;
-        run(async move {
-            inner
-                .stage_desktop_selection(selection_id, name, total_bytes, offset, bytes)
-                .await
-        })
-        .await
-    }
-
-    /// Starts or controls a file transfer bound to an open desktop tunnel.
-    /// The JSON result contains progress only, never file contents or paths.
-    pub async fn transfer_desktop_file(
-        tunnel_id: u32,
-        operation_json: String,
-    ) -> Result<String, String> {
-        let inner = controller()?;
-        run(async move { inner.transfer_desktop_file(tunnel_id, operation_json) }).await
     }
 
     /// Closes a previously opened Remote Desktop TCP tunnel.

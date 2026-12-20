@@ -35,7 +35,9 @@ STAGE_NAME="$(node "$SCRIPT_DIR/../release-assets.mjs" "$VERSION" "$TARGET")"
 STAGE_DIR="${OUTPUT_DIR}/dist-cli/${STAGE_NAME}"
 mkdir -p "$STAGE_DIR"
 cp "$PRIMARY" "$STAGE_DIR/"
-node "$SCRIPT_DIR/stage-remote-desktop.mjs" "$RELEASE_DIR" "$STAGE_DIR/resources/openbitfun-rd-stream"
+if [ -f "${RELEASE_DIR}/openbitfun-rustdesk" ] || [ -f "${RELEASE_DIR}/rustdesk/openbitfun-rustdesk" ]; then
+  node "$SCRIPT_DIR/stage-remote-desktop.mjs" "$RELEASE_DIR" "$STAGE_DIR/resources/openbitfun-rustdesk"
+fi
 cp "${REPO_ROOT}/LICENSE" "$STAGE_DIR/"
 cp "${REPO_ROOT}/src/apps/cli/README.md" "$STAGE_DIR/README.md"
 cp "${REPO_ROOT}/README.md" "$STAGE_DIR/PROJECT-README.md"
@@ -82,9 +84,10 @@ PRIMARY_CANDIDATES=("$EXTRACT_DIR"/*/openbitfun)
 [ -f "$EXTRACT_DIR/$STAGE_NAME/THIRD_PARTY_NOTICES.md" ]
 [ -f "$EXTRACT_DIR/$STAGE_NAME/third-party/models.dev/LICENSE.txt" ]
 [ -f "$EXTRACT_DIR/$STAGE_NAME/third-party/models.dev/provenance.json" ]
-[ -x "$EXTRACT_DIR/$STAGE_NAME/resources/openbitfun-rd-stream/openbitfun-rd-stream" ]
-[ -f "$EXTRACT_DIR/$STAGE_NAME/resources/openbitfun-rd-stream/viewer/index.html" ]
-node "$SCRIPT_DIR/stage-remote-desktop.mjs" --verify "$EXTRACT_DIR/$STAGE_NAME/resources/openbitfun-rd-stream" --probe
+if [ -d "$EXTRACT_DIR/$STAGE_NAME/resources/openbitfun-rustdesk" ]; then
+  [ -x "$EXTRACT_DIR/$STAGE_NAME/resources/openbitfun-rustdesk/openbitfun-rustdesk" ]
+  node "$SCRIPT_DIR/stage-remote-desktop.mjs" --verify "$EXTRACT_DIR/$STAGE_NAME/resources/openbitfun-rustdesk" --probe
+fi
 assert_plugin_host_resources "$EXTRACT_DIR/$STAGE_NAME/$PLUGIN_HOST_RESOURCE_DIR"
 "${PRIMARY_CANDIDATES[0]}" --version
 "${PRIMARY_CANDIDATES[0]}" --help >/dev/null

@@ -21,9 +21,6 @@ use openbitfun_product_domains::account::AccountIdentityView;
 use openbitfun_product_domains::fleet::{
     rank_entry_candidates, FleetCursor, FleetEntryCandidate, FleetHello, FLEET_V1_CAPABILITY,
 };
-use openbitfun_product_domains::remote_desktop::{
-    RemoteDesktopControlRequest, RemoteDesktopControlResponse, RemoteDesktopFileReceipt,
-};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -150,7 +147,6 @@ pub(crate) struct Controller {
     link: Mutex<Option<Arc<Link>>>,
     connections: Mutex<HashMap<u32, Arc<DeviceLink>>>,
     tunnels: TcpTunnelRegistry,
-    picker: openbitfun_remote_desktop::sandbox_transfer::PickerStaging,
     next_connection: AtomicU32,
     /// Replaced on account changes so outstanding probes cannot repopulate the next session.
     discovery: Mutex<Arc<DeviceDiscovery>>,
@@ -320,7 +316,6 @@ impl Controller {
             link: Mutex::new(None),
             connections: Mutex::new(HashMap::new()),
             tunnels: TcpTunnelRegistry::default(),
-            picker: Default::default(),
             next_connection: AtomicU32::new(1),
             discovery: Mutex::default(),
             device_name: crate::device::display_name(),
@@ -747,7 +742,6 @@ impl Controller {
         &self,
         target_device_id: String,
         remote_port: u16,
-        file_session_id: Option<String>,
     ) -> Result<Value, String> {
         let account = self.tunnels.account();
         let _ = self.signed_in().await?;
@@ -759,67 +753,12 @@ impl Controller {
         }
         let (tunnel_id, local_port) = self
             .tunnels
-            .open(
-                link,
-                target_device_id,
-                remote_port,
-                file_session_id,
-                account,
-            )
+            .open(link, target_device_id, remote_port, account)
             .await?;
         Ok(json!({
             "tunnelId": tunnel_id,
             "localPort": local_port,
         }))
-    }
-
-    pub(crate) async fn stage_desktop_selection(
-        &self,
-        selection_id: String,
-        name: String,
-        total_bytes: u32,
-        offset: u32,
-        bytes: Option<Vec<u8>>,
-    ) -> Result<(), String> {
-        let exports = self.config.data_dir.join("file-exports");
-        self.picker
-            .write(&exports, selection_id, name, total_bytes, offset, bytes)
-            .await
-    }
-
-    /// A transfer uses a separate, lazy OBP connection to the device pinned by
-    /// the tunnel. File chunks cannot occupy the interactive entry's call queue.
-    pub(crate) fn transfer_desktop_file(
-        self: &Arc<Self>,
-        tunnel_id: u32,
-        operation_json: String,
-    ) -> Result<String, String> {
-        let request =
-            serde_json::from_str(&operation_json).map_err(|_| "transfer_invalid_request")?;
-        let exports = self.config.data_dir.join("file-exports");
-        self.tunnels
-            .with_files(tunnel_id, |target, files, account| {
-                let controller = Arc::downgrade(self);
-                let link = std::sync::OnceLock::new();
-                let status = files.dispatch(
-                    &exports,
-                    target.to_owned(),
-                    request,
-                    move |device, control| {
-                        let link = link
-                            .get_or_init(|| {
-                                Arc::new(TransferLink(DeviceLink::new(
-                                    device,
-                                    LinkDialer::Controller(controller.clone()),
-                                    None,
-                                )))
-                            })
-                            .clone();
-                        link.call(account.clone(), control)
-                    },
-                )?;
-                serde_json::to_string(&status).map_err(|_| "transfer_invalid_receipt".into())
-            })
     }
 
     pub(crate) fn close_tcp_tunnel(&self, tunnel_id: u32) {
@@ -1624,45 +1563,6 @@ pub(crate) struct DeviceLink {
     close_notify: tokio::sync::Notify,
 }
 
-struct TransferLink(DeviceLink);
-
-impl TransferLink {
-    async fn call(
-        self: Arc<Self>,
-        mut account: tokio::sync::watch::Receiver<()>,
-        control: RemoteDesktopControlRequest,
-    ) -> Result<RemoteDesktopFileReceipt, String> {
-        let call = async {
-            let connection = self.0.current().await?;
-            let response = connection
-                .call("remote_desktop_control", json!({"request": control}))
-                .await
-                .map_err(|e| e.message)?;
-            let response: RemoteDesktopControlResponse =
-                serde_json::from_value(response).map_err(|_| "transfer_invalid_receipt")?;
-            if !response.ok {
-                return Err(response
-                    .notice
-                    .unwrap_or_else(|| "transfer_unavailable".into()));
-            }
-            response
-                .transfer
-                .ok_or_else(|| "transfer_invalid_receipt".into())
-        };
-        tokio::select! {
-            biased;
-            _ = account.changed() => Err("session_closed".into()),
-            result = call => result,
-        }
-    }
-}
-
-impl Drop for TransferLink {
-    fn drop(&mut self) {
-        self.0.close();
-    }
-}
-
 impl DeviceLink {
     fn new(device_id: String, dialer: LinkDialer, fleet: Option<FleetHello>) -> Self {
         Self {
@@ -1940,9 +1840,6 @@ mod github_tests;
 
 #[cfg(test)]
 mod session_tests;
-
-#[cfg(test)]
-mod transfer_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2526,40 +2423,6 @@ mod tests {
         assert_eq!(lock(&link.resume).instance_id.as_deref(), Some("inst-3"));
         assert_eq!(lock(&link.resume).last_seq, Some(2));
         link.close();
-    }
-
-    #[tokio::test]
-    async fn signing_out_aborts_file_redials_and_late_releases() {
-        use openbitfun_product_domains::remote_desktop::{
-            RemoteDesktopControlAction, RemoteDesktopFileAction,
-        };
-        let tunnels = TcpTunnelRegistry::default();
-        let account = tunnels.account();
-        let attempts = Arc::new(AtomicU32::new(0));
-        let dials = attempts.clone();
-        let dial = LinkDialer::Custom(Arc::new(move |_| {
-            dials.fetch_add(1, Ordering::Relaxed);
-            Box::pin(std::future::pending())
-        }));
-        let link = Arc::new(TransferLink(DeviceLink::new("desk".into(), dial, None)));
-        let release = || RemoteDesktopControlRequest {
-            session_id: "rd-current".into(),
-            control: RemoteDesktopControlAction::FileTransfer {
-                transfer_id: "transfer".into(),
-                request: RemoteDesktopFileAction::Release,
-            },
-        };
-        let first = link.clone().call(account.clone(), release());
-        tokio::pin!(first);
-        assert!(futures::poll!(first.as_mut()).is_pending());
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
-        tunnels.close_all();
-        assert_eq!(first.await.unwrap_err(), "session_closed");
-        assert_eq!(
-            link.call(account.clone(), release()).await.unwrap_err(),
-            "session_closed"
-        );
-        assert_eq!(attempts.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]

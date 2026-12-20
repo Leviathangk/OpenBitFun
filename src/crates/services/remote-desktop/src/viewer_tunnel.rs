@@ -30,14 +30,6 @@ impl Drop for ViewerTunnel {
 }
 
 impl ViewerTunnel {
-    #[cfg(all(test, feature = "viewer"))]
-    pub(crate) fn test_listener(listener: JoinHandle<()>) -> Self {
-        Self {
-            port: 0,
-            listener: Some(listener),
-        }
-    }
-
     pub fn validate_target(device: &str, port: u16) -> Result<(), String> {
         if !openbitfun_link::handshake::valid_device_id(device) {
             return Err("unsupported: invalid target device id for remote desktop tunnel".into());

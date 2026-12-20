@@ -20,6 +20,10 @@ pub fn is_local_desktop_setting(command: &str) -> bool {
 /// incoming remote desktop session starts, updates, or stops.
 pub const REMOTE_DESKTOP_HOST_INDICATOR_EVENT: &str = "remote-desktop://host-indicator";
 
+/// Event emitted to the desktop controller's own UI (`owner` scope only) when a
+/// native RustDesk desktop window exits.
+pub const REMOTE_DESKTOP_VIEWER_CLOSED_EVENT: &str = "remote-desktop://viewer-closed";
+
 /// Supported video codecs negotiated between host and viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -27,6 +31,8 @@ pub enum RemoteDesktopCodec {
     H264,
     #[default]
     Hevc,
+    Vp9,
+    Vp8,
     Av1,
     /// Display-only codec reported after a WebCodecs fallback.
     Jpeg,
@@ -37,8 +43,22 @@ impl RemoteDesktopCodec {
         match self {
             Self::H264 => "h264",
             Self::Hevc => "hevc",
+            Self::Vp9 => "vp9",
+            Self::Vp8 => "vp8",
             Self::Av1 => "av1",
             Self::Jpeg => "jpeg",
+        }
+    }
+
+    pub fn from_wire(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "h264" | "avc" => Some(Self::H264),
+            "hevc" | "h265" => Some(Self::Hevc),
+            "vp9" => Some(Self::Vp9),
+            "vp8" => Some(Self::Vp8),
+            "av1" => Some(Self::Av1),
+            "jpeg" | "mjpeg" => Some(Self::Jpeg),
+            _ => None,
         }
     }
 }
@@ -47,11 +67,13 @@ impl RemoteDesktopCodec {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteDesktopTransportMode {
-    /// Sunshine host + Moonlight-Web viewer tunneled over OpenBitFun Link virtual TCP/UDP.
+    /// Legacy 2.0 Sunshine host + Moonlight-Web viewer mode (kept for tolerant deserialization).
     #[default]
     SunshineMoonlight,
-    /// Per-session Glass media helper over an authenticated Link stream.
+    /// Legacy 2.0 Glass media helper mode (kept for tolerant deserialization).
     GlassLink,
+    /// Isolated RustDesk sidecar (`openbitfun-rustdesk`) tunneled over OpenBitFun Link.
+    RustdeskLink,
 }
 
 /// Link route tier driving adaptive UI indicators.
@@ -117,11 +139,15 @@ pub struct RemoteDesktopCapabilities {
     pub engine: String,
     pub sunshine_installed: bool,
     pub moonlight_installed: bool,
-    /// `true` when this host can run `moonlight-web` locally and expose it over Link
-    /// for mobile controllers (iOS / Android / HarmonyOS).
+    /// `true` when the isolated RustDesk sidecar (`openbitfun-rustdesk`) is installed on this host.
+    pub rustdesk_installed: bool,
+    /// `true` when this host can serve the embedded RustDesk web viewer over Link
+    /// for mobile / browser controllers (iOS / Android / HarmonyOS / Web).
     pub supports_host_viewer: bool,
-    /// Advertise separately. Older peers only understand the v1 transport enum.
+    /// Legacy 2.0 advertisement (kept for tolerant deserialization).
     pub supports_glass_link: bool,
+    /// Advertised separately so older 2.0 peers safely ignore it.
+    pub supports_rustdesk_link: bool,
     /// Optional, session-scoped file exchange independent of automatic clipboard sync.
     pub supports_file_transfer: bool,
     /// An explicit lock of the host's current interactive login, confirmed by the OS.
@@ -163,11 +189,10 @@ pub enum RemoteDesktopLocalSetupStatus {
     PortalConsent,
 }
 
-fn default_bitrate_kbps() -> u32 {
-    4000
-}
-
 /// Session configuration sent by the viewer when opening a session.
+///
+/// `0` for `max_width`, `max_height`, `target_fps`, or `bitrate_kbps` defers to
+/// RustDesk's built-in adaptive resolution / frame-rate / ABR defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteDesktopSessionConfig {
@@ -175,7 +200,6 @@ pub struct RemoteDesktopSessionConfig {
     pub max_width: u32,
     pub max_height: u32,
     pub target_fps: u32,
-    #[serde(default = "default_bitrate_kbps")]
     pub bitrate_kbps: u32,
     pub codec: RemoteDesktopCodec,
     pub chroma_444: bool,
@@ -194,10 +218,10 @@ impl Default for RemoteDesktopSessionConfig {
     fn default() -> Self {
         Self {
             display_id: None,
-            max_width: 1920,
-            max_height: 1080,
-            target_fps: 15,
-            bitrate_kbps: default_bitrate_kbps(),
+            max_width: 0,
+            max_height: 0,
+            target_fps: 0,
+            bitrate_kbps: 0,
             codec: RemoteDesktopCodec::Hevc,
             chroma_444: false,
             enable_audio: true,
@@ -225,8 +249,10 @@ pub struct RemoteDesktopOpenRequest {
     /// runs `moonlight-web` against its own loopback Sunshine and exposes it on Link virtual
     /// TCP port `host_viewer_port`.
     pub host_viewer: bool,
-    /// A v1 peer ignores this field. Do not send a new enum variant in an offer.
+    /// Legacy 2.0 offer field (kept for tolerant deserialization).
     pub offer_glass_link: bool,
+    /// Additive RustDesk offer; older 2.0 peers ignore this field safely.
+    pub offer_rustdesk_link: bool,
     pub config: RemoteDesktopSessionConfig,
 }
 
@@ -238,10 +264,15 @@ pub struct RemoteDesktopOpenResponse {
     pub transport_mode: RemoteDesktopTransportMode,
     /// Active Sunshine base HTTP port on the host (offsets: HTTPS `-5`, WebUI `+1`, Video `+9`, Control `+10`, Audio `+11`, RTSP `+21`).
     pub sunshine_base_port: Option<u16>,
-    /// Link TCP endpoint for the negotiated viewer.
+    /// Link TCP endpoint for the negotiated viewer (host web viewer for mobile/browser,
+    /// or direct RustDesk server TCP port for desktop controllers).
     pub host_viewer_port: Option<u16>,
-    /// Private, session-scoped path for the controller's loopback tunnel.
+    /// Private, session-scoped path for the controller's loopback web viewer tunnel.
     pub host_viewer_path: Option<String>,
+    /// Link TCP port exposing the host's real RustDesk server directly for desktop `--viewer` clients.
+    pub rustdesk_port: Option<u16>,
+    /// One-time per-session RustDesk password authenticating the desktop `--viewer` client.
+    pub rustdesk_token: Option<String>,
     /// EasyTier virtual TCP port serving the full-duplex bidirectional clipboard & file transfer
     /// channel (text, PNG images, and arbitrarily large files/folders).
     pub clipboard_port: Option<u16>,
@@ -265,6 +296,8 @@ impl std::fmt::Debug for RemoteDesktopOpenResponse {
             .field("transport_mode", &self.transport_mode)
             .field("sunshine_base_port", &self.sunshine_base_port)
             .field("host_viewer_port", &self.host_viewer_port)
+            .field("rustdesk_port", &self.rustdesk_port)
+            .field("has_rustdesk_token", &self.rustdesk_token.is_some())
             .field("clipboard_port", &self.clipboard_port)
             .field("has_clipboard_token", &self.clipboard_token.is_some())
             .field("unlocked_automatically", &self.unlocked_automatically)
@@ -568,6 +601,7 @@ pub struct RemoteDesktopLocalViewerOpenRequest {
     pub target_device_id: String,
     pub target_device_name: String,
     pub offer_glass_link: bool,
+    pub offer_rustdesk_link: bool,
     pub config: RemoteDesktopSessionConfig,
 }
 
@@ -577,9 +611,14 @@ pub struct RemoteDesktopLocalViewerOpenRequest {
 pub struct RemoteDesktopLocalViewerOpenResponse {
     pub viewer_id: String,
     pub session_id: String,
-    /// Private session URL served at the controller's loopback address.
+    /// Private session URL served at the controller's loopback address (empty when
+    /// `native_window == true` because the native RustDesk Flutter window connects directly).
     /// Never log the fragment or the legacy login parameters.
     pub viewer_url: String,
+    /// `true` when the desktop controller launched the native RustDesk Flutter window
+    /// directly instead of hosting a loopback WebView URL.
+    #[serde(default)]
+    pub native_window: bool,
     pub transport_mode: RemoteDesktopTransportMode,
     pub route_tier: RemoteDesktopRouteTier,
     pub codec: RemoteDesktopCodec,
@@ -600,6 +639,7 @@ impl std::fmt::Debug for RemoteDesktopLocalViewerOpenResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteDesktopLocalViewerOpenResponse")
             .field("viewer_id", &self.viewer_id)
+            .field("native_window", &self.native_window)
             .field("transport_mode", &self.transport_mode)
             .field("route_tier", &self.route_tier)
             .finish_non_exhaustive()
@@ -737,20 +777,29 @@ mod tests {
     }
 
     #[test]
-    fn open_request_defaults_to_hevc_1080p_15fps_4mbps() {
+    fn open_request_defaults_to_rustdesk_adaptive_and_accepts_explicit_legacy_values() {
         let parsed: RemoteDesktopOpenRequest = serde_json::from_str("{}").unwrap();
         assert!(!parsed.offer_glass_link);
         assert!(!parsed.config.view_only);
-        assert_eq!(parsed.config.max_width, 1920);
-        assert_eq!(parsed.config.max_height, 1080);
-        assert_eq!(parsed.config.target_fps, 15);
-        assert_eq!(parsed.config.bitrate_kbps, 4000);
+        assert_eq!(parsed.config.max_width, 0);
+        assert_eq!(parsed.config.max_height, 0);
+        assert_eq!(parsed.config.target_fps, 0);
+        assert_eq!(parsed.config.bitrate_kbps, 0);
         assert_eq!(parsed.config.codec, RemoteDesktopCodec::Hevc);
         assert_eq!(
             parsed.config.transport_mode,
             RemoteDesktopTransportMode::SunshineMoonlight
         );
         assert!(parsed.config.enable_clipboard);
+
+        let legacy: RemoteDesktopOpenRequest = serde_json::from_str(
+            r#"{"config":{"maxWidth":1920,"maxHeight":1080,"targetFps":15,"bitrateKbps":4000}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.config.max_width, 1920);
+        assert_eq!(legacy.config.max_height, 1080);
+        assert_eq!(legacy.config.target_fps, 15);
+        assert_eq!(legacy.config.bitrate_kbps, 4000);
     }
 
     #[test]
@@ -857,6 +906,38 @@ mod tests {
         let toggle_json = serde_json::to_string(&toggle_clip).unwrap();
         let toggle_back: RemoteDesktopControlRequest = serde_json::from_str(&toggle_json).unwrap();
         assert_eq!(toggle_back, toggle_clip);
+    }
+
+    #[test]
+    fn rustdesk_link_is_additive_and_redacts_session_token() {
+        let legacy_caps: RemoteDesktopCapabilities =
+            serde_json::from_str(r#"{"supported":true,"supportsHostViewer":true}"#).unwrap();
+        assert!(!legacy_caps.supports_rustdesk_link);
+        assert!(!legacy_caps.rustdesk_installed);
+
+        let offer = RemoteDesktopOpenRequest {
+            offer_rustdesk_link: true,
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&offer).unwrap();
+        assert_eq!(wire["offerRustdeskLink"], true);
+        assert_eq!(wire["config"]["transportMode"], "sunshine_moonlight");
+
+        let reply = RemoteDesktopOpenResponse {
+            session_id: "rd-1".into(),
+            transport_mode: RemoteDesktopTransportMode::RustdeskLink,
+            rustdesk_port: Some(48011),
+            rustdesk_token: Some("super-secret-rustdesk-pass".into()),
+            codec: RemoteDesktopCodec::Vp9,
+            ..Default::default()
+        };
+        let wire = serde_json::to_value(&reply).unwrap();
+        assert_eq!(wire["transportMode"], "rustdesk_link");
+        assert_eq!(wire["codec"], "vp9");
+        assert_eq!(reply, serde_json::from_value(wire).unwrap());
+        let dbg = format!("{reply:?}");
+        assert!(!dbg.contains("super-secret-rustdesk-pass"));
+        assert!(dbg.contains("has_rustdesk_token: true"));
     }
 
     #[test]

@@ -1855,8 +1855,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let install = tmp.path().join("installed");
         let package = tmp.path().join("package");
-        let unit = "resources/openbitfun-rd-stream";
-        let old = install.join(unit).join("viewer/index.html");
+        let unit = "resources/openbitfun-rustdesk";
+        let old = install.join(unit).join("NOTICES.txt");
         fs::create_dir_all(old.parent().unwrap()).unwrap();
         fs::write(&old, "old").unwrap();
         let update = |stage: &str| {
@@ -1879,7 +1879,7 @@ mod tests {
         assert_eq!(fs::read(&old).unwrap(), b"new");
         assert!(!install.join(unit).join("extra").exists());
         assert_eq!(
-            fs::read(tmp.path().join("full/previous-stream/viewer/index.html")).unwrap(),
+            fs::read(tmp.path().join("full/previous-stream/NOTICES.txt")).unwrap(),
             b"old"
         );
     }

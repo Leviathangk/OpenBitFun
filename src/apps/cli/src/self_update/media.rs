@@ -2,12 +2,14 @@
 //! updater can install a signed new executable while leaving its viewer behind.
 use super::{platform_asset, CliBinariesManifest, PlatformSpec, RELEASE_PUBKEY};
 use anyhow::{ensure, Context, Result};
-use openbitfun_remote_desktop::binaries::{stream_package_entry, stream_package_files};
+use openbitfun_remote_desktop::binaries::{
+    rustdesk_binary_name, stream_package_entry, stream_package_files, RUSTDESK_UNIT_DIR,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
-const UNIT: &str = "resources/openbitfun-rd-stream";
+const UNIT: &str = RUSTDESK_UNIT_DIR;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,30 +53,17 @@ pub(super) fn check_destination(install: &Path) -> Result<()> {
     }
 }
 
-// Only a signed release that advertises the Linux encoder library requires it.
-// Older releases continue to use their bundled software H.264 encoder.
-fn files(release: Option<&Release>) -> Vec<std::path::PathBuf> {
-    let mut files = stream_package_files();
-    if cfg!(target_os = "linux") && release.is_some_and(|r| r.files.contains_key("libglass_gst.so"))
-    {
-        files.push("libglass_gst.so".into());
-    }
-    files
+fn files(_release: Option<&Release>) -> Vec<std::path::PathBuf> {
+    stream_package_files()
 }
 
 fn check_unit(root: &Path, release: &Release) -> Result<()> {
     ensure!(stream_package_entry(root)?.is_dir(), "invalid media root");
-    for path in ["viewer", "third-party", "third-party/glass"] {
-        ensure!(
-            stream_package_entry(&root.join(path))?.is_dir(),
-            "invalid media directory {path}"
-        );
-    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         ensure!(
-            stream_package_entry(&root.join("openbitfun-rd-stream"))?
+            stream_package_entry(&root.join(rustdesk_binary_name()))?
                 .permissions()
                 .mode()
                 & 0o111
@@ -177,7 +166,7 @@ pub(super) fn stage(
     {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(
-            incoming.join("openbitfun-rd-stream"),
+            incoming.join(rustdesk_binary_name()),
             fs::Permissions::from_mode(0o755),
         )?;
     }
@@ -216,23 +205,12 @@ mod tests {
     use crate::self_update::ReleaseAsset;
 
     #[test]
-    fn installer_and_release_share_the_complete_viewer_inventory() {
-        use std::collections::BTreeSet;
-        let web = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../third_party/glass/web");
-        let packaged: BTreeSet<_> = fs::read_dir(web)
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name())
-            .collect();
-        let installed: BTreeSet<_> = stream_package_files()
-            .into_iter()
-            .filter_map(|entry| {
-                entry
-                    .strip_prefix("viewer")
-                    .ok()
-                    .map(|path| path.as_os_str().to_owned())
-            })
-            .collect();
-        assert_eq!(installed, packaged);
+    fn sidecar_unit_inventory_contains_binary_and_agpl_notices() {
+        let files = stream_package_files();
+        assert_eq!(files.len(), 3);
+        assert_eq!(files[0], std::path::PathBuf::from(rustdesk_binary_name()));
+        assert_eq!(files[1], std::path::PathBuf::from("LICENCE"));
+        assert_eq!(files[2], std::path::PathBuf::from("NOTICES.txt"));
     }
 
     #[test]
@@ -277,7 +255,7 @@ mod tests {
         let install = tmp.path().join("install");
         let primary = package.join("openbitfun");
         let installed = install.join("openbitfun");
-        let viewer = install.join(UNIT).join("viewer/index.html");
+        let notice_installed = install.join(UNIT).join("NOTICES.txt");
         let plugin = install.join("resources/ext-host/extension-host.js");
         for base in [&package, &install] {
             fs::create_dir_all(base.join("resources/ext-host")).unwrap();
@@ -309,37 +287,21 @@ mod tests {
                 .insert(file.to_string_lossy().into_owned(), digest(&path).unwrap());
         }
         fs::set_permissions(
-            package.join(UNIT).join("openbitfun-rd-stream"),
+            package.join(UNIT).join(rustdesk_binary_name()),
             fs::Permissions::from_mode(0o755),
         )
         .unwrap();
         assert!(!release.missing_from(&installed), "unrelated binary");
         assert!(update(&release, true).is_err());
-        if cfg!(target_os = "linux") {
-            let gst = package.join(UNIT).join("libglass_gst.so");
-            fs::write(&gst, "matching").unwrap();
-            release
-                .files
-                .insert("libglass_gst.so".into(), digest(&gst).unwrap());
-            fs::remove_file(&gst).unwrap();
-            assert!(update(&release, false).is_err());
-            fs::write(&gst, "matching").unwrap();
-        }
-        let notice = package.join(UNIT).join("third-party/glass/LICENSE");
+        let notice = package.join(UNIT).join("LICENCE");
         fs::write(&notice, "wrong version").unwrap();
         assert!(update(&release, false).is_err());
         assert_eq!(fs::read(&installed).unwrap(), b"previous");
         assert_eq!(fs::read(&plugin).unwrap(), b"old plugin");
         fs::write(&notice, "current").unwrap();
         update(&release, false).unwrap();
-        assert_eq!(fs::read(&viewer).unwrap(), b"current");
+        assert_eq!(fs::read(&notice_installed).unwrap(), b"current");
         assert_eq!(fs::read(&plugin).unwrap(), b"plugin");
-        if cfg!(target_os = "linux") {
-            assert_eq!(
-                fs::read(install.join(UNIT).join("libglass_gst.so")).unwrap(),
-                b"matching"
-            );
-        }
         assert!(
             !release.missing_from(&installed),
             "valid bundle requested a download"
@@ -347,7 +309,7 @@ mod tests {
 
         let inode = fs::metadata(&installed).unwrap().ino();
         fs::write(&plugin, "unchanged").unwrap();
-        fs::write(&viewer, "older").unwrap();
+        fs::write(&notice_installed, "older").unwrap();
         assert!(release.missing_from(&installed));
         let resources = install.join("resources");
         let external = tmp.path().join("external");
@@ -361,7 +323,7 @@ mod tests {
         assert!(update(&release, true).is_err());
         assert_eq!(fs::metadata(&installed).unwrap().ino(), inode);
         assert_eq!(fs::read(&plugin).unwrap(), b"unchanged");
-        assert_eq!(fs::read(&viewer).unwrap(), b"older");
+        assert_eq!(fs::read(&notice_installed).unwrap(), b"older");
         fs::remove_file(&resources).unwrap();
         fs::rename(external, resources).unwrap();
         fs::remove_dir_all(install.join(UNIT)).unwrap();
@@ -372,7 +334,7 @@ mod tests {
         update(&release, true).unwrap();
         assert_eq!(fs::metadata(&installed).unwrap().ino(), inode);
         assert_eq!(fs::read(&plugin).unwrap(), b"unchanged");
-        assert_eq!(fs::read(&viewer).unwrap(), b"current");
+        assert_eq!(fs::read(&notice_installed).unwrap(), b"current");
         assert!(!release.missing_from(&installed));
         release.files.clear();
         assert!(

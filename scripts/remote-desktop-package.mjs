@@ -1,57 +1,42 @@
-// The Link viewer and license texts must stay in sync with the media process.
-// Check the staged files (or the freshly extracted CLI archive), independently
-// of whether the optional legacy Sunshine cache was present on the builder.
-import { lstatSync, readFileSync, readdirSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
-import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+// Verifies staged Remote Desktop sidecar packages (`openbitfun-rustdesk` + AGPL-3.0 notices
+// for CLI and Desktop, plus `openbitfun-rd-service` for Desktop local auto-unlock).
+import { lstatSync } from 'node:fs';
+import { join } from 'node:path';
 
-export const glass = fileURLToPath(new URL('../third_party/glass/', import.meta.url));
-export const glassNotices = ['LICENSE', 'NOTICES.txt'];
-export const linuxGst = 'libglass_gst.so';
+export const RUSTDESK_NOTICES = ['LICENCE', 'NOTICES.txt'];
 
-// The cdylib owns its lockfile and links only the Linux system GStreamer ABI.
-// Keep normal workspaces and headless runtimes free of this dependency.
-export function buildLinuxGst(target, overrides = {}) {
-  const env = { ...process.env, ...overrides };
-  const root = resolve(glass, '../..');
-  const dir = resolve(root, env.CARGO_TARGET_DIR || 'target');
-  const triple = target || env.CARGO_BUILD_TARGET;
-  execFileSync('cargo', [
-    'build', '--locked', '--release', '--manifest-path', join(glass, 'gst/Cargo.toml'),
-    '--target-dir', dir, ...(triple ? ['--target', triple] : []),
-  ], { cwd: root, env, stdio: 'inherit', windowsHide: true });
-  const library = join(dir, triple || '', 'release', linuxGst);
-  requireFile(library);
-  return library;
+export function rustdeskBinaryName(windows = process.platform === 'win32') {
+  return windows ? 'openbitfun-rustdesk.exe' : 'openbitfun-rustdesk';
 }
 
-function requireFile(path, executable = false) {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
+export function rustdeskPackageFiles(windows = process.platform === 'win32') {
+  return [rustdeskBinaryName(windows), ...RUSTDESK_NOTICES];
+}
+
+function requireFile(filePath, executable = false) {
+  const stat = lstatSync(filePath, { throwIfNoEntry: false });
   if (!stat?.isFile() || !stat.size || (executable && !(stat.mode & 0o111))) {
-    throw new Error(`Missing or invalid Remote Desktop package file: ${path}`);
-  }
-}
-
-function verifyCopy(source, installed) {
-  requireFile(installed);
-  if (!readFileSync(source).equals(readFileSync(installed))) {
-    throw new Error(`Stale Remote Desktop package file: ${installed}`);
+    throw new Error(`Missing or invalid Remote Desktop package file: ${filePath}`);
   }
 }
 
 export function verifyMediaPackage(bin, {
-  resources = bin, cli = false, windows = process.platform === 'win32', linux = false,
+  resources = bin,
+  cli = false,
+  windows = process.platform === 'win32',
+  requireRustdesk = cli,
 } = {}) {
   const suffix = windows ? '.exe' : '';
   const executable = !windows && process.platform !== 'win32';
-  requireFile(join(bin, 'openbitfun-rd-stream' + suffix), executable);
-  if (linux) requireFile(join(bin, linuxGst));
-  if (!cli) requireFile(join(bin, 'openbitfun-rd-service' + suffix), executable);
-  const viewer = join(resources, cli ? 'viewer' : 'remote-desktop/viewer');
-  const source = join(glass, 'web');
-  const files = readdirSync(source);
-  if (!files.includes('index.html')) throw new Error('Missing Remote Desktop viewer entry point');
-  for (const file of files) verifyCopy(join(source, file), join(viewer, file));
-  for (const file of glassNotices) verifyCopy(join(glass, file), join(resources, 'third-party/glass', file));
+  if (!cli) {
+    requireFile(join(bin, 'openbitfun-rd-service' + suffix), executable);
+  }
+  const rustdeskDir = cli ? bin : join(resources, 'remote-desktop', 'rustdesk');
+  const hasRustdeskDir = lstatSync(rustdeskDir, { throwIfNoEntry: false })?.isDirectory();
+  if (requireRustdesk || hasRustdeskDir) {
+    requireFile(join(rustdeskDir, rustdeskBinaryName(windows)), executable);
+    for (const notice of RUSTDESK_NOTICES) {
+      requireFile(join(rustdeskDir, notice));
+    }
+  }
 }

@@ -217,7 +217,7 @@ install_bundle_locked() (
   local primary_backup plugin_host_backup
   local primary_backed_up=0 plugin_host_backed_up=0
   local primary_committed=0 plugin_host_committed=0
-  local media_target="${destination}/resources/openbitfun-rd-stream"
+  local media_target="${destination}/resources/openbitfun-rustdesk"
   local media_backed_up=0 media_committed=0
   local failed=0
 
@@ -434,12 +434,6 @@ else
   fi
   # Build from workspace root so path deps resolve.
   cargo build -p openbitfun-cli --release --bin openbitfun
-  if [ "${OPENBITFUN_CLI_REMOTE_DESKTOP:-0}" = "1" ]; then
-    cargo build -p openbitfun-rd-stream --features media --release
-    if [ "$HOST_OS" = Linux ]; then
-      node "$REPO_ROOT/scripts/cli/stage-remote-desktop.mjs" --build-linux-gst "${CARGO_BUILD_TARGET:-}"
-    fi
-  fi
 fi
 
 TARGET_DIR="${CARGO_TARGET_DIR:-${REPO_ROOT}/target}"
@@ -459,7 +453,7 @@ assert_plugin_host_resources "$PLUGIN_HOST_DIST"
 echo ""
 echo "[2/4] Installing binaries..."
 MEDIA_STAGER=""
-if [ "${OPENBITFUN_CLI_REMOTE_DESKTOP:-0}" = "1" ]; then
+if [ "${OPENBITFUN_CLI_REMOTE_DESKTOP:-0}" = "1" ] && { [ -f "${RELEASE_DIR}/openbitfun-rustdesk" ] || [ -f "${RELEASE_DIR}/rustdesk/openbitfun-rustdesk" ]; }; then
   MEDIA_STAGER="$REPO_ROOT/scripts/cli/stage-remote-desktop.mjs"
 fi
 install_bundle "$BUILT_BIN" "$PLUGIN_HOST_DIST" "$BIN_DIR" "$MEDIA_STAGER"

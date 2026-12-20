@@ -4,40 +4,24 @@ version.workspace = true
 edition.workspace = true
 authors.workspace = true
 license-file.workspace = true
-description = "Remote desktop sessions, Link tunnels, native clipboard and file transfer"
+description = "Remote desktop session orchestration over OpenBitFun Link backed by the isolated RustDesk sidecar"
 
 [features]
 default = []
-file-io = ["dep:cap-std", "dep:tempfile", "dep:zip", "dep:fs2", "dep:sha2", "dep:libc", "dep:unicode-normalization"]
-# Mobile uses the same transfer engine with an app sandbox and no process, capture, or clipboard APIs.
-sandbox-viewer = ["file-io"]
-clipboard-io = [
-    "file-io",
-    "dep:arboard",
-    "dep:image",
-    "dep:subtle",
-    "dep:x11rb",
-    "dep:windows",
-    "windows/Win32_System_DataExchange",
-    "windows/Win32_System_Memory",
-    "windows/Win32_UI_Shell",
-    "windows/Win32_UI_WindowsAndMessaging",
-]
 desktop-process = ["openbitfun-services-core/process-runtime", "tokio/process"]
-# The controlled device supervises the media process and optional legacy host.
+# Controlled host: supervises the external `openbitfun-rustdesk` sidecar and local-only OS unlock.
 host = [
-    "image/jpeg",
-    "image/gif",
-    "dep:openbitfun-rd-stream",
     "openbitfun-services-core/credential-vault",
     "openbitfun-services-core/product-identity",
+    "dep:tempfile",
+    "dep:fs2",
+    "dep:libc",
     "dep:libloading",
     "dep:zbus",
     "dep:zeroize",
-    "clipboard-io",
-    "desktop-process",
     "dep:core-foundation",
     "dep:core-graphics",
+    "desktop-process",
     "windows/Win32_Foundation",
     "windows/Win32_Media",
     "windows/Win32_Security",
@@ -54,12 +38,11 @@ host = [
     "windows/Win32_System_StationsAndDesktops",
     "windows/Win32_System_Threading",
     "windows/Win32_UI_Input_KeyboardAndMouse",
+    "windows/Win32_UI_Shell",
+    "windows/Win32_UI_WindowsAndMessaging",
 ]
-# The controller owns the local loopback and clipboard bridges.
-viewer = [
-    "clipboard-io",
-    "desktop-process",
-]
+# Desktop controller: tunnels Link TCP to host and supervises local `openbitfun-rustdesk --viewer`.
+viewer = ["desktop-process"]
 
 [[bin]]
 name = "openbitfun-rd-service"
@@ -67,31 +50,19 @@ path = "src/bin/openbitfun-rd-service.rs"
 required-features = ["host"]
 
 [dependencies]
-openbitfun-rd-stream = { path = "../remote-desktop-stream", optional = true }
 openbitfun-link = { path = "../link" }
 openbitfun-product-domains = { path = "../../contracts/product-domains" }
-openbitfun-services-core = { path = "../services-core", features = ["tls-provider"] }
-reqwest = { workspace = true, features = ["json", "rustls-no-provider"] }
+openbitfun-services-core = { path = "../services-core" }
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "rt", "sync", "time"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-base64 = { workspace = true }
 rand = { workspace = true }
 uuid = { workspace = true }
 dirs = { workspace = true }
 log = { workspace = true }
 tempfile = { workspace = true, optional = true }
-zip = { workspace = true, optional = true }
-cap-std = { workspace = true, optional = true }
 fs2 = { workspace = true, optional = true }
-sha2 = { workspace = true, optional = true }
-unicode-normalization = { workspace = true, optional = true }
-subtle = { workspace = true, optional = true }
-image = { workspace = true, features = ["png"], optional = true }
 zeroize = { workspace = true, features = ["alloc"], optional = true }
-
-[target.'cfg(not(target_os = "linux"))'.dependencies]
-arboard = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 core-foundation = { workspace = true, optional = true }
@@ -102,11 +73,7 @@ libc = { workspace = true, optional = true }
 libc = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Native data-control on wlroots. GNOME uses the existing XWayland bridge.
-arboard = { workspace = true, features = ["wayland-data-control"], optional = true }
 libloading = { workspace = true, optional = true }
-x11rb = { workspace = true, features = ["xfixes"], optional = true }
-# Keep the executor compatible with the existing Linux keyring integration.
 zbus = { workspace = true, features = ["async-io"], optional = true }
 
 [target.'cfg(windows)'.dependencies]

@@ -119,21 +119,16 @@ needs an upgrade, enable the option again in Desktop and approve the local
 system prompt. View-only connections cannot unlock the host. Locking the screen
 again ends the session.
 
-The Linux media helper needs `libpipewire-0.3.so.0` even on X11. Ubuntu 24.04
-provides this library in `libpipewire-0.3-0t64`. A Wayland session also needs a
-desktop portal that supports screen sharing. Linux archives include a
-`libglass_gst.so` bridge that tries the system's GStreamer NVENC and VA-API H.264
-encoders. When the bridge, runtime, plugin or GPU is unavailable, OpenH264
-handles encoding in software.
+Remote desktop streaming is powered by the standalone `openbitfun-rustdesk`
+sidecar (built from `https://github.com/bobleer/rustdesk`, branch `openbitfun`),
+supporting HEVC, H.264, VP9, VP8, AV1, and JPEG fallback with adaptive
+resolution, frame rate, and bitrate over OpenBitFun Link.
 
-For a source installation, set `OPENBITFUN_CLI_REMOTE_DESKTOP=1` before running
-`pnpm run cli:install`. This builds the media helper and stages its matching
-viewer and notices. Node.js and the platform's native media build dependencies
-are required. For Linux builds, follow the [media dependencies and Ubuntu
-22.04 header setup](../desktop/README.md#host-permissions-and-unlock).
-Repeat this option on source upgrades to refresh the media files. When
-installing from a release archive, extract the full archive so the executable
-can find its matching viewer and media files under `resources`.
+For a source installation with remote desktop support, build or install
+`openbitfun-rustdesk` (e.g., via `pnpm run remote-desktop:install` or
+`OPENBITFUN_RUSTDESK_BIN`) and set `OPENBITFUN_CLI_REMOTE_DESKTOP=1` before
+running `pnpm run cli:install`. When installing from a release archive, extract
+the full archive so the executable can find `resources/openbitfun-rustdesk/`.
 
 ## Interactive TUI
 

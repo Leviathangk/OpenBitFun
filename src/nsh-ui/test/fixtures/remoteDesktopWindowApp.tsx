@@ -2,7 +2,7 @@
 import { host, mount, signal, View, type JSX } from "nsh";
 import type { BackendConnection } from "../../src/backendConnection";
 import { installBackendConnection } from "../../src/bridge";
-import { openRemoteDesktop } from "../../src/remoteDesktopStore";
+import { openRemoteDesktop, receiveRemoteDesktopViewerEvent } from "../../src/remoteDesktopStore";
 import { installRemoteDesktopWindowDriver, startRemoteDesktopWindow } from "../../src/remoteDesktopWindow";
 import { RemoteDesktopHostBanner, RemoteDesktopOverlay } from "../../src/ui/RemoteDesktopOverlay";
 
@@ -23,14 +23,14 @@ const fakeConn: BackendConnection = {
       return {
         viewerId: "rdv-harness",
         sessionId: "rd-harness",
-        viewerUrl: config.viewOnly ? "http://127.0.0.1:49998/#" + "a".repeat(64)
-          : "http://127.0.0.1:49998/api/session-login?token=harness&redirect=%2Fstream.html%3FhostId%3D0%26appId%3D1",
-        transportMode: config.viewOnly ? "glass_link" : "sunshine_moonlight",
+        viewerUrl: "http://127.0.0.1:49998/#v2." + "a".repeat(64),
+        transportMode: "rustdesk_link",
         routeTier: "direct_lan",
-        codec: "h264",
+        codec: "hevc",
         chroma444: false,
+        supportsFileTransfer: !config.viewOnly,
         activeDisplay: {
-          id: "0:0",
+          id: "0",
           name: "LP-PC Display",
           width: 1920,
           height: 1080,
@@ -43,7 +43,7 @@ const fakeConn: BackendConnection = {
         },
         displays: [
           {
-            id: "0:0",
+            id: "0",
             name: "LP-PC Display",
             width: 1920,
             height: 1080,
@@ -84,7 +84,9 @@ installRemoteDesktopWindowDriver({
 
 function RemoteDesktopWindowHarness() {
   startRemoteDesktopWindow({ force: true });
-  void openRemoteDesktop("dev-win-1", "LP-PC");
+  void openRemoteDesktop("dev-win-1", "LP-PC").then(() => {
+    receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "49998", type: "frame", width: 1920, height: 1080, codec: "hevc" }));
+  });
   return (
     <View style={{ flex: 1, minWidth: 0, minHeight: 0, flexDirection: "column" }}>
       <RemoteDesktopOverlay />

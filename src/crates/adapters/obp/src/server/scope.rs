@@ -500,8 +500,6 @@ mod tests {
             "remote_desktop_set_unlock",
             "remote_desktop_local_viewer_open",
             "remote_desktop_local_viewer_close",
-            "remote_desktop_local_transfer",
-            "remote_desktop_local_prepare_paste",
         ] {
             assert!(check(&Scope::Owner, command).is_ok(), "{command}");
             for scope in [&account, &paired, &cloud] {

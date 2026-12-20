@@ -176,51 +176,36 @@ test('the DeepSeek Harness profile is copied when built and reported when not', 
   assert.ok(destinations.includes('resources/agent-companion-pets'));
 });
 
-test('the Link media process and its complete viewer ship independently of the legacy sidecars', (t) => {
+test('desktop backend builds openbitfun-rd-service without compiling legacy stream crates', () => {
   const args = backendCargoArgs({ profile: 'release' });
-  assert.ok(args.includes('openbitfun-rd-stream/media'));
-  assert.ok(args.some((arg, i) => arg === '--bin' && args[i + 1] === 'openbitfun-rd-stream'));
-  const out = mkdtempSync(join(tmpdir(), 'openbitfun-rd-viewer-'));
-  t.after(() => rmSync(out, { recursive: true, force: true }));
-  const resources = backendResources({ webSite: null })
-    .filter(([, dest]) => dest === 'remote-desktop/viewer' || dest.startsWith('third-party/glass/'));
-  copyResources(resources, out);
-  for (const file of ['LICENSE', 'NOTICES.txt']) {
-    assert.ok(existsSync(join(out, 'third-party/glass', file)));
-  }
-  const ipc = readFileSync(join(root, 'src/crates/services/remote-desktop-stream/src/lib.rs'), 'utf8');
-  const manifest = ipc.match(/const VIEWER_FILES:[^=]*= &\[([^\]]+)\]/)[1];
-  const files = [...manifest.matchAll(/"([^"]+)"/g)].map(([, name]) => name).sort();
-  assert.deepEqual(readdirSync(join(out, 'remote-desktop/viewer')).sort(), files);
+  assert.ok(args.some((arg, i) => arg === '--bin' && args[i + 1] === 'openbitfun-rd-service'));
+  assert.ok(!args.includes('openbitfun-rd-stream'));
 });
 
-test('all native layouts reject a missing service, stale viewer or missing media notice', t => {
+test('all native layouts verify openbitfun-rd-service and staged openbitfun-rustdesk notices', t => {
   const out = mkdtempSync(join(tmpdir(), 'openbitfun-media-package-'));
   t.after(() => rmSync(out, { recursive: true, force: true }));
-  const files = backendResources({ webSite: null })
-    .filter(([, dest]) => dest === 'remote-desktop/viewer' || dest.startsWith('third-party/glass/'));
   for (const platform of ['linux', 'windows', 'macos']) {
     const folder = join(out, platform);
     const bin = platform === 'macos' ? join(folder, 'MacOS') : folder;
     const resources = platform === 'macos' ? join(folder, 'Resources') : folder;
     const windows = platform === 'windows';
     const suffix = windows ? '.exe' : '';
-    const verify = () => verifyMediaPackage(bin, { resources, windows, linux: platform === 'linux' });
+    const verify = (requireRustdesk = false) =>
+      verifyMediaPackage(bin, { resources, windows, requireRustdesk });
     mkdirSync(bin, { recursive: true });
-    copyResources(files, resources);
-    writeFileSync(join(bin, 'openbitfun-rd-stream' + suffix), 'media', { mode: 0o755 });
-    if (platform === 'linux') {
-      assert.throws(verify, /libglass_gst\.so/);
-      writeFileSync(join(bin, 'libglass_gst.so'), 'encoder bridge');
-    }
-    assert.throws(verify, /openbitfun-rd-service/);
+    assert.throws(() => verify(false), /openbitfun-rd-service/);
     writeFileSync(join(bin, 'openbitfun-rd-service' + suffix), 'service', { mode: 0o755 });
-    verify();
-    writeFileSync(join(resources, 'remote-desktop/viewer/keymap.js'), 'stale');
-    assert.throws(verify, /keymap.js/);
-    copyResources(files, resources);
-    rmSync(join(resources, 'third-party/glass/NOTICES.txt'));
-    assert.throws(verify, /NOTICES.txt/);
+    verify(false);
+
+    const rdDir = join(resources, 'remote-desktop', 'rustdesk');
+    mkdirSync(rdDir, { recursive: true });
+    assert.throws(() => verify(true), /openbitfun-rustdesk/);
+    writeFileSync(join(rdDir, 'openbitfun-rustdesk' + suffix), 'rustdesk', { mode: 0o755 });
+    writeFileSync(join(rdDir, 'LICENCE'), 'AGPL-3.0');
+    assert.throws(() => verify(true), /NOTICES\.txt/);
+    writeFileSync(join(rdDir, 'NOTICES.txt'), 'bobleer/rustdesk');
+    verify(true);
   }
 });
 
@@ -421,7 +406,7 @@ test('copyResources prunes .gz and redundant raw files from nsh-web and docs fro
   assert.equal(existsSync(join(dest, 'resources/agent-companion-pets/girl/README.md')), false);
 });
 
-test('remoteDesktopResource validates sidecars, enforces strict mode, and copyResources preserves framework symlinks', (t) => {
+test('remoteDesktopResource validates openbitfun-rustdesk sidecar, enforces strict mode, and copyResources preserves symlinks', (t) => {
   const work = mkdtempSync(join(tmpdir(), 'openbitfun-rd-pkg-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));
 
@@ -434,20 +419,16 @@ test('remoteDesktopResource validates sidecars, enforces strict mode, and copyRe
       source: emptyDir,
       env: { OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL: '1' },
     }),
-    /Remote desktop sidecars missing/,
+    /Remote desktop sidecar missing/,
   );
 
   const rdSrc = join(work, 'rd-src');
-  const fwVersionDir = join(rdSrc, 'sunshine', 'Sunshine.app', 'Contents', 'Frameworks', 'Demo.framework', 'Versions', 'A');
-  mkdirSync(fwVersionDir, { recursive: true });
-  writeFileSync(join(fwVersionDir, 'Demo'), 'fake-fw');
-  symlinkSync('A', join(rdSrc, 'sunshine', 'Sunshine.app', 'Contents', 'Frameworks', 'Demo.framework', 'Versions', 'Current'));
-  const sunshineBin = join(rdSrc, 'sunshine', 'Sunshine.app', 'Contents', 'MacOS', 'Sunshine');
-  mkdirSync(join(rdSrc, 'sunshine', 'Sunshine.app', 'Contents', 'MacOS'), { recursive: true });
-  writeFileSync(sunshineBin, 'fake-sunshine');
-  const mlBin = join(rdSrc, 'moonlight-web', 'web-server');
-  mkdirSync(join(rdSrc, 'moonlight-web'), { recursive: true });
-  writeFileSync(mlBin, 'fake-moonlight');
+  const rdDir = join(rdSrc, 'rustdesk');
+  mkdirSync(rdDir, { recursive: true });
+  writeFileSync(join(rdDir, 'openbitfun-rustdesk'), 'fake-rustdesk');
+  writeFileSync(join(rdDir, 'LICENCE'), 'AGPL-3.0');
+  writeFileSync(join(rdDir, 'NOTICES.txt'), 'bobleer/rustdesk');
+  symlinkSync('openbitfun-rustdesk', join(rdDir, 'current-link'));
 
   const resource = remoteDesktopResource({
     target: 'aarch64-apple-darwin',
@@ -461,15 +442,15 @@ test('remoteDesktopResource validates sidecars, enforces strict mode, and copyRe
 
   const out = join(work, 'out');
   copyResources([resource], out);
-  const copiedLink = join(out, 'remote-desktop', 'sunshine', 'Sunshine.app', 'Contents', 'Frameworks', 'Demo.framework', 'Versions', 'Current');
+  const copiedLink = join(out, 'remote-desktop', 'rustdesk', 'current-link');
   assert.equal(lstatSync(copiedLink).isSymbolicLink(), true);
-  assert.equal(readlinkSync(copiedLink), 'A');
+  assert.equal(readlinkSync(copiedLink), 'openbitfun-rustdesk');
 
   // Verify Rust runtime searches bundled app resources before user dev cache.
   const binariesRs = readFileSync(join(root, 'src/crates/services/remote-desktop/src/binaries.rs'), 'utf8');
-  const bundledIdx = binariesRs.indexOf('parent.join("Resources").join("remote-desktop")');
+  const bundledMatch = binariesRs.match(/parent\s*\.join\("Resources"\)\s*\.join\("remote-desktop"\)/);
   const homeIdx = binariesRs.indexOf('home.join(".openbitfun").join("remote-desktop")');
-  assert.ok(bundledIdx > 0 && homeIdx > bundledIdx);
+  assert.ok(bundledMatch && bundledMatch.index > 0 && homeIdx > bundledMatch.index);
 });
 
 test('Windows MSVC desktop releases use a static runtime without changing host or custom builds', () => {

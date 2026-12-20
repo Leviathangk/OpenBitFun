@@ -4,17 +4,20 @@ OpenBitFun redistributes selected material and links libraries from the followin
 third-party projects. These notices are included with OpenBitFun's Desktop and CLI
 release packages.
 
-## Glass
+## RustDesk (OpenBitFun sidecar fork)
 
-The optional remote desktop media process includes a modified subset of
-[Glass 0.24.1](https://github.com/Ntarasiuk/glass/tree/a9d20aa8147c3e0ab79d6367bbbd71589a028879)
-(MIT, copyright 2026 Nathan Tarasiuk). Packages that include the process
-ship its license and notices for voxl, Opus, OpenH264, fast_image_resize, Rayon,
-yuv, gstreamer-rs and gtk-rs under `third-party/glass/` in the media resources.
-CLI archives place these resources under `resources/openbitfun-rd-stream/`.
-Windows and Linux builds compile OpenH264 from source. Linux packages also
-include Glass's MIT-licensed `libglass_gst.so` bridge. It loads the host's
-GStreamer libraries and plugins for hardware encoding.
+- Project: RustDesk (customized fork for OpenBitFun)
+- Upstream: https://github.com/rustdesk/rustdesk
+- Modified source: https://github.com/bobleer/rustdesk (branch `openbitfun`)
+- License: GNU Affero General Public License v3.0 (AGPL-3.0-only)
+
+OpenBitFun's Remote Desktop feature executes `openbitfun-rustdesk` strictly as a
+standalone external sidecar OS process over stdin/stdout JSON and loopback TCP
+(zero AGPL source or library linkage inside OpenBitFun's MIT crates). Packages
+that bundle `openbitfun-rustdesk` ship its complete license (`LICENCE`) and
+attribution/source-offer notice (`NOTICES.txt`) under `remote-desktop/rustdesk/`
+(Desktop) or `resources/openbitfun-rustdesk/` (CLI). Complete corresponding
+source for the modified sidecar is published at https://github.com/bobleer/rustdesk.
 
 ## Apache ECharts and zrender
 

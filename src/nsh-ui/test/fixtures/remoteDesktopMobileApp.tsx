@@ -28,20 +28,22 @@ const fakeConn: BackendConnection = {
       if (host.params.controlError && !config.viewOnly) throw new Error(String(host.params.controlError));
       return {
         sessionId: "rd-mobile-harness",
-        transportMode: "glass_link",
-        hostViewerPort: 47991,
-        hostViewerPath: "/#" + "a".repeat(64),
+        transportMode: "rustdesk_link",
+        hostViewerPort: 48011,
+        hostViewerPath: "/#v2." + "a".repeat(64),
         unlockedAutomatically: false,
         routeTier: host.params.relayed === true ? "relayed_server" : "direct_lan",
-        codec: "h264",
+        codec: "hevc",
         chroma444: false,
         displays: [],
         capabilities: {
-          supportsGlassLink: true,
+          supportsRustdeskLink: true,
+          supportsHostViewer: true,
           supportsFileTransfer: true,
           supportsLockAndDisconnect: host.params.canLock === true,
           allowUnlockDevice: true,
           screenLocked: host.params.canLock !== true,
+          codecs: ["hevc", "h264", "vp9", "vp8", "av1", "jpeg"],
         },
       } as T;
     }
@@ -60,31 +62,13 @@ const fakeConn: BackendConnection = {
   },
 };
 
-let receiving = 0;
-let paused = false;
 const mobilePort: ControllerPort = {
   kind: "native",
   remoteDesktopTunnel: {
-    async open(_target, _port, session) {
-      if (session !== (viewOnly || host.params.controlError ? undefined : "rd-mobile-harness")) throw new Error("unexpected file session");
+    async open() {
       return { tunnelId: 12, localPort: 54001 };
     },
     async close() {},
-    files: {
-      async pick() { return null; },
-      async share() { throw new Error("cancelled download was shared"); },
-      async discard() {},
-      async dispatch(tunnel, session, _selection, intent) {
-        if (tunnel !== 12 || session !== "rd-mobile-harness") throw new Error("stale file route");
-        if (intent.action === "receive" && ++receiving === 1) throw new Error("transfer_copy_first");
-        if (intent.action === "pause") paused = true;
-        if (intent.action === "resume") paused = false;
-        return {
-          phase: intent.action === "cancel" ? "cancelled" : paused ? "paused" : "transferring",
-          name: "notes.pdf", transferredBytes: 1024 * 1024, totalBytes: 4 * 1024 * 1024,
-        };
-      },
-    },
   },
   restore: async () => null,
   requestCode: async () => ({ challengeId: "", email: "", codeLength: 8, retryAfterSeconds: 0, expiresAt: null }),
@@ -107,8 +91,6 @@ installRemoteDesktopClipboardAdapter({
     return "";
   },
   writeText: async () => undefined,
-  readImagePngBase64: async () => null,
-  writeImagePngBase64: async () => undefined,
 });
 
 function RemoteDesktopMobileHarness() {

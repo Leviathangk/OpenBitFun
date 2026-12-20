@@ -26,7 +26,7 @@ for (const packageScript of [
   assert.match(content, /extension-host\.js/);
   assert.match(content, /stage-remote-desktop\.mjs/);
   assert.match(content, /stage-remote-desktop\.mjs[^\n]+--verify[^\n]+--probe/);
-  assert.match(content, /openbitfun-rd-stream[\\/]viewer[\\/]index\.html/);
+  assert.match(content, /openbitfun-rustdesk/);
 }
 
 for (const workflow of [
@@ -36,7 +36,7 @@ for (const workflow of [
   '.github/workflows/nightly-artifacts.yml',
 ]) {
   const content = read(workflow);
-  assert.match(content, /hashFiles\('src\/crates\/services\/remote-desktop-stream\/Cargo.toml'\) != '' && '-p openbitfun-rd-stream --features openbitfun-rd-stream\/media'/);
+  assert.doesNotMatch(content, /openbitfun-rd-stream|libglass_gst\.so/);
   assert.match(content, /oven-sh\/setup-bun@v2/);
   if (content.includes('build-shared-ui.mjs')) {
     const shared = read('scripts/ci/build-shared-ui.mjs');
@@ -79,19 +79,20 @@ assert.doesNotMatch(releaseWorkflow, /^  release:/m);
 assert.match(releaseWorkflow, /scripts\/set-build-version\.mjs/);
 assert.match(releaseWorkflow, /inputs\.prebuilt_web_ui_artifact/);
 
-test('the staged CLI media unit includes all viewer files and notices and refuses a partial archive', t => {
+test('the staged CLI RustDesk sidecar unit includes binary and AGPL-3.0 notices and refuses a partial archive', t => {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'openbitfun CLI media '));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const stage = path.join(repoRoot, 'scripts/cli/stage-remote-desktop.mjs');
-  const dest = path.join(root, 'resources/openbitfun-rd-stream');
-  const binary = process.platform === 'win32' ? 'openbitfun-rd-stream.exe' : 'openbitfun-rd-stream';
+  const dest = path.join(root, 'resources/openbitfun-rustdesk');
+  const binary = process.platform === 'win32' ? 'openbitfun-rustdesk.exe' : 'openbitfun-rustdesk';
   const run = source => spawnSync(process.execPath, [stage, source, dest], { encoding: 'utf8', windowsHide: true });
-  const native = process.platform === 'linux' ? [binary, 'libglass_gst.so'] : [binary];
-  for (const file of native) fs.writeFileSync(path.join(root, file), 'media');
+  for (const [file, content] of [[binary, 'rustdesk'], ['LICENCE', 'AGPL-3.0'], ['NOTICES.txt', 'bobleer/rustdesk']]) {
+    fs.writeFileSync(path.join(root, file), content);
+  }
   const result = run(root);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(run('--verify').status, 0);
-  for (const file of ['viewer/audio-worklet.js', 'third-party/glass/LICENSE', 'third-party/glass/NOTICES.txt', ...native]) {
+  for (const file of [binary, 'LICENCE', 'NOTICES.txt']) {
     fs.rmSync(path.join(dest, file));
     const failure = run('--verify');
     assert.notEqual(failure.status, 0);
@@ -100,25 +101,8 @@ test('the staged CLI media unit includes all viewer files and notices and refuse
   }
 });
 
-test('Jammy builders use isolated SPA headers while keeping the release ABI check', () => {
-  for (const workflow of ['linux-binaries', 'cli-package-manual']) {
-    const body = read(`.github/workflows/${workflow}.yml`);
-    const headers = body.indexOf('bash scripts/ci/prepare-remote-desktop-linux.sh');
-    assert.ok(body.indexOf('libpipewire-0.3-dev') > 0 && headers > body.indexOf('libpipewire-0.3-dev'));
-    assert.ok(body.indexOf('-p openbitfun-rd-stream') > headers);
-    assert.match(body, /stage-remote-desktop\.mjs --build-linux-gst/);
-  }
-  const linux = read('.github/workflows/linux-binaries.yml');
-  assert.match(linux, /check-glibc-floor\.sh 2\.35 [^\n]+openbitfun-rd-stream/);
-  assert.match(linux, /check-glibc-floor\.sh 2\.35 [^\n]+libglass_gst\.so/);
-  const setup = read('scripts/ci/prepare-remote-desktop-linux.sh');
-  assert.equal((setup.match(/digest=[0-9a-f]{64}/g) ?? []).length, 2);
-  assert.ok(setup.indexOf('sha256sum --check') > 0 && setup.indexOf('sha256sum --check') < setup.indexOf('dpkg-deb'));
-  assert.doesNotMatch(setup, /sudo|dpkg -i|LD_LIBRARY_PATH/);
-});
-
 // The release job inspects all archives on Linux, including the Windows ZIP.
-test('release manifests bind every media file to its exact platform executable', {
+test('release manifests bind every RustDesk sidecar file to its exact platform executable', {
   skip: process.platform === 'win32',
 }, t => {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'openbitfun CLI release '));
@@ -140,8 +124,8 @@ test('release manifests bind every media file to its exact platform executable',
 
   const file = platforms['linux-aarch64'].cli.filename;
   const stem = file.replace(/\.tar\.gz$/, '');
-  const notice = path.join(root, stem, 'resources/openbitfun-rd-stream/third-party/glass/LICENSE');
+  const notice = path.join(root, stem, 'resources/openbitfun-rustdesk/LICENCE');
   fs.truncateSync(notice);
   execFileSync('tar', ['-czf', file, stem], { cwd: root, windowsHide: true });
-  assert.throws(() => generate('linux'), /Missing CLI release file: .*LICENSE/);
+  assert.throws(() => generate('linux'), /Missing CLI release file: .*LICENCE/);
 });
