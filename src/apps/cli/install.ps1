@@ -113,7 +113,7 @@ function Install-OpenBitFunCli(
     $pluginHostBackedUp = $false
     $primaryCommitted = $false
     $pluginHostCommitted = $false
-    $mediaTarget = Join-Path $Destination 'resources\openbitfun-rd-stream'
+    $mediaTarget = Join-Path $Destination 'resources\openbitfun-rustdesk'
     $mediaStaged = Join-Path $stageDir 'stream'
     $mediaBackup = Join-Path $stageDir 'previous-stream'
     $mediaBackedUp = $false
@@ -258,10 +258,6 @@ else {
         Write-Host '[1/3] Building openbitfun...'
         & cargo build -p openbitfun-cli --release --bin openbitfun
         Assert-CommandSucceeded 'cargo build'
-        if ($env:OPENBITFUN_CLI_REMOTE_DESKTOP -eq '1') {
-            & cargo build -p openbitfun-rd-stream --features media --release
-            Assert-CommandSucceeded 'Build remote desktop host'
-        }
     }
     finally {
         Pop-Location
@@ -274,7 +270,8 @@ if (-not (Test-Path -LiteralPath $primarySource -PathType Leaf)) {
 Assert-PluginHostResources $pluginHostSource
 
 Write-Host '[2/3] Installing executable...'
-$mediaStager = if ($env:OPENBITFUN_CLI_REMOTE_DESKTOP -eq '1') { Join-Path $repoRoot 'scripts\cli\stage-remote-desktop.mjs' }
+$mediaDir = Split-Path -Parent $primarySource
+$mediaStager = if ($env:OPENBITFUN_CLI_REMOTE_DESKTOP -eq '1' -and ((Test-Path -LiteralPath (Join-Path $mediaDir 'openbitfun-rustdesk.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $mediaDir 'rustdesk\openbitfun-rustdesk.exe') -PathType Leaf))) { Join-Path $repoRoot 'scripts\cli\stage-remote-desktop.mjs' }
 Install-OpenBitFunCli $primarySource $pluginHostSource $BinDir $mediaStager
 Write-Host "Installed: $primaryInstalled"
 Write-Host "Installed plugin Host resources: $(Join-Path $BinDir 'resources\ext-host')"

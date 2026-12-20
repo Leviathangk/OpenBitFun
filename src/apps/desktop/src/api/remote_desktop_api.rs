@@ -15,19 +15,16 @@ use openbitfun_link::Link;
 use openbitfun_product_domains::fleet::FleetCallRequest;
 use openbitfun_product_domains::remote_desktop::{
     RemoteDesktopCapabilities, RemoteDesktopCapabilitiesRequest, RemoteDesktopCloseRequest,
-    RemoteDesktopCloseResponse, RemoteDesktopControlAction, RemoteDesktopControlRequest,
-    RemoteDesktopControlResponse, RemoteDesktopHostStatusResponse,
-    RemoteDesktopLocalPreparePasteRequest, RemoteDesktopLocalSetupRequest,
-    RemoteDesktopLocalSetupStatus, RemoteDesktopLocalTransferRequest,
+    RemoteDesktopCloseResponse, RemoteDesktopControlRequest, RemoteDesktopControlResponse,
+    RemoteDesktopHostStatusResponse, RemoteDesktopLocalSetupRequest, RemoteDesktopLocalSetupStatus,
     RemoteDesktopLocalViewerCloseRequest, RemoteDesktopLocalViewerCloseResponse,
     RemoteDesktopLocalViewerOpenRequest, RemoteDesktopLocalViewerOpenResponse,
     RemoteDesktopOpenRequest, RemoteDesktopOpenResponse, RemoteDesktopSetUnlockRequest,
-    RemoteDesktopTransferStatus, RemoteDesktopTransportMode, RemoteDesktopUnlockStatusResponse,
+    RemoteDesktopTransportMode, RemoteDesktopUnlockStatusResponse,
     REMOTE_DESKTOP_HOST_INDICATOR_EVENT,
 };
 use openbitfun_remote_desktop::host::{LinkProvider, RemoteDesktopHostManager};
-use openbitfun_remote_desktop::ports::pick_free_local_slot;
-use openbitfun_remote_desktop::stream_viewer::RemoteDesktopViewerManager;
+use openbitfun_remote_desktop::viewer::RemoteDesktopViewerManager;
 use openbitfun_services_integrations::remote_connect::device;
 use serde_json::json;
 
@@ -204,7 +201,8 @@ pub async fn remote_desktop_set_unlock(
     host_manager().unlock_manager().configure(request).await
 }
 
-/// The controller owns the loopback listener. Only a v1 reply takes the pairing path.
+/// Opens a RustDesk Remote Desktop session on the target device and binds a local
+/// loopback viewer endpoint for the NSH window.
 // @backend-command
 pub async fn remote_desktop_local_viewer_open(
     request: RemoteDesktopLocalViewerOpenRequest,
@@ -218,39 +216,31 @@ pub async fn remote_desktop_local_viewer_open(
         return Err("targetDeviceId is required".to_string());
     }
 
-    let mut config = request.config.clone();
-    // V1 hosts ignore additional fields. A view-only request must fail closed
-    // even if a stale capability cache is followed by an older device build.
-    config.transport_mode = if config.view_only {
-        RemoteDesktopTransportMode::GlassLink
-    } else {
-        RemoteDesktopTransportMode::SunshineMoonlight
-    };
-
+    let config = request.config.clone();
     let link = crate::mesh::global().map(|rt| rt.link());
     let local_device_id = crate::mesh::global().and_then(|rt| rt.status().device_id);
     let same_host = local_device_id.as_deref() == Some(target_id.as_str());
     if link.is_none() && !same_host {
         return Err("link_unavailable".into());
     }
-    let offer_glass_link = request.offer_glass_link && !same_host;
-    if config.view_only && !offer_glass_link {
-        return Err("view_only_unsupported".into());
-    }
     let controller_name = device::DeviceIdentity::from_current_machine()
         .ok()
         .map(|d| d.device_name)
         .filter(|s| !s.trim().is_empty());
 
-    // Suggest a locally free Sunshine base port slot so Controller and Host never collide on 127.0.0.1.
-    let preferred_slot = pick_free_local_slot(None).ok();
+    // When the controller has `openbitfun-rustdesk` installed, request raw RustDesk server mode
+    // (`host_viewer: false`) so native OS-to-OS clipboard, FileManager, and audio run locally.
+    // Otherwise fall back cleanly to the host's in-process RustDesk Web Viewer.
+    let use_local_rustdesk_viewer =
+        openbitfun_remote_desktop::binaries::find_rustdesk_binary().is_some();
 
     let open_req = RemoteDesktopOpenRequest {
         controller_name: controller_name.clone(),
         controller_device_id: local_device_id,
-        sunshine_base_port: preferred_slot,
-        host_viewer: false,
-        offer_glass_link,
+        sunshine_base_port: None,
+        host_viewer: !use_local_rustdesk_viewer,
+        offer_glass_link: false,
+        offer_rustdesk_link: true,
         config: config.clone(),
     };
 
@@ -270,53 +260,20 @@ pub async fn remote_desktop_local_viewer_open(
 
     let tunnel_link = if same_host { None } else { link };
     let session_id = opened.session_id.clone();
-    let target_for_pin = target_id.clone();
-    let session_for_pin = session_id.clone();
-    let controller_for_pin = controller_name.clone();
-    let pairing_scope = scope.clone();
 
     let open_result = viewer_manager()
-        .open(
-            tunnel_link,
-            target_id.clone(),
-            &opened,
-            &config,
-            offer_glass_link,
-            move |pin| async move {
-                if !session_current(&pairing_scope) {
-                    return Err("desktop_account_changed".into());
-                }
-                let ctrl_req = RemoteDesktopControlRequest {
-                    session_id: session_for_pin,
-                    control: RemoteDesktopControlAction::SubmitPairPin {
-                        pin,
-                        client_name: controller_for_pin,
-                    },
-                };
-                crate::fleet::fleet_api::fleet_call_typed(FleetCallRequest {
-                    target: Some(target_for_pin),
-                    command: "remote_desktop_control".to_string(),
-                    args: json!({ "request": ctrl_req }),
-                })
-                .await
-                .map(|_| ())
-                .map_err(|err| err.into_message())
-            },
-        )
+        .open(tunnel_link, target_id.clone(), &opened, &config)
         .await;
 
     if !session_current(&scope) {
         if let Ok((id, _, _)) = open_result {
             viewer_manager().close(&id).await;
         }
-        // The target is no longer in our authority. Do not forward a
-        // session ID or a cleanup request through a replacement account.
         return Err("desktop_account_changed".into());
     }
     let (viewer_id, viewer_url, clipboard_channel_connected) = match open_result {
         Ok(triple) => triple,
         Err(err) => {
-            // A failed controller must not strand a capture process on the host.
             notify_host_closed(scope, target_id, session_id, "viewer_open_failed").await;
             return Err(err);
         }
@@ -336,59 +293,12 @@ pub async fn remote_desktop_local_viewer_open(
         allow_unlock_device: opened.capabilities.allow_unlock_device,
         clipboard_channel_connected,
         supports_lock_and_disconnect: opened.transport_mode
-            == RemoteDesktopTransportMode::GlassLink
+            == RemoteDesktopTransportMode::RustdeskLink
             && opened.capabilities.supports_lock_and_disconnect
             && !config.view_only,
-        supports_file_transfer: opened.transport_mode == RemoteDesktopTransportMode::GlassLink
+        supports_file_transfer: opened.transport_mode == RemoteDesktopTransportMode::RustdeskLink
             && opened.capabilities.supports_file_transfer
             && !config.view_only,
-    })
-}
-
-/// A paste can proceed only after the controlled OS applied the latest copy.
-/// Clipboard contents stay on the independent Link stream.
-// @backend-command
-pub async fn remote_desktop_local_prepare_paste(
-    request: RemoteDesktopLocalPreparePasteRequest,
-) -> Result<bool, String> {
-    scoped_call(
-        RETIRING.subscribe(),
-        viewer_manager().prepare_paste(&request.viewer_id),
-    )
-    .await?;
-    Ok(true)
-}
-
-/// The controller opens native files. Only a scoped transfer and file content
-/// reach the host, via the original viewer's target and session id.
-// @backend-command
-pub async fn remote_desktop_local_transfer(
-    request: RemoteDesktopLocalTransferRequest,
-) -> Result<RemoteDesktopTransferStatus, String> {
-    let scope = RETIRING.subscribe();
-    if !session_current(&scope) {
-        return Err("desktop_account_changed".into());
-    }
-    viewer_manager().transfer(request, move |target, request| {
-        scoped_call(scope.clone(), async move {
-            let response = crate::fleet::fleet_api::fleet_call_typed(FleetCallRequest {
-                target: Some(target),
-                command: "remote_desktop_control".into(),
-                args: json!({"request":request}),
-            })
-            .await
-            .map_err(|e| e.into_message())?;
-            let response: RemoteDesktopControlResponse =
-                serde_json::from_value(response).map_err(|_| "transfer_invalid_receipt")?;
-            if !response.ok {
-                return Err(response
-                    .notice
-                    .unwrap_or_else(|| "transfer_unavailable".into()));
-            }
-            response
-                .transfer
-                .ok_or_else(|| "transfer_invalid_receipt".into())
-        })
     })
 }
 

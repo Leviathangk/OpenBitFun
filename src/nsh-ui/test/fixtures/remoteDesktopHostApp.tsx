@@ -7,7 +7,7 @@ import { RemoteDesktopHostBanner } from "../../src/ui/RemoteDesktopOverlay";
 
 currentLocale.set(host.params.locale === "zh-CN" ? "zh-CN" : host.params.locale === "zh-TW" ? "zh-TW" : "en-US");
 const shared = { controllerName: "Tablet with a long name ".repeat(5), startedAtMs: 1,
-  displayName: "Desktop", transportMode: "glass_link", routeTier: "direct_lan", privacyScreenActive: false };
+  displayName: "Desktop", transportMode: "rustdesk_link", routeTier: "direct_lan", privacyScreenActive: false };
 let activeSessions = [
   { ...shared, sessionId: "watch", viewOnly: true },
   { ...shared, sessionId: "control", viewOnly: false },

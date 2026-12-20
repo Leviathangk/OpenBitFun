@@ -472,7 +472,7 @@ jobs:
           # Build without `--target` so Cargo reuses the host `target/release/`
           # artifacts just compiled by `Build desktop app` instead of compiling
           # the entire workspace a second time under `target/$TARGET/release/`.
-          cargo build --release -p openbitfun-cli ${{ hashFiles('src/crates/services/remote-desktop-stream/Cargo.toml') != '' && '-p openbitfun-rd-stream --features openbitfun-rd-stream/media' || '' }}
+          cargo build --release -p openbitfun-cli
           bash scripts/cli/package-unix.sh "$ASSET_VERSION" "$TARGET" target/release
 
       - name: Package Windows CLI
@@ -483,7 +483,7 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
           $version = ($env:NIGHTLY_VERSION -split '\+')[0]
-          cargo build --locked --release --target $env:PACKAGE_TARGET -p openbitfun-cli ${{ hashFiles('src/crates/services/remote-desktop-stream/Cargo.toml') != '' && '-p openbitfun-rd-stream --features openbitfun-rd-stream/media' || '' }}
+          cargo build --locked --release --target $env:PACKAGE_TARGET -p openbitfun-cli
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/cli/package-windows.ps1 -Version $version -Target $env:PACKAGE_TARGET
 

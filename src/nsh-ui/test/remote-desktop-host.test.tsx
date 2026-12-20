@@ -13,7 +13,7 @@ import {
 
 const incoming: RemoteDesktopHostSessionInfo = {
   sessionId: "rd-a", controllerName: "Phone", startedAtMs: 1, displayName: "Desktop",
-  transportMode: "glass_link", routeTier: "direct_lan", privacyScreenActive: false,
+  transportMode: "rustdesk_link", routeTier: "direct_lan", privacyScreenActive: false,
 };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 const ids = () => remoteDesktopHostSessions().map(row => row.sessionId);
@@ -155,12 +155,12 @@ test("late events and receipts from a replaced connection cannot hide its succes
   expect(next.calls.map(c => c.command)).toEqual(["remote_desktop_host_status"]);
 });
 
-test("Linux media failures distinguish missing runtime, portal consent and launch failure", () => {
-  expect(formatRemoteDesktopError("stream_pipewire_missing")).toContain("libpipewire-0.3-0t64");
-  expect(formatRemoteDesktopError("stream_slots_busy")).toBe(tr("remoteDesktop.error.sessionsBusy"));
+test("RustDesk sidecar failures distinguish missing binary, portal consent, busy slots and launch failure", () => {
+  expect(formatRemoteDesktopError("rustdesk_not_installed")).toBe(tr("remoteDesktop.error.streamMissing"));
+  expect(formatRemoteDesktopError("remote_desktop_busy")).toBe(tr("remoteDesktop.error.sessionsBusy"));
   expect(formatRemoteDesktopError("screen_share_consent")).toBe(tr("devices.screenAccessPortal"));
-  for (const code of ["stream_start_failed", "stream_start_timeout", "stream_pipe_failed",
-    "stream_process_exited", "stream_probe_failed", "stream_probe_timeout"]) {
+  for (const code of ["rustdesk_spawn_failed", "rustdesk_viewer_spawn_failed", "rustdesk_start_timeout",
+    "rustdesk_viewer_start_timeout", "rustdesk_exited_before_ready", "rustdesk_probe_failed", "rustdesk_probe_timeout"]) {
     expect(formatRemoteDesktopError(code)).toBe(tr("remoteDesktop.error.streamStart"));
   }
 });

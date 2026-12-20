@@ -37,9 +37,11 @@ bash "${REPO_ROOT}/src/apps/cli/install.sh"
 
 "${OPENBITFUN_CLI_BIN_DIR}/openbitfun" --version >/dev/null
 [ -f "${OPENBITFUN_CLI_BIN_DIR}/resources/ext-host/extension-host.js" ]
-[ -x "${OPENBITFUN_CLI_BIN_DIR}/resources/openbitfun-rd-stream/openbitfun-rd-stream" ]
 verify_media() {
-  node "$SCRIPT_DIR/stage-remote-desktop.mjs" --verify "${OPENBITFUN_CLI_BIN_DIR}/resources/openbitfun-rd-stream" --probe
+  if [ -d "${OPENBITFUN_CLI_BIN_DIR}/resources/openbitfun-rustdesk" ]; then
+    [ -x "${OPENBITFUN_CLI_BIN_DIR}/resources/openbitfun-rustdesk/openbitfun-rustdesk" ]
+    node "$SCRIPT_DIR/stage-remote-desktop.mjs" --verify "${OPENBITFUN_CLI_BIN_DIR}/resources/openbitfun-rustdesk" --probe
+  fi
 }
 verify_media
 

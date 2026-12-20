@@ -1,23 +1,21 @@
 #!/usr/bin/env node
-// Installs pinned portable binaries of Sunshine (host) and Moonlight-Web (viewer)
-// built from the OpenBitFun fork CI releases (`GPL-3.0-only`, separate sidecar
-// processes so OpenBitFun itself stays MIT-clean with zero GPL linkage).
+// Installs the standalone `openbitfun-rustdesk` remote desktop sidecar built from
+// the OpenBitFun RustDesk fork (`AGPL-3.0-only`, separate external OS process so
+// OpenBitFun itself stays MIT-clean with zero AGPL linkage).
 //
-// Archives are verified against the SHA-256 digests pinned below, not against a
-// checksum downloaded from the same location.
+// Archives are verified against pinned SHA-256 digests when downloading from
+// GitHub Releases (`bobleer/rustdesk`). Developers building the fork locally can
+// also stage a local binary via `OPENBITFUN_RUSTDESK_BIN`.
 //
 // Usage:
-//   node scripts/ci/install-remote-desktop.mjs [--dir <dir>] [--target <rust-triple>] [--force] [--only sunshine|moonlight-web]
-//   node scripts/ci/install-remote-desktop.mjs --ensure [--dir <dir>] [--target <rust-triple>] [--only sunshine|moonlight-web]
+//   node scripts/ci/install-remote-desktop.mjs [--dir <dir>] [--target <rust-triple>] [--force]
+//   node scripts/ci/install-remote-desktop.mjs --ensure [--dir <dir>] [--target <rust-triple>]
 //   node scripts/ci/install-remote-desktop.mjs --postinstall [--dir <dir>]
-//
-// `--ensure` skips downloading when the pinned version and executable are already
-// present under `<dir>/{sunshine,moonlight-web}`. `--postinstall` adds CI and
-// opt-out guards (`OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1`) for `pnpm install`.
 
 import { execFileSync } from 'node:child_process';
 import {
   chmodSync,
+  copyFileSync,
   cpSync,
   existsSync,
   mkdirSync,
@@ -31,75 +29,42 @@ import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { downloadAsset } from './download-asset.mjs';
+import { RUSTDESK_NOTICES, rustdeskBinaryName } from '../remote-desktop-package.mjs';
 
-export const SUNSHINE_REPO = 'bobleer/Sunshine';
-export const SUNSHINE_VERSION = 'v2026.914.233613-obf.3';
+export const RUSTDESK_REPO = 'bobleer/rustdesk';
+export const RUSTDESK_VERSION = 'v1.5.5-obf.1';
 
-export const MOONLIGHT_WEB_REPO = 'bobleer/moonlight-web-stream';
-export const MOONLIGHT_WEB_VERSION = 'v3.1.0-obf.4';
-
-export const SUNSHINE_ASSETS = {
+// Pinned 64-hex SHA-256 digests from the `bobleer/rustdesk` `openbitfun-sidecar.yml`
+// release workflow (`SHA256SUMS.txt` for `v1.5.5-obf.1`).
+export const RUSTDESK_ASSETS = {
   'darwin-arm64': {
-    asset: 'sunshine-darwin-arm64.tar.gz',
-    sha256: 'd68b16ed4555156205fcc7a0c6a7449ae35ee54e3bc71e819a8dc1e645c651ab',
+    asset: 'openbitfun-rustdesk-darwin-arm64.tar.gz',
+    sha256: '089f8939d9b7d6f9d929d3d123359eb5f356d9fd3636ec9f62691b9693218cb1',
     kind: 'tar.gz',
   },
   'darwin-x64': {
-    asset: 'sunshine-darwin-x64.tar.gz',
-    sha256: '08ca66fafc0d76446d6f1e1ee0182b826dc62dd41cc7a0ecd6b9ee390afa4797',
+    asset: 'openbitfun-rustdesk-darwin-x64.tar.gz',
+    sha256: 'c2569225965f392c56eb6ec097bf3ea70c1cdc220ee5b2f5aece61c8a8e73f48',
     kind: 'tar.gz',
   },
   'win32-x64': {
-    asset: 'sunshine-win32-x64.zip',
-    sha256: '71a7bd4e80200cfed303fa01dd5f55d41c3744736cb417e4662986208cc607fd',
+    asset: 'openbitfun-rustdesk-win32-x64.zip',
+    sha256: '8d7da042c90fcb462c4a6aa53e206be350c502628b9c1593a349c4c0c1488283',
     kind: 'zip',
   },
   'win32-arm64': {
-    asset: 'sunshine-win32-arm64.zip',
-    sha256: '30b25125a777135252d26ac0bab2fa5314fb8acad569e98cfd57f62f1d16d08d',
+    asset: 'openbitfun-rustdesk-win32-arm64.zip',
+    sha256: 'a089a252c08aa55d1608a509273ecfdaaa06536e25b5cc7cf13127757e345f8f',
     kind: 'zip',
   },
   'linux-x64': {
-    asset: 'sunshine-linux-x64.AppImage',
-    sha256: '090bc2438f85504d8ecd54228d750d34354f58417680e52e1603d4bacc510425',
-    kind: 'appimage',
-  },
-  'linux-arm64': {
-    asset: 'sunshine-linux-arm64.AppImage',
-    sha256: '9077a2582ba07ca24f1aee94b97d4cb21ed7d43fa33890d184b53d5530a5f30f',
-    kind: 'appimage',
-  },
-};
-
-export const MOONLIGHT_WEB_ASSETS = {
-  'darwin-arm64': {
-    asset: 'moonlight-web-aarch64-apple-darwin.tar.gz',
-    sha256: '6161c1a7d082dc4cf09d9707b4e20ff9d9f4a1af79e591abefe033298bf8cc3a',
-    kind: 'tar.gz',
-  },
-  'darwin-x64': {
-    asset: 'moonlight-web-x86_64-apple-darwin.tar.gz',
-    sha256: 'a7a519da0a0bcf337b46b902f28c39c97c50bcc1b5bc50f87139b20ed25e4e90',
-    kind: 'tar.gz',
-  },
-  'win32-x64': {
-    asset: 'moonlight-web-x86_64-pc-windows-gnu.zip',
-    sha256: 'd88a99d8052c012deb3ca332dfcb710acd18f12c886aa77f5e9ae0f8c8b47d8f',
-    kind: 'zip',
-  },
-  'win32-arm64': {
-    asset: 'moonlight-web-x86_64-pc-windows-gnu.zip',
-    sha256: 'd88a99d8052c012deb3ca332dfcb710acd18f12c886aa77f5e9ae0f8c8b47d8f',
-    kind: 'zip',
-  },
-  'linux-x64': {
-    asset: 'moonlight-web-x86_64-unknown-linux-musl.tar.gz',
-    sha256: 'c1902cc48dc9d4bcf6fe8ecb96d2703aa0e716b63c0f9c65101dacb37a0549af',
+    asset: 'openbitfun-rustdesk-linux-x64.tar.gz',
+    sha256: 'fed44dbf1591fa06d0f8a49b269d669e81a77d7bee661448e865fd84f0402282',
     kind: 'tar.gz',
   },
   'linux-arm64': {
-    asset: 'moonlight-web-aarch64-unknown-linux-musl.tar.gz',
-    sha256: 'b7cf53163f1c4099f1d9590bc75e13ca647391ddb8bda8daee4cfa5018bd59a9',
+    asset: 'openbitfun-rustdesk-linux-arm64.tar.gz',
+    sha256: 'b512c290088703f64f27c266aa7d5a77b713ed559d3cc47cea45415cc514b3e7',
     kind: 'tar.gz',
   },
 };
@@ -149,52 +114,22 @@ export function remoteDesktopTargetDir({
   return path.join(homedir(), '.openbitfun', 'remote-desktop-targets', `${resolved.platform}-${resolved.arch}`);
 }
 
-export function sunshineAsset(platform = process.platform, arch = process.arch) {
-  const entry = SUNSHINE_ASSETS[`${platform}-${arch}`];
+export function rustdeskAsset(platform = process.platform, arch = process.arch, overrides = {}) {
+  const entry = RUSTDESK_ASSETS[`${platform}-${arch}`];
   if (!entry) {
-    throw new Error(`No pinned Sunshine ${SUNSHINE_VERSION} build for ${platform}-${arch}`);
+    throw new Error(`No openbitfun-rustdesk ${RUSTDESK_VERSION} target for ${platform}-${arch}`);
   }
+  const sha256 = overrides.sha256 ?? entry.sha256;
   return {
     ...entry,
-    version: SUNSHINE_VERSION,
-    url: `https://github.com/${SUNSHINE_REPO}/releases/download/${SUNSHINE_VERSION}/${entry.asset}`,
+    sha256,
+    version: RUSTDESK_VERSION,
+    url: `https://github.com/${RUSTDESK_REPO}/releases/download/${RUSTDESK_VERSION}/${entry.asset}`,
   };
 }
 
-export function moonlightWebAsset(platform = process.platform, arch = process.arch) {
-  const entry = MOONLIGHT_WEB_ASSETS[`${platform}-${arch}`];
-  if (!entry) {
-    throw new Error(`No pinned Moonlight-Web ${MOONLIGHT_WEB_VERSION} build for ${platform}-${arch}`);
-  }
-  return {
-    ...entry,
-    version: MOONLIGHT_WEB_VERSION,
-    url: `https://github.com/${MOONLIGHT_WEB_REPO}/releases/download/${MOONLIGHT_WEB_VERSION}/${entry.asset}`,
-  };
-}
-
-export function sunshineBinaryCandidates(componentDir, platform = process.platform) {
-  if (platform === 'darwin') {
-    return [
-      path.join(componentDir, 'Sunshine.app', 'Contents', 'MacOS', 'Sunshine'),
-      path.join(componentDir, 'Sunshine.app', 'Contents', 'MacOS', 'sunshine'),
-      path.join(componentDir, 'sunshine'),
-    ];
-  }
-  if (platform === 'win32') {
-    return [
-      path.join(componentDir, 'Sunshine', 'sunshine.exe'),
-      path.join(componentDir, 'sunshine.exe'),
-    ];
-  }
-  return [
-    path.join(componentDir, 'sunshine.AppImage'),
-    path.join(componentDir, 'sunshine'),
-  ];
-}
-
-export function moonlightWebBinaryCandidates(componentDir, platform = process.platform) {
-  const binName = platform === 'win32' ? 'web-server.exe' : 'web-server';
+export function rustdeskBinaryCandidates(componentDir, platform = process.platform) {
+  const binName = rustdeskBinaryName(platform === 'win32');
   return [
     path.join(componentDir, binName),
     path.join(componentDir, 'package', binName),
@@ -237,7 +172,6 @@ function extractArchive(archivePath, kind, destDir, platform = process.platform)
   }
   if (kind === 'zip') {
     try {
-      // Windows 10/11 ships bsdtar (`tar.exe`), which extracts `.zip` directly.
       execFileSync('tar', ['-xf', archivePath, '-C', destDir], {
         stdio: 'inherit',
         windowsHide: true,
@@ -273,105 +207,120 @@ function clearMacQuarantine(targetPath, platform = process.platform) {
   }
 }
 
-export async function installSunshine({
-  env = process.env,
-  dir = defaultRemoteDesktopDir(env),
-  platform = process.platform,
-  arch = process.arch,
-  force = false,
-  downloadFn,
-} = {}) {
-  const componentDir = path.join(dir, 'sunshine');
-  const existingBin = findInstalledBinary(componentDir, sunshineBinaryCandidates(componentDir, platform));
-  if (!force && existingBin && readInstalledVersion(componentDir) === SUNSHINE_VERSION) {
-    console.log(`[install-remote-desktop] Using existing Sunshine ${SUNSHINE_VERSION} (${existingBin})`);
-    return { binary: existingBin, version: SUNSHINE_VERSION, installed: false };
+function defaultNoticesText() {
+  return [
+    'OpenBitFun Remote Desktop Sidecar (openbitfun-rustdesk)',
+    'License: GNU Affero General Public License v3.0 (AGPL-3.0-only)',
+    `Corresponding source: https://github.com/${RUSTDESK_REPO} (branch: openbitfun)`,
+    'Upstream project: https://github.com/rustdesk/rustdesk',
+    '',
+  ].join('\n');
+}
+
+function stageLocalRustDesk(localBin, componentDir, platform) {
+  if (!existsSync(localBin)) {
+    throw new Error(`OPENBITFUN_RUSTDESK_BIN does not exist: ${localBin}`);
   }
-
-  const release = sunshineAsset(platform, arch);
-  const { asset, kind } = release;
-  console.log(`[install-remote-desktop] Installing Sunshine ${SUNSHINE_VERSION} (${asset}) into ${componentDir}`);
-
-  const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-sunshine-'));
+  const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-rustdesk-local-'));
   try {
-    const archive = await downloadAsset(release, work, { env, download: downloadFn });
     const stage = path.join(work, 'stage');
     mkdirSync(stage, { recursive: true });
-    if (kind === 'appimage') {
-      const target = path.join(stage, 'sunshine.AppImage');
-      renameSync(archive, target);
-      chmodSync(target, 0o755);
-    } else {
-      extractArchive(archive, kind, stage, platform);
-    }
-
-    const stagedBin = findInstalledBinary(stage, sunshineBinaryCandidates(stage, platform));
-    if (!stagedBin) {
-      throw new Error(`${asset} did not contain a recognizable Sunshine executable`);
-    }
+    const binName = rustdeskBinaryName(platform === 'win32');
+    const destBin = path.join(stage, binName);
+    copyFileSync(localBin, destBin);
     if (platform !== 'win32') {
       try {
-        chmodSync(stagedBin, 0o755);
+        chmodSync(destBin, 0o755);
       } catch {
         // Ignore non-fatal chmod issues.
       }
     }
-    writeFileSync(path.join(stage, '.version'), `${SUNSHINE_VERSION}\n`);
-
+    const localDir = path.dirname(localBin);
+    const repoRootGuess = path.resolve(localDir, '../..');
+    for (const notice of RUSTDESK_NOTICES) {
+      const sibling = path.join(localDir, notice);
+      const repoNotice = path.join(repoRootGuess, notice);
+      if (existsSync(sibling)) {
+        copyFileSync(sibling, path.join(stage, notice));
+      } else if (existsSync(repoNotice)) {
+        copyFileSync(repoNotice, path.join(stage, notice));
+      } else if (notice === 'NOTICES.txt') {
+        writeFileSync(path.join(stage, notice), defaultNoticesText());
+      } else {
+        writeFileSync(
+          path.join(stage, notice),
+          `GNU AFFERO GENERAL PUBLIC LICENSE Version 3 — see https://github.com/${RUSTDESK_REPO}/blob/openbitfun/LICENCE\n`,
+        );
+      }
+    }
+    writeFileSync(path.join(stage, '.version'), `${RUSTDESK_VERSION}\n`);
     rmSync(componentDir, { recursive: true, force: true });
     mkdirSync(path.dirname(componentDir), { recursive: true });
     moveDirectory(stage, componentDir);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
-
-  clearMacQuarantine(componentDir, platform);
-  const installedBin = findInstalledBinary(componentDir, sunshineBinaryCandidates(componentDir, platform));
-  console.log(`[install-remote-desktop] Installed Sunshine ${SUNSHINE_VERSION} (${installedBin})`);
-  return { binary: installedBin, version: SUNSHINE_VERSION, installed: true };
+  const installedBin = findInstalledBinary(componentDir, rustdeskBinaryCandidates(componentDir, platform));
+  console.log(`[install-remote-desktop] Staged local openbitfun-rustdesk from ${localBin} (${installedBin})`);
+  return { binary: installedBin, version: RUSTDESK_VERSION, installed: true };
 }
 
-export async function installMoonlightWeb({
+export async function installRustDesk({
   env = process.env,
   dir = defaultRemoteDesktopDir(env),
   platform = process.platform,
   arch = process.arch,
   force = false,
+  sha256 = null,
   downloadFn,
 } = {}) {
-  const componentDir = path.join(dir, 'moonlight-web');
-  const existingBin = findInstalledBinary(
-    componentDir,
-    moonlightWebBinaryCandidates(componentDir, platform),
-  );
-  if (!force && existingBin && readInstalledVersion(componentDir) === MOONLIGHT_WEB_VERSION) {
-    console.log(
-      `[install-remote-desktop] Using existing Moonlight-Web ${MOONLIGHT_WEB_VERSION} (${existingBin})`,
-    );
-    return { binary: existingBin, version: MOONLIGHT_WEB_VERSION, installed: false };
+  const componentDir = path.join(dir, 'rustdesk');
+  const existingBin = findInstalledBinary(componentDir, rustdeskBinaryCandidates(componentDir, platform));
+  const hasNotices = RUSTDESK_NOTICES.every(n => existsSync(path.join(componentDir, n)));
+  if (!force && existingBin && hasNotices && readInstalledVersion(componentDir) === RUSTDESK_VERSION) {
+    console.log(`[install-remote-desktop] Using existing openbitfun-rustdesk ${RUSTDESK_VERSION} (${existingBin})`);
+    return { binary: existingBin, version: RUSTDESK_VERSION, installed: false };
   }
 
-  const release = moonlightWebAsset(platform, arch);
-  const { asset, kind } = release;
-  console.log(
-    `[install-remote-desktop] Installing Moonlight-Web ${MOONLIGHT_WEB_VERSION} (${asset}) into ${componentDir}`,
-  );
+  const localBin = String(env.OPENBITFUN_RUSTDESK_BIN ?? '').trim();
+  if (localBin) {
+    return stageLocalRustDesk(localBin, componentDir, platform);
+  }
 
-  const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-moonlight-web-'));
+  const release = rustdeskAsset(platform, arch, {
+    sha256: sha256 ?? (String(env.OPENBITFUN_RUSTDESK_SHA256 ?? '').trim() || null),
+  });
+  if (!release.sha256 || !/^[0-9a-f]{64}$/i.test(release.sha256)) {
+    throw new Error(
+      `No pinned SHA-256 digest configured for ${release.asset} (${RUSTDESK_VERSION}). ` +
+        `Publish tag ${RUSTDESK_VERSION} on https://github.com/${RUSTDESK_REPO} and pin SHA256SUMS.txt, ` +
+        'or build locally and set OPENBITFUN_RUSTDESK_BIN.',
+    );
+  }
+
+  const { asset, kind } = release;
+  console.log(`[install-remote-desktop] Installing openbitfun-rustdesk ${RUSTDESK_VERSION} (${asset}) into ${componentDir}`);
+
+  const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-rustdesk-'));
   try {
     const extractDir = path.join(work, 'extract');
     mkdirSync(extractDir, { recursive: true });
     const archive = await downloadAsset(release, work, { env, download: downloadFn });
     extractArchive(archive, kind, extractDir, platform);
 
-    const packageDir = path.join(extractDir, 'package');
-    const stage = existsSync(packageDir) ? packageDir : extractDir;
-    const stagedBin = findInstalledBinary(stage, moonlightWebBinaryCandidates(stage, platform));
+    const nestedDir = [
+      path.join(extractDir, 'openbitfun-rustdesk'),
+      path.join(extractDir, 'package'),
+    ].find(candidate => existsSync(candidate));
+    const stage = nestedDir ?? extractDir;
+    const stagedBin = findInstalledBinary(stage, rustdeskBinaryCandidates(stage, platform));
     if (!stagedBin) {
-      throw new Error(`${asset} did not contain web-server binary`);
+      throw new Error(`${asset} did not contain openbitfun-rustdesk binary`);
     }
-    if (!existsSync(path.join(stage, 'static'))) {
-      throw new Error(`${asset} did not contain static/ web assets`);
+    for (const notice of RUSTDESK_NOTICES) {
+      if (!existsSync(path.join(stage, notice))) {
+        throw new Error(`${asset} did not contain required AGPL-3.0 notice: ${notice}`);
+      }
     }
     if (platform !== 'win32') {
       try {
@@ -380,7 +329,7 @@ export async function installMoonlightWeb({
         // Ignore non-fatal chmod issues.
       }
     }
-    writeFileSync(path.join(stage, '.version'), `${MOONLIGHT_WEB_VERSION}\n`);
+    writeFileSync(path.join(stage, '.version'), `${RUSTDESK_VERSION}\n`);
 
     rmSync(componentDir, { recursive: true, force: true });
     mkdirSync(path.dirname(componentDir), { recursive: true });
@@ -390,12 +339,9 @@ export async function installMoonlightWeb({
   }
 
   clearMacQuarantine(componentDir, platform);
-  const installedBin = findInstalledBinary(
-    componentDir,
-    moonlightWebBinaryCandidates(componentDir, platform),
-  );
-  console.log(`[install-remote-desktop] Installed Moonlight-Web ${MOONLIGHT_WEB_VERSION} (${installedBin})`);
-  return { binary: installedBin, version: MOONLIGHT_WEB_VERSION, installed: true };
+  const installedBin = findInstalledBinary(componentDir, rustdeskBinaryCandidates(componentDir, platform));
+  console.log(`[install-remote-desktop] Installed openbitfun-rustdesk ${RUSTDESK_VERSION} (${installedBin})`);
+  return { binary: installedBin, version: RUSTDESK_VERSION, installed: true };
 }
 
 export async function ensureRemoteDesktop({
@@ -406,9 +352,7 @@ export async function ensureRemoteDesktop({
   arch = process.arch,
   postinstall = false,
   force = false,
-  only = null,
-  installSunshineFn = installSunshine,
-  installMoonlightWebFn = installMoonlightWeb,
+  installRustDeskFn = installRustDesk,
 } = {}) {
   const resolvedTarget = target ? targetTripleToPlatformArch(target) : null;
   const effectivePlatform = resolvedTarget?.platform ?? platform;
@@ -420,49 +364,32 @@ export async function ensureRemoteDesktop({
   });
   if (env.OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL === '1') {
     console.log(
-      '[install-remote-desktop] Skipping remote desktop binaries (OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1).',
+      '[install-remote-desktop] Skipping remote desktop sidecar (OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1).',
     );
     return { skipped: true, reason: 'env' };
   }
   if (postinstall && env.CI) {
     console.log(
-      '[install-remote-desktop] Skipping remote desktop downloads in CI postinstall (run "pnpm run remote-desktop:install" when needed).',
+      '[install-remote-desktop] Skipping remote desktop download in CI postinstall (run "pnpm run remote-desktop:install" when needed).',
     );
     return { skipped: true, reason: 'ci' };
   }
 
   const key = `${effectivePlatform}-${effectiveArch}`;
-  const wantSunshine = !only || only === 'sunshine';
-  const wantMoonlight = !only || only === 'moonlight-web';
-
-  if (postinstall && (!SUNSHINE_ASSETS[key] || !MOONLIGHT_WEB_ASSETS[key])) {
-    console.warn(
-      `[install-remote-desktop] No pinned remote desktop binaries for ${key}; skipping.`,
-    );
+  if (postinstall && !RUSTDESK_ASSETS[key]) {
+    console.warn(`[install-remote-desktop] No openbitfun-rustdesk target for ${key}; skipping.`);
     return { skipped: true, reason: 'unsupported-platform' };
   }
 
-  const result = { dir: installDir };
   try {
-    if (wantSunshine) {
-      result.sunshine = await installSunshineFn({
-        dir: installDir,
-        env,
-        platform: effectivePlatform,
-        arch: effectiveArch,
-        force,
-      });
-    }
-    if (wantMoonlight) {
-      result.moonlightWeb = await installMoonlightWebFn({
-        dir: installDir,
-        env,
-        platform: effectivePlatform,
-        arch: effectiveArch,
-        force,
-      });
-    }
-    return result;
+    const rustdesk = await installRustDeskFn({
+      dir: installDir,
+      env,
+      platform: effectivePlatform,
+      arch: effectiveArch,
+      force,
+    });
+    return { dir: installDir, rustdesk };
   } catch (error) {
     if (postinstall && env.OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL !== '1') {
       console.warn(
@@ -481,15 +408,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const dir = dirIndex >= 0 ? path.resolve(args[dirIndex + 1]) : undefined;
   const targetIndex = args.indexOf('--target');
   const target = targetIndex >= 0 ? args[targetIndex + 1] : null;
-  const onlyIndex = args.indexOf('--only');
-  const only = onlyIndex >= 0 ? args[onlyIndex + 1] : null;
-  if (only && only !== 'sunshine' && only !== 'moonlight-web') {
-    console.error(`[install-remote-desktop] Unknown --only component: ${only}`);
-    process.exit(1);
-  }
   const postinstall = args.includes('--postinstall');
   const force = args.includes('--force');
-  ensureRemoteDesktop({ ...(dir ? { dir } : {}), ...(target ? { target } : {}), postinstall, force, only }).catch((error) => {
+  ensureRemoteDesktop({ ...(dir ? { dir } : {}), ...(target ? { target } : {}), postinstall, force }).catch(error => {
     console.error(`[install-remote-desktop] ${error.message}`);
     process.exitCode = 1;
   });

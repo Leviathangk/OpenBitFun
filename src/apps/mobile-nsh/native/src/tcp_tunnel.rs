@@ -1,20 +1,15 @@
 //! Thin pure-Rust loopback TCP -> OpenBitFun Link virtual TCP tunnel for mobile
 //! Remote Desktop controllers (shared across iOS, Android, and HarmonyOS).
-//!
-//! The services crate owns target validation, Link retries and cancellation.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use openbitfun_link::session::Link;
-use openbitfun_remote_desktop::sandbox_transfer::SandboxTransfer;
 use openbitfun_remote_desktop::viewer_tunnel::ViewerTunnel;
 use tokio::sync::watch;
 
 struct ActiveTunnel {
-    target: String,
-    files: Option<SandboxTransfer>,
     _viewer: ViewerTunnel,
 }
 
@@ -37,7 +32,7 @@ impl Default for TcpTunnelRegistry {
 
 impl TcpTunnelRegistry {
     /// Capture before checking account credentials. Signing out or switching
-    /// accounts invalidates pending opens and file calls, including redials.
+    /// accounts invalidates pending opens.
     pub(crate) fn account(&self) -> watch::Receiver<()> {
         self.account.subscribe()
     }
@@ -49,14 +44,9 @@ impl TcpTunnelRegistry {
         link: Arc<Link>,
         target_device_id: String,
         remote_port: u16,
-        file_session_id: Option<String>,
         account: watch::Receiver<()>,
     ) -> Result<(u32, u16), String> {
-        let target = target_device_id;
-        let files = file_session_id
-            .map(|session| SandboxTransfer::new(target.clone(), session))
-            .transpose()?;
-        let viewer = ViewerTunnel::open(link, target.clone(), remote_port).await?;
+        let viewer = ViewerTunnel::open(link, target_device_id, remote_port).await?;
         let local_port = viewer.port();
 
         let tunnel_id = self.next_id.fetch_add(1, Ordering::Relaxed);
@@ -67,27 +57,8 @@ impl TcpTunnelRegistry {
         if account.has_changed().unwrap_or(true) {
             return Err("session_closed".into());
         }
-        guard.insert(
-            tunnel_id,
-            ActiveTunnel {
-                target,
-                files,
-                _viewer: viewer,
-            },
-        );
+        guard.insert(tunnel_id, ActiveTunnel { _viewer: viewer });
         Ok((tunnel_id, local_port))
-    }
-
-    /// Retain the original device binding and drop the transfer with its tunnel.
-    pub(crate) fn with_files<T>(
-        &self,
-        tunnel_id: u32,
-        f: impl FnOnce(&str, &mut SandboxTransfer, watch::Receiver<()>) -> Result<T, String>,
-    ) -> Result<T, String> {
-        let mut active = self.tunnels.lock().map_err(|_| "transfer_unavailable")?;
-        let tunnel = active.get_mut(&tunnel_id).ok_or("transfer_unknown")?;
-        let files = tunnel.files.as_mut().ok_or("transfer_unavailable")?;
-        f(&tunnel.target, files, self.account())
     }
 
     pub(crate) fn close(&self, tunnel_id: u32) {
@@ -116,16 +87,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn account_change_invalidates_pending_tunnels_and_file_calls() {
+    fn account_change_invalidates_pending_tunnels() {
         let registry = TcpTunnelRegistry::default();
         let opening = registry.account();
-        let transfer = opening.clone();
-        // A viewer close can still send its final Release under this account.
         registry.close(1);
-        assert!(!transfer.has_changed().unwrap());
+        assert!(!opening.has_changed().unwrap());
         registry.close_all();
         assert!(opening.has_changed().unwrap());
-        assert!(transfer.has_changed().unwrap());
         assert!(!registry.account().has_changed().unwrap());
     }
 

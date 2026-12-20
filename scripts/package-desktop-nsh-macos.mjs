@@ -79,9 +79,7 @@ const backendDir = cargoOutDir(options, backendEnv(productEnv));
 const runner = join(cargoOutDir(options), "openbitfun-nsh");
 const dylib = join(backendDir, "libopenbitfun_desktop_lib.dylib");
 const rdService = join(backendDir, "openbitfun-rd-service");
-const rdStream = join(backendDir, "openbitfun-rd-stream");
-requireFiles([runner, dylib, rdStream, rdService, join(nshOut, "bundle.nshc")]);
-cpSync(rdStream, join(contents, "MacOS", "openbitfun-rd-stream"));
+requireFiles([runner, dylib, rdService, join(nshOut, "bundle.nshc")]);
 cpSync(runner, join(contents, "MacOS", executable));
 cpSync(rdService, join(contents, "MacOS", "openbitfun-rd-service"));
 // Upgrade bridge from the retired Tauri desktop: an installed Tauri build reads
@@ -148,8 +146,7 @@ for (const [locale, purpose] of [
 }
 
 // Ad hoc signature for local runs; release signing and notarization belong to the release pipeline.
-// Sign nested sidecar Mach-O binaries and bundles (.framework, .app) bottom-up first so
-// `codesign --verify --deep --strict` succeeds on both OpenBitFun.app and nested Sunshine.app.
+// Sign nested sidecar Mach-O binaries bottom-up first so `codesign --verify --deep --strict` passes.
 const bundledRemoteDesktop = join(contents, "Resources", "remote-desktop");
 if (existsSync(bundledRemoteDesktop)) {
   run("bash", [

@@ -344,7 +344,7 @@ export async function invokeLocalUnlock<T>(
  * connection may only tear its own viewer down, never authorize new work. */
 export async function invokeLocalViewer<T>(
   connection: BackendConnection,
-  command: "remote_desktop_local_viewer_open" | "remote_desktop_local_viewer_close" | "remote_desktop_local_prepare_paste",
+  command: "remote_desktop_local_viewer_open" | "remote_desktop_local_viewer_close",
   request: Record<string, unknown>,
 ): Promise<T> {
   if (connection.kind === "websocket" || connection.kind === "mesh" ||
@@ -359,8 +359,7 @@ export async function invokeLocalViewer<T>(
  * the selected device changes. */
 export async function invokeDesktopPaste<T>(
   connection: BackendConnection,
-  command: "paste_files" | "paste_controller_files" | "stage_controller_attachments"
-    | "remote_desktop_local_transfer" | "reveal_in_explorer",
+  command: "paste_files" | "paste_controller_files" | "stage_controller_attachments" | "reveal_in_explorer",
   request: Record<string, unknown>,
 ): Promise<T> {
   if (connection !== activeConnection() || connection.kind === "websocket" || connection.kind === "mesh") {

@@ -77,17 +77,13 @@ async fn link_rejection_retires_the_viewer_and_obp_but_an_outage_does_not() {
             let call = connection.invoke("remote_desktop_control".into(), "{}".into());
             tokio::pin!(call);
             assert!(futures::poll!(call.as_mut()).is_pending());
-            let open =
-                || phone.open_tcp_tunnel(crypto::new_device_id(), 48011, Some("rd-session".into()));
+            let open = || phone.open_tcp_tunnel(crypto::new_device_id(), 48011);
             let viewer = open().await.unwrap();
             let addr = (
                 Ipv4Addr::LOCALHOST,
                 viewer["localPort"].as_u64().unwrap() as u16,
             );
-            let id = viewer["tunnelId"].as_u64().unwrap() as u32;
             assert!(TcpStream::connect(addr).await.is_ok());
-            let files = || phone.tunnels.with_files(id, |_, _, _| Ok(()));
-            files().unwrap();
             request
                 .write_all(
                     format!(
@@ -104,13 +100,11 @@ async fn link_rejection_retires_the_viewer_and_obp_but_an_outage_does_not() {
                 assert!(phone.device_link(1).is_ok());
                 assert!(!transfer.has_changed().unwrap());
                 assert!(TcpStream::connect(addr).await.is_ok());
-                files().unwrap();
                 phone.close_all();
             } else {
                 assert!(phone.device_link(1).is_err());
                 assert!(call.await.is_err());
                 assert!(transfer.has_changed().unwrap());
-                assert_eq!(files().unwrap_err(), "transfer_unknown");
                 assert!(open().await.unwrap_err().starts_with("signed_out:"));
                 while TcpStream::connect(addr).await.is_ok() {
                     tokio::task::yield_now().await;

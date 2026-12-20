@@ -309,34 +309,9 @@ export interface ControllerLaunchState {
   failure: ControllerError | null;
 }
 
-/** Progress reported by a controller-local remote desktop file worker. */
-export interface DesktopFileStatus {
-  phase: "preparing" | "transferring" | "paused" | "completed" | "cancelled" | "failed";
-  name: string;
-  totalBytes: number;
-  transferredBytes: number;
-  notice?: string | null;
-  /** Confirmed controller-local desktop download. No path is returned by a peer. */
-  destinationPath?: string | null;
-}
-
-export type DesktopFileIntent =
-  | { action: "send"; name: string }
-  | { action: "receive" | "status" | "pause" | "resume" | "cancel" };
-
-/** Stages a system picker selection in the phone's sandbox. Never accepts a peer path. */
-export interface ControllerDesktopFiles {
-  pick(selectionId: string, kind: "file" | "photo", isCurrent: () => boolean): Promise<string | null>;
-  share(selectionId: string, name: string, title: string, isCurrent: () => boolean): Promise<boolean>;
-  discard(selectionId: string, name: string): Promise<void>;
-  dispatch(tunnelId: number, sessionId: string, selectionId: string, intent: DesktopFileIntent): Promise<DesktopFileStatus>;
-}
-
 /** Loopback TCP tunnel over OpenBitFun Link for mobile Remote Desktop streaming. */
 export interface ControllerTcpTunnel {
-  readonly files?: ControllerDesktopFiles;
-  /** Supply a file session only when the host negotiated an interactive file channel. */
-  open(targetDeviceId: string, remotePort: number, fileSessionId?: string): Promise<{ tunnelId: number; localPort: number }>;
+  open(targetDeviceId: string, remotePort: number): Promise<{ tunnelId: number; localPort: number }>;
   close(tunnelId: number): Promise<void>;
 }
 

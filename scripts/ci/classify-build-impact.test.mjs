@@ -157,9 +157,7 @@ test('maps representative changes to the smallest predictive validation', () => 
     },
     ...[
       'scripts/remote-desktop-package.mjs',
-      'third_party/glass/web/input.js',
-      'third_party/glass/src/linux/mod.rs',
-      'src/crates/services/remote-desktop-stream/src/main.rs',
+      'scripts/ci/install-remote-desktop.mjs',
     ].map((media) => ({
       paths: [media],
       result: expected({

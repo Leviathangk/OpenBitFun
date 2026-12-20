@@ -55,7 +55,6 @@ COPY Cargo.toml Cargo.lock ./
 # root manifest even for a service-only build.
 COPY third_party/agent-sdk/ third_party/agent-sdk/
 COPY third_party/easytier/ third_party/easytier/
-COPY third_party/glass/ third_party/glass/
 COPY third_party/screenshots/ third_party/screenshots/
 COPY src/ src/
 

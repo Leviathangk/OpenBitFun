@@ -783,7 +783,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $app = 'target/desktop-nsh/windows/OpenBitFun'
           if (-not (Test-Path "$app/openbitfun-desktop.exe")) { throw 'The native Windows package was not produced.' }
-          foreach ($file in @('openbitfun-desktop.exe', 'openbitfun_desktop_lib.dll', 'openbitfun-rd-service.exe', 'openbitfun-rd-stream.exe')) {
+          foreach ($file in @('openbitfun-desktop.exe', 'openbitfun_desktop_lib.dll', 'openbitfun-rd-service.exe')) {
             $path = Join-Path $app $file
             if (Test-Path $path) { & ./scripts/ci/sign-windows.ps1 -Path (Resolve-Path $path).Path }
           }
@@ -850,13 +850,9 @@ jobs:
             foreach ($file in @('openbitfun-desktop.exe', 'openbitfun_desktop_lib.dll', 'unins000.exe')) {
               & ./scripts/ci/sign-windows.ps1 -VerifyOnly -Path (Join-Path $location $file)
             }
-            if (Test-Path 'src/crates/services/remote-desktop-stream/Cargo.toml') {
-              foreach ($file in @('openbitfun-rd-service.exe', 'openbitfun-rd-stream.exe')) {
-                & ./scripts/ci/sign-windows.ps1 -VerifyOnly -Path (Join-Path $location $file)
-              }
-              node --input-type=module -e "import { verifyMediaPackage } from './scripts/remote-desktop-package.mjs'; verifyMediaPackage(process.argv[1])" $location
-              if ($LASTEXITCODE -ne 0) { throw 'The installed Remote Desktop package is incomplete.' }
-            }
+            & ./scripts/ci/sign-windows.ps1 -VerifyOnly -Path (Join-Path $location 'openbitfun-rd-service.exe')
+            node --input-type=module -e "import { verifyMediaPackage } from './scripts/remote-desktop-package.mjs'; verifyMediaPackage(process.argv[1])" $location
+            if ($LASTEXITCODE -ne 0) { throw 'The installed Remote Desktop package is incomplete.' }
             $rdInstalled = Join-Path $location 'remote-desktop'
             if (Test-Path $rdInstalled) {
               foreach ($sidecar in (Get-ChildItem -LiteralPath $rdInstalled -Recurse -File -Include '*.exe', '*.dll')) {

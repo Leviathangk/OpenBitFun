@@ -302,12 +302,10 @@ function isFullPackageInput(file) {
   return false;
 }
 
-// The media binary is opt-in. The default workspace check does not compile
-// it, and viewer-only edits must also exercise the staged CLI archive.
+// Remote desktop packaging scripts affect both Desktop and CLI sidecar layouts.
 function isSharedMediaInput(file) {
   return file === 'scripts/remote-desktop-package.mjs'
-    || file.startsWith('third_party/glass/')
-    || file.startsWith('src/crates/services/remote-desktop-stream/');
+    || file === 'scripts/ci/install-remote-desktop.mjs';
 }
 
 function isDesktopPackageInput(file) {
@@ -348,7 +346,6 @@ function isLinuxDesktopPackageInput(file) {
 
 function isLinuxBinaryPackageInput(file) {
   return isSharedMediaInput(file)
-    || file === 'scripts/ci/prepare-remote-desktop-linux.sh'
     || file === 'scripts/cli/stage-remote-desktop.mjs'
     || file === 'scripts/ci/check-glibc-floor.sh'
     || file.startsWith('scripts/cli/package-unix.')

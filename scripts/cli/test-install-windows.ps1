@@ -30,9 +30,12 @@ try {
 
     $primary = Join-Path $binDir 'openbitfun.exe'
     function Assert-InstalledMedia {
-        & node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') --verify (Join-Path $binDir 'resources\openbitfun-rd-stream') --probe
-        if ($LASTEXITCODE -ne 0) {
-            throw 'Installed Remote Desktop resources failed verification'
+        $rdDir = Join-Path $binDir 'resources\openbitfun-rustdesk'
+        if (Test-Path -LiteralPath $rdDir -PathType Container) {
+            & node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') --verify $rdDir --probe
+            if ($LASTEXITCODE -ne 0) {
+                throw 'Installed Remote Desktop resources failed verification'
+            }
         }
     }
     Assert-InstalledMedia

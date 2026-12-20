@@ -19,7 +19,7 @@
 // (see the `desktop-nsh-linux` CI job). The native updater replaces this
 // portable package in a writable installation directory.
 
-import { buildLinuxGst, linuxGst, verifyMediaPackage } from "./remote-desktop-package.mjs";
+import { verifyMediaPackage } from "./remote-desktop-package.mjs";
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { desktopPackageFiles } from "./release-assets.mjs";
@@ -65,14 +65,7 @@ const backendDir = cargoOutDir(options, backendEnv(productEnv));
 const runner = join(cargoOutDir(options), "openbitfun-nsh");
 const so = join(backendDir, "libopenbitfun_desktop_lib.so");
 const rdService = join(backendDir, "openbitfun-rd-service");
-const rdStream = join(backendDir, "openbitfun-rd-stream");
-const gst = options.skipBuild
-  ? join(cargoOutDir({ ...options, profileDir: "release" }, backendEnv(productEnv)), linuxGst)
-  : buildLinuxGst(options.target, productEnv);
-requireFiles([runner, so, rdStream, rdService, gst, join(nshOut, "bundle.nshc")]);
-cpSync(gst, join(app, linuxGst));
-cpSync(rdStream, join(app, "openbitfun-rd-stream"));
-chmodSync(join(app, "openbitfun-rd-stream"), 0o755);
+requireFiles([runner, so, rdService, join(nshOut, "bundle.nshc")]);
 cpSync(runner, join(app, "openbitfun-nsh"));
 chmodSync(join(app, "openbitfun-nsh"), 0o755);
 cpSync(rdService, join(app, "openbitfun-rd-service"));
@@ -114,7 +107,7 @@ profile ${identity.productId}-nsh /opt/${identity.productId}/openbitfun-nsh flag
 `);
 
 const artifact = { appName, version: pkg.version, os: "linux", arch: target };
-verifyMediaPackage(app, { windows: false, linux: true });
+verifyMediaPackage(app, { windows: false });
 writePackageInfo(app, { ...options, identity, version: pkg.version, inBundle: true, executable: "openbitfun-nsh" });
 const archive = join(outDir, desktopPackageFiles(artifact).installer);
 rmSync(archive, { force: true });

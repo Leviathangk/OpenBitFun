@@ -77,9 +77,10 @@ Assert-LastExitCode 'Resolve CLI release filename'
 $stageDir = Join-Path (Join-Path $OutputDir 'dist-cli') $stageName
 New-Item -ItemType Directory -Path $stageDir -Force | Out-Null
 Copy-Item -LiteralPath $primary -Destination $stageDir -Force
-Assert-NoRedistributableRuntime (Join-Path $ReleaseDir 'openbitfun-rd-stream.exe')
-& node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') $ReleaseDir (Join-Path $stageDir 'resources\openbitfun-rd-stream')
-Assert-LastExitCode 'Stage CLI remote desktop'
+if ((Test-Path -LiteralPath (Join-Path $ReleaseDir 'openbitfun-rustdesk.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $ReleaseDir 'rustdesk\openbitfun-rustdesk.exe') -PathType Leaf)) {
+    & node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') $ReleaseDir (Join-Path $stageDir 'resources\openbitfun-rustdesk')
+    Assert-LastExitCode 'Stage CLI remote desktop'
+}
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $stageDir -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\apps\cli\README.md') `
     -Destination (Join-Path $stageDir 'README.md') -Force
@@ -132,17 +133,18 @@ try {
         'THIRD_PARTY_NOTICES.md',
         'third-party\models.dev\LICENSE.txt',
         'third-party\models.dev\provenance.json',
-        'resources\ext-host\extension-host.js',
-        'resources\openbitfun-rd-stream\openbitfun-rd-stream.exe',
-        'resources\openbitfun-rd-stream\viewer\index.html'
+        'resources\ext-host\extension-host.js'
     )) {
         if (-not (Test-Path -LiteralPath (Join-Path $primaryCandidates[0].DirectoryName $requiredFile) -PathType Leaf)) {
             throw "Packaged archive is missing $requiredFile"
         }
     }
 
-    & node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') --verify (Join-Path $primaryCandidates[0].DirectoryName 'resources\openbitfun-rd-stream') --probe
-    Assert-LastExitCode 'Verify packaged remote desktop files'
+    $rdUnit = Join-Path $primaryCandidates[0].DirectoryName 'resources\openbitfun-rustdesk'
+    if (Test-Path -LiteralPath $rdUnit -PathType Container) {
+        & node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') --verify $rdUnit --probe
+        Assert-LastExitCode 'Verify packaged remote desktop files'
+    }
     & $primaryCandidates[0].FullName --version
     Assert-LastExitCode 'packaged openbitfun --version'
     & $primaryCandidates[0].FullName --help | Out-Null

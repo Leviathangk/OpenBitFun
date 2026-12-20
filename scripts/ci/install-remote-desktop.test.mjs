@@ -1,22 +1,21 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
   defaultRemoteDesktopDir,
   ensureRemoteDesktop,
-  installMoonlightWeb,
-  installSunshine,
-  MOONLIGHT_WEB_ASSETS,
-  MOONLIGHT_WEB_VERSION,
+  installRustDesk,
   remoteDesktopTargetDir,
-  SUNSHINE_ASSETS,
-  SUNSHINE_VERSION,
+  RUSTDESK_ASSETS,
+  RUSTDESK_VERSION,
   targetTripleToPlatformArch,
 } from './install-remote-desktop.mjs';
 
-test('pinned Sunshine and Moonlight-Web assets cover all 6 desktop targets with valid SHA-256 digests', () => {
+test('openbitfun-rustdesk assets cover all 6 desktop targets', () => {
   const targets = [
     'darwin-arm64',
     'darwin-x64',
@@ -26,14 +25,9 @@ test('pinned Sunshine and Moonlight-Web assets cover all 6 desktop targets with 
     'linux-arm64',
   ];
   for (const key of targets) {
-    assert.ok(SUNSHINE_ASSETS[key], `missing Sunshine asset for ${key}`);
-    assert.match(SUNSHINE_ASSETS[key].sha256, /^[0-9a-f]{64}$/, `invalid Sunshine sha256 for ${key}`);
-    assert.ok(MOONLIGHT_WEB_ASSETS[key], `missing Moonlight-Web asset for ${key}`);
-    assert.match(
-      MOONLIGHT_WEB_ASSETS[key].sha256,
-      /^[0-9a-f]{64}$/,
-      `invalid Moonlight-Web sha256 for ${key}`,
-    );
+    assert.ok(RUSTDESK_ASSETS[key], `missing openbitfun-rustdesk asset for ${key}`);
+    assert.match(RUSTDESK_ASSETS[key].asset, /^openbitfun-rustdesk-/);
+    assert.match(RUSTDESK_ASSETS[key].sha256 ?? '', /^[0-9a-f]{64}$/, `missing pinned sha256 for ${key}`);
   }
 });
 
@@ -44,82 +38,93 @@ test('ensureRemoteDesktop skips in CI postinstall, when opted out, or on unsuppo
     return { installed: true };
   };
 
-  const optedOut = await ensureRemoteDesktop({
-    env: { OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL: '1' },
-    postinstall: true,
-    installSunshineFn: noop,
-    installMoonlightWebFn: noop,
-  });
-  assert.deepEqual(optedOut, { skipped: true, reason: 'env' });
-
-  const ciSkip = await ensureRemoteDesktop({
-    env: { CI: 'true' },
-    postinstall: true,
-    installSunshineFn: noop,
-    installMoonlightWebFn: noop,
-  });
-  assert.deepEqual(ciSkip, { skipped: true, reason: 'ci' });
-
-  const unsupported = await ensureRemoteDesktop({
-    env: {},
-    platform: 'freebsd',
-    arch: 'x64',
-    postinstall: true,
-    installSunshineFn: noop,
-    installMoonlightWebFn: noop,
-  });
-  assert.deepEqual(unsupported, { skipped: true, reason: 'unsupported-platform' });
+  assert.deepEqual(
+    await ensureRemoteDesktop({
+      env: { OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL: '1' },
+      postinstall: true,
+      installRustDeskFn: noop,
+    }),
+    { skipped: true, reason: 'env' },
+  );
+  assert.deepEqual(
+    await ensureRemoteDesktop({
+      env: { CI: 'true' },
+      postinstall: true,
+      installRustDeskFn: noop,
+    }),
+    { skipped: true, reason: 'ci' },
+  );
+  assert.deepEqual(
+    await ensureRemoteDesktop({
+      env: {},
+      platform: 'freebsd',
+      arch: 'x64',
+      postinstall: true,
+      installRustDeskFn: noop,
+    }),
+    { skipped: true, reason: 'unsupported-platform' },
+  );
   assert.equal(called, 0);
 });
 
-test('installSunshine and installMoonlightWeb reuse matching installed versions without downloading', async () => {
+test('installRustDesk reuses matching installed version without downloading', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'openbitfun-rd-test-'));
   try {
-    const sunshineBin = path.join(dir, 'sunshine', 'Sunshine.app', 'Contents', 'MacOS', 'Sunshine');
-    mkdirSync(path.dirname(sunshineBin), { recursive: true });
-    writeFileSync(sunshineBin, 'fake-sunshine');
-    writeFileSync(path.join(dir, 'sunshine', '.version'), `${SUNSHINE_VERSION}\n`);
-
-    const mlBin = path.join(dir, 'moonlight-web', 'web-server');
-    mkdirSync(path.dirname(mlBin), { recursive: true });
-    writeFileSync(mlBin, 'fake-moonlight');
-    writeFileSync(path.join(dir, 'moonlight-web', '.version'), `${MOONLIGHT_WEB_VERSION}\n`);
+    const rdDir = path.join(dir, 'rustdesk');
+    const rdBin = path.join(rdDir, 'openbitfun-rustdesk');
+    mkdirSync(rdDir, { recursive: true });
+    writeFileSync(rdBin, 'fake-rustdesk');
+    writeFileSync(path.join(rdDir, 'LICENCE'), 'AGPL-3.0');
+    writeFileSync(path.join(rdDir, 'NOTICES.txt'), 'bobleer/rustdesk');
+    writeFileSync(path.join(rdDir, '.version'), `${RUSTDESK_VERSION}\n`);
 
     const failDownload = async () => {
       throw new Error('should not download');
     };
-
-    const s = await installSunshine({
+    const r = await installRustDesk({
       dir,
       platform: 'darwin',
       arch: 'arm64',
       downloadFn: failDownload,
     });
-    assert.equal(s.installed, false);
-    assert.equal(s.binary, sunshineBin);
-
-    const m = await installMoonlightWeb({
-      dir,
-      platform: 'darwin',
-      arch: 'arm64',
-      downloadFn: failDownload,
-    });
-    assert.equal(m.installed, false);
-    assert.equal(m.binary, mlBin);
+    assert.equal(r.installed, false);
+    assert.equal(r.binary, rdBin);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('installSunshine rejects SHA-256 checksum mismatches before touching install dir', async () => {
+test('installRustDesk stages local OPENBITFUN_RUSTDESK_BIN with AGPL notices', async () => {
+  const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-rd-local-'));
+  try {
+    const srcBin = path.join(work, 'openbitfun-rustdesk');
+    writeFileSync(srcBin, 'local-rustdesk-binary');
+    const dir = path.join(work, 'install');
+    const res = await installRustDesk({
+      dir,
+      platform: 'darwin',
+      arch: 'arm64',
+      env: { OPENBITFUN_RUSTDESK_BIN: srcBin },
+    });
+    assert.equal(res.installed, true);
+    assert.ok(existsSync(path.join(dir, 'rustdesk', 'openbitfun-rustdesk')));
+    assert.ok(existsSync(path.join(dir, 'rustdesk', 'LICENCE')));
+    assert.ok(existsSync(path.join(dir, 'rustdesk', 'NOTICES.txt')));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
+test('installRustDesk rejects SHA-256 checksum mismatches before touching install dir', async () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'openbitfun-rd-badsha-'));
   try {
     await assert.rejects(
       () =>
-        installSunshine({
+        installRustDesk({
           dir,
           platform: 'linux',
           arch: 'x64',
+          sha256: 'a'.repeat(64),
           downloadFn: async (_url, file) => writeFileSync(file, 'corrupted-payload'),
         }),
       /Checksum mismatch/,
@@ -158,17 +163,40 @@ test('targetTripleToPlatformArch and remoteDesktopTargetDir map all release trip
   await ensureRemoteDesktop({
     target: 'x86_64-pc-windows-msvc',
     env: {},
-    installSunshineFn: async (opts) => {
-      seen.push(['sunshine', opts.platform, opts.arch]);
-      return { installed: false };
-    },
-    installMoonlightWebFn: async (opts) => {
-      seen.push(['moonlight', opts.platform, opts.arch]);
+    installRustDeskFn: async opts => {
+      seen.push(['rustdesk', opts.platform, opts.arch]);
       return { installed: false };
     },
   });
-  assert.deepEqual(seen, [
-    ['sunshine', 'win32', 'x64'],
-    ['moonlight', 'win32', 'x64'],
-  ]);
+  assert.deepEqual(seen, [['rustdesk', 'win32', 'x64']]);
+});
+
+test('installRustDesk extracts nested openbitfun-rustdesk/ archive with AGPL notices', async () => {
+  const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-rd-archive-'));
+  try {
+    const srcRoot = path.join(work, 'src', 'openbitfun-rustdesk');
+    mkdirSync(srcRoot, { recursive: true });
+    writeFileSync(path.join(srcRoot, 'openbitfun-rustdesk'), '#!/bin/sh\necho ok\n');
+    writeFileSync(path.join(srcRoot, 'LICENCE'), 'AGPL-3.0');
+    writeFileSync(path.join(srcRoot, 'NOTICES.txt'), 'https://github.com/bobleer/rustdesk');
+    const archive = path.join(work, 'openbitfun-rustdesk-darwin-arm64.tar.gz');
+    execFileSync('tar', ['-czf', archive, '-C', path.join(work, 'src'), 'openbitfun-rustdesk'], {
+      windowsHide: true,
+    });
+    const sha256 = createHash('sha256').update(readFileSync(archive)).digest('hex');
+    const dir = path.join(work, 'install');
+    const res = await installRustDesk({
+      dir,
+      platform: 'darwin',
+      arch: 'arm64',
+      sha256,
+      downloadFn: async (_url, dest) => writeFileSync(dest, readFileSync(archive)),
+    });
+    assert.equal(res.installed, true);
+    assert.equal(res.binary, path.join(dir, 'rustdesk', 'openbitfun-rustdesk'));
+    assert.ok(existsSync(path.join(dir, 'rustdesk', 'LICENCE')));
+    assert.ok(existsSync(path.join(dir, 'rustdesk', 'NOTICES.txt')));
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
 });
