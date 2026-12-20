@@ -83,8 +83,8 @@ layout/checkpoint probe. Logs contain normal test output; never log credentials.
   (skipping downloads in CI postinstall or when `OPENBITFUN_SKIP_NSH_INSTALL=1`);
   `pnpm run nsh:install` runs `--ensure`.
 - `install-remote-desktop.mjs` installs the standalone AGPL-3.0 `openbitfun-rustdesk`
-  sidecar binary (plus `LICENCE` and `NOTICES.txt`) from `bobleer/rustdesk` releases
-  into `~/.openbitfun/remote-desktop/rustdesk` with pinned SHA-256 digests (supports
+  sidecar binary and native RustDesk Flutter desktop client (plus `LICENCE` and `NOTICES.txt`)
+  from `bobleer/rustdesk` releases into `~/.openbitfun/remote-desktop/rustdesk` with pinned SHA-256 digests (supports
   `--target <rust-triple>` for cross-target builds, or `OPENBITFUN_RUSTDESK_BIN` to
   stage a locally built fork binary). `pnpm install` invokes it with `--postinstall`
   (skipped in CI or when `OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1`);

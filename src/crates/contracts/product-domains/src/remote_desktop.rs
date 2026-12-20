@@ -20,6 +20,10 @@ pub fn is_local_desktop_setting(command: &str) -> bool {
 /// incoming remote desktop session starts, updates, or stops.
 pub const REMOTE_DESKTOP_HOST_INDICATOR_EVENT: &str = "remote-desktop://host-indicator";
 
+/// Event emitted to the desktop controller's own UI (`owner` scope only) when a
+/// native RustDesk desktop window exits.
+pub const REMOTE_DESKTOP_VIEWER_CLOSED_EVENT: &str = "remote-desktop://viewer-closed";
+
 /// Supported video codecs negotiated between host and viewer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -607,9 +611,14 @@ pub struct RemoteDesktopLocalViewerOpenRequest {
 pub struct RemoteDesktopLocalViewerOpenResponse {
     pub viewer_id: String,
     pub session_id: String,
-    /// Private session URL served at the controller's loopback address.
+    /// Private session URL served at the controller's loopback address (empty when
+    /// `native_window == true` because the native RustDesk Flutter window connects directly).
     /// Never log the fragment or the legacy login parameters.
     pub viewer_url: String,
+    /// `true` when the desktop controller launched the native RustDesk Flutter window
+    /// directly instead of hosting a loopback WebView URL.
+    #[serde(default)]
+    pub native_window: bool,
     pub transport_mode: RemoteDesktopTransportMode,
     pub route_tier: RemoteDesktopRouteTier,
     pub codec: RemoteDesktopCodec,
@@ -630,6 +639,7 @@ impl std::fmt::Debug for RemoteDesktopLocalViewerOpenResponse {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("RemoteDesktopLocalViewerOpenResponse")
             .field("viewer_id", &self.viewer_id)
+            .field("native_window", &self.native_window)
             .field("transport_mode", &self.transport_mode)
             .field("route_tier", &self.route_tier)
             .finish_non_exhaustive()

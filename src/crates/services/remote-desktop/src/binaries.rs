@@ -12,6 +12,18 @@ pub fn rustdesk_binary_name() -> String {
     format!("openbitfun-rustdesk{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// Relative path inside the `openbitfun-rustdesk` package pointing to the native
+/// RustDesk Flutter desktop client executable.
+pub fn rustdesk_client_relpath() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "client/RustDesk.app/Contents/MacOS/RustDesk"
+    } else if cfg!(windows) {
+        "client/rustdesk.exe"
+    } else {
+        "client/rustdesk"
+    }
+}
+
 /// Files retained as one unit by the CLI archive installer and self-updater.
 #[cfg(feature = "host")]
 pub fn stream_package_files() -> Vec<PathBuf> {
@@ -213,6 +225,92 @@ pub fn find_rustdesk_binary() -> Option<ResolvedBinary> {
     None
 }
 
+/// Locates the native RustDesk Flutter desktop client executable (`client/...`)
+/// shipped alongside `openbitfun-rustdesk`.
+///
+/// Search order:
+/// 1. Explicit developer / test override `OPENBITFUN_RUSTDESK_CLIENT_BIN`
+/// 2. Packaged desktop app resources (`<app-dir>/remote-desktop/rustdesk/client/...`,
+///    `Contents/Resources/remote-desktop/rustdesk/client/...`)
+/// 3. User-provisioned cache (`OPENBITFUN_REMOTE_DESKTOP_DIR/rustdesk/client/...`,
+///    `~/.openbitfun/remote-desktop/rustdesk/client/...`, local app data)
+/// 4. In debug builds only, local sibling fork Flutter release output `../rustdesk/flutter/build/...`
+pub fn find_rustdesk_client() -> Option<ResolvedBinary> {
+    let rel = rustdesk_client_relpath();
+    let dev = cfg!(debug_assertions);
+
+    if let Ok(override_path) = std::env::var("OPENBITFUN_RUSTDESK_CLIENT_BIN") {
+        let trimmed = override_path.trim();
+        if !trimmed.is_empty() {
+            if let Some(found) = as_resolved(PathBuf::from(trimmed), true) {
+                return Some(found);
+            }
+        }
+    }
+
+    if let Some(exe) = package_entrypoint() {
+        if let Some(dir) = exe.parent() {
+            for cand in [
+                dir.join("remote-desktop").join("rustdesk").join(rel),
+                dir.join(RUSTDESK_UNIT_DIR).join(rel),
+            ] {
+                if let Some(found) = as_resolved(cand, dev) {
+                    return Some(found);
+                }
+            }
+            if let Some(parent) = dir.parent() {
+                let mac_res = parent
+                    .join("Resources")
+                    .join("remote-desktop")
+                    .join("rustdesk")
+                    .join(rel);
+                if let Some(found) = as_resolved(mac_res, dev) {
+                    return Some(found);
+                }
+            }
+        }
+    }
+
+    for root in cache_roots() {
+        for cand in [
+            root.join("rustdesk").join(rel),
+            root.join("rustdesk").join("openbitfun-rustdesk").join(rel),
+            root.join(rel),
+        ] {
+            if let Some(found) = as_resolved(cand, true) {
+                return Some(found);
+            }
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        let repo_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../..");
+        let build_root = repo_root.join("rustdesk").join("flutter").join("build");
+        #[cfg(target_os = "macos")]
+        let candidates = [
+            build_root.join("macos/Build/Products/Release/RustDesk.app/Contents/MacOS/RustDesk")
+        ];
+        #[cfg(windows)]
+        let candidates = [
+            build_root.join("windows/x64/runner/Release/rustdesk.exe"),
+            build_root.join("windows/arm64/runner/Release/rustdesk.exe"),
+        ];
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let candidates = [
+            build_root.join("linux/x64/release/bundle/rustdesk"),
+            build_root.join("linux/arm64/release/bundle/rustdesk"),
+        ];
+        for cand in candidates {
+            if let Some(found) = as_resolved(cand, true) {
+                return Some(found);
+            }
+        }
+    }
+
+    None
+}
+
 fn cache_roots() -> Vec<PathBuf> {
     let mut roots = Vec::new();
     if let Ok(env_dir) = std::env::var("OPENBITFUN_REMOTE_DESKTOP_DIR") {
@@ -255,5 +353,17 @@ mod tests {
         symlink(&real, &link).unwrap();
         assert!(stream_package_entry(&real).is_ok());
         assert!(stream_package_entry(&link).is_err());
+    }
+
+    #[test]
+    fn client_relpath_matches_target_os() {
+        let rel = rustdesk_client_relpath();
+        assert!(rel.starts_with("client/"));
+        #[cfg(target_os = "macos")]
+        assert!(rel.ends_with("RustDesk.app/Contents/MacOS/RustDesk"));
+        #[cfg(windows)]
+        assert!(rel.ends_with("rustdesk.exe"));
+        #[cfg(all(unix, not(target_os = "macos")))]
+        assert!(rel.ends_with("rustdesk"));
     }
 }

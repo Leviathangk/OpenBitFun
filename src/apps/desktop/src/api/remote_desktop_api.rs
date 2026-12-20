@@ -21,7 +21,7 @@ use openbitfun_product_domains::remote_desktop::{
     RemoteDesktopLocalViewerOpenRequest, RemoteDesktopLocalViewerOpenResponse,
     RemoteDesktopOpenRequest, RemoteDesktopOpenResponse, RemoteDesktopSetUnlockRequest,
     RemoteDesktopTransportMode, RemoteDesktopUnlockStatusResponse,
-    REMOTE_DESKTOP_HOST_INDICATOR_EVENT,
+    REMOTE_DESKTOP_HOST_INDICATOR_EVENT, REMOTE_DESKTOP_VIEWER_CLOSED_EVENT,
 };
 use openbitfun_remote_desktop::host::{LinkProvider, RemoteDesktopHostManager};
 use openbitfun_remote_desktop::viewer::RemoteDesktopViewerManager;
@@ -102,7 +102,25 @@ fn host_manager() -> &'static Arc<RemoteDesktopHostManager> {
 
 fn viewer_manager() -> &'static Arc<RemoteDesktopViewerManager> {
     static MANAGER: OnceLock<Arc<RemoteDesktopViewerManager>> = OnceLock::new();
-    MANAGER.get_or_init(|| Arc::new(RemoteDesktopViewerManager::default()))
+    MANAGER.get_or_init(|| {
+        let mgr = Arc::new(RemoteDesktopViewerManager::default());
+        mgr.set_exit_callback(Arc::new(|viewer_id, session_id, target_device_id| {
+            if let Some(app) = crate::api::remote_connect_api::account_app_handle() {
+                let _ = app.emit(
+                    REMOTE_DESKTOP_VIEWER_CLOSED_EVENT,
+                    json!({
+                        "viewerId": viewer_id,
+                        "sessionId": session_id,
+                    }),
+                );
+            }
+            let scope = RETIRING.subscribe();
+            tokio::spawn(async move {
+                notify_host_closed(scope, target_device_id, session_id, "viewer_closed").await;
+            });
+        }));
+        mgr
+    })
 }
 
 /// Turning off incoming control does not end outbound viewing sessions.
@@ -228,11 +246,12 @@ pub async fn remote_desktop_local_viewer_open(
         .map(|d| d.device_name)
         .filter(|s| !s.trim().is_empty());
 
-    // When the controller has `openbitfun-rustdesk` installed, request raw RustDesk server mode
-    // (`host_viewer: false`) so native OS-to-OS clipboard, FileManager, and audio run locally.
-    // Otherwise fall back cleanly to the host's in-process RustDesk Web Viewer.
-    let use_local_rustdesk_viewer =
-        openbitfun_remote_desktop::binaries::find_rustdesk_binary().is_some();
+    // When the controller has the native RustDesk Flutter client (or fallback local viewer binary)
+    // installed, request raw RustDesk server mode (`host_viewer: false`) so desktop connects directly
+    // via native RustDesk protocol over EasyTier. Otherwise fall back to the host's web viewer.
+    let use_local_rustdesk_viewer = openbitfun_remote_desktop::binaries::find_rustdesk_client()
+        .is_some()
+        || openbitfun_remote_desktop::binaries::find_rustdesk_binary().is_some();
 
     let open_req = RemoteDesktopOpenRequest {
         controller_name: controller_name.clone(),
@@ -262,17 +281,23 @@ pub async fn remote_desktop_local_viewer_open(
     let session_id = opened.session_id.clone();
 
     let open_result = viewer_manager()
-        .open(tunnel_link, target_id.clone(), &opened, &config)
+        .open(
+            tunnel_link,
+            target_id.clone(),
+            &request.target_device_name,
+            &opened,
+            &config,
+        )
         .await;
 
     if !session_current(&scope) {
-        if let Ok((id, _, _)) = open_result {
-            viewer_manager().close(&id).await;
+        if let Ok(opened_viewer) = open_result {
+            viewer_manager().close(&opened_viewer.viewer_id).await;
         }
         return Err("desktop_account_changed".into());
     }
-    let (viewer_id, viewer_url, clipboard_channel_connected) = match open_result {
-        Ok(triple) => triple,
+    let opened_viewer = match open_result {
+        Ok(v) => v,
         Err(err) => {
             notify_host_closed(scope, target_id, session_id, "viewer_open_failed").await;
             return Err(err);
@@ -280,9 +305,10 @@ pub async fn remote_desktop_local_viewer_open(
     };
 
     Ok(RemoteDesktopLocalViewerOpenResponse {
-        viewer_id,
+        viewer_id: opened_viewer.viewer_id,
         session_id: opened.session_id,
-        viewer_url,
+        viewer_url: opened_viewer.viewer_url,
+        native_window: opened_viewer.native_window,
         transport_mode: opened.transport_mode,
         route_tier: opened.route_tier,
         codec: opened.codec,
@@ -291,7 +317,7 @@ pub async fn remote_desktop_local_viewer_open(
         displays: opened.displays,
         unlocked_automatically: opened.unlocked_automatically,
         allow_unlock_device: opened.capabilities.allow_unlock_device,
-        clipboard_channel_connected,
+        clipboard_channel_connected: opened_viewer.native_clipboard,
         supports_lock_and_disconnect: opened.transport_mode
             == RemoteDesktopTransportMode::RustdeskLink
             && opened.capabilities.supports_lock_and_disconnect

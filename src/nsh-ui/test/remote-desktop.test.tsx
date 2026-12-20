@@ -28,6 +28,7 @@ import {
   remoteDesktopError,
   remoteDesktopFps,
   remoteDesktopHostAllowUnlock,
+  remoteDesktopNativeSession,
   remoteDesktopNativeTouch,
   remoteDesktopNativeWindowAvailable,
   remoteDesktopOpen,
@@ -1035,9 +1036,38 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     await finalClose;
   });
 
-  test("tracks remoteDesktopWindowFocused on focusChange and clears on close", () => {
+  test("tracks remoteDesktopWindowFocused on focusChange and clears on close", async () => {
     let fireFocus: ((focused: boolean) => void) | undefined;
     let fireClose: (() => void) | undefined;
+    const prevConn = backendConnection();
+    installControllerPort(null);
+    installBackendConnection({
+      kind: "native",
+      state: () => "connected",
+      error: () => "",
+      lastSeq: () => 0,
+      async ready() {
+        return { version: "2.0.0", platform: "macos", dataDir: "/tmp" };
+      },
+      async invoke<T>(command: string): Promise<T> {
+        if (command === "remote_desktop_local_viewer_open") {
+          return {
+            viewerId: "rdv-focus",
+            sessionId: "rd-focus",
+            viewerUrl: "http://127.0.0.1:49997/#v2." + "c".repeat(64),
+            transportMode: "rustdesk_link",
+            routeTier: "direct_lan",
+            codec: "hevc",
+            chroma444: false,
+            displays: [],
+          } as T;
+        }
+        return { closed: true } as T;
+      },
+      subscribe() {
+        return () => undefined;
+      },
+    });
     const prevDriver = installRemoteDesktopWindowDriver({
       open(_render, _options, events) {
         fireFocus = events.onFocusChange;
@@ -1059,7 +1089,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     const stop = startRemoteDesktopWindow({ force: true });
     try {
       expect(remoteDesktopWindowFocused()).toBe(false);
-      void openRemoteDesktop("dev-remote-1", "HP-PC");
+      await openRemoteDesktop("dev-remote-1", "HP-PC");
       fireFocus?.(true);
       expect(remoteDesktopWindowFocused()).toBe(true);
       fireFocus?.(false);
@@ -1069,9 +1099,107 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       fireClose?.();
       expect(remoteDesktopWindowFocused()).toBe(false);
     } finally {
-      void closeRemoteDesktop();
+      await closeRemoteDesktop();
       stop();
       installRemoteDesktopWindowDriver(prevDriver);
+      installBackendConnection(prevConn);
+    }
+  });
+
+  test("launches native RustDesk desktop window without opening an NSH WebView window and clears on viewer-closed", async () => {
+    const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+    const sink: {
+      emit: ((events: Array<{ seq: number; origin?: string; event: string; payload: unknown }>) => void) | null;
+    } = { emit: null };
+    let openSeqNum = 0;
+    let webViewWindowOpens = 0;
+    const prevConn = backendConnection();
+
+    installControllerPort(null);
+    installBackendConnection({
+      kind: "native",
+      state: () => "connected",
+      error: () => "",
+      lastSeq: () => 0,
+      async ready() {
+        return { version: "2.0.0", platform: "macos", dataDir: "/tmp" };
+      },
+      async invoke<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+        calls.push({ command, args: args ?? {} });
+        if (command === "remote_desktop_local_viewer_open") {
+          openSeqNum += 1;
+          return {
+            viewerId: `rdv-native-${openSeqNum}`,
+            sessionId: `rd-native-${openSeqNum}`,
+            viewerUrl: "",
+            nativeWindow: true,
+            transportMode: "rustdesk_link",
+            routeTier: "direct_lan",
+            codec: "hevc",
+            chroma444: false,
+            unlockedAutomatically: openSeqNum === 1,
+            displays: [],
+          } as T;
+        }
+        return { closed: true } as T;
+      },
+      subscribe(handler) {
+        sink.emit = handler as typeof sink.emit;
+        return () => {
+          sink.emit = null;
+        };
+      },
+    });
+    const prevDriver = installRemoteDesktopWindowDriver({
+      open() {
+        webViewWindowOpens += 1;
+        return {
+          focus() {},
+          show() {},
+          close() {},
+          setTitle() {},
+          titleBarLeft: () => 0,
+          titleBarRight: () => 0,
+          isFullscreen: () => false,
+          toggleFullscreen() {},
+        };
+      },
+    });
+    const stop = startRemoteDesktopWindow({ force: true });
+    try {
+      await openRemoteDesktop("dev-remote-1", "HP-PC");
+      expect(webViewWindowOpens).toBe(0);
+      expect(remoteDesktopOpen()).toBe(false);
+      expect(remoteDesktopViewerUrl()).toBeNull();
+      expect(remoteDesktopNativeSession()).toEqual({
+        viewerId: "rdv-native-1",
+        sessionId: "rd-native-1",
+        deviceId: "dev-remote-1",
+        deviceName: "HP-PC",
+      });
+
+      // Closing the native RustDesk OS window notifies OpenBitFun via remote-desktop://viewer-closed.
+      sink.emit?.([
+        {
+          seq: 1,
+          event: "remote-desktop://viewer-closed",
+          payload: { viewerId: "rdv-native-1", sessionId: "rd-native-1" },
+        },
+      ]);
+      expect(remoteDesktopNativeSession()).toBeNull();
+
+      // Reopening and explicitly closing invokes remote_desktop_local_viewer_close.
+      await openRemoteDesktop("dev-remote-1", "HP-PC");
+      expect(webViewWindowOpens).toBe(0);
+      expect(remoteDesktopNativeSession()?.viewerId).toBe("rdv-native-2");
+      await closeRemoteDesktop();
+      expect(remoteDesktopNativeSession()).toBeNull();
+      expect(calls.some(c => c.command === "remote_desktop_local_viewer_close")).toBe(true);
+    } finally {
+      await closeRemoteDesktop();
+      stop();
+      installRemoteDesktopWindowDriver(prevDriver);
+      installBackendConnection(prevConn);
     }
   });
 

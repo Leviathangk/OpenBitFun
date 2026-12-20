@@ -155,6 +155,7 @@ export const PEER_OWNER_ONLY_EVENT_PREFIXES: readonly string[] = [
   "openbitfun-update-progress",
   "openbitfun://file-drop-preview",
   "remote-desktop://host-indicator",
+  "remote-desktop://viewer-closed",
   "tray://",
   "update://",
   "updater://",

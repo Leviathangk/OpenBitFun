@@ -1,15 +1,15 @@
 //! Controller-side viewer session manager for native Desktop.
 //!
-//! Two transport paths backed 100% by RustDesk:
-//! 1. Preferred Desktop path (`opened.rustdesk_port` + `opened.rustdesk_token`):
-//!    Opens a Link `ViewerTunnel` to the controlled host's real RustDesk server port,
-//!    spawns local `openbitfun-rustdesk --viewer`, and returns its loopback WebView URL.
-//!    Because the controller runs a real local RustDesk client, native OS-to-OS bidirectional
-//!    clipboard, RustDesk FileManager, native audio playback, and WebCodecs video all run
-//!    natively over OpenBitFun Link with zero custom glue!
-//! 2. Host-rendered viewer path (`opened.host_viewer_port` + `opened.host_viewer_path`):
-//!    Opens a Link `ViewerTunnel` directly to the host's in-process RustDesk Web Viewer
-//!    (used when the local sidecar is absent or for browser/mobile sessions).
+//! Three transport paths backed 100% by RustDesk:
+//! 1. Primary Desktop path (`opened.rustdesk_port` + `opened.rustdesk_token` + native Flutter client):
+//!    Opens an EasyTier `ViewerTunnel` to the controlled host's real RustDesk server port and
+//!    spawns the native RustDesk Flutter desktop window directly (`--openbitfun-session`).
+//!    Zero WebView, zero custom JS rendering or input translation — 100% native community RustDesk UX!
+//! 2. Fallback loopback WebView path (`opened.rustdesk_port` + `opened.rustdesk_token` when the
+//!    native Flutter client is not staged, e.g. Rust-only local dev):
+//!    Spawns local `openbitfun-rustdesk --viewer` over the Link `ViewerTunnel`.
+//! 3. Host-rendered viewer path (`opened.host_viewer_port` + `opened.host_viewer_path`):
+//!    Opens a Link `ViewerTunnel` directly to the host's in-process RustDesk Web Viewer.
 
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -26,14 +26,28 @@ use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin};
-use tokio::sync::Mutex;
+use tokio::sync::{oneshot, Mutex};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
-use crate::binaries::find_rustdesk_binary;
+use crate::binaries::{find_rustdesk_binary, find_rustdesk_client};
 use crate::viewer_tunnel::ViewerTunnel;
 
 const SIDECAR_PROTOCOL: u8 = 2;
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Callback invoked when a native RustDesk viewer window exits on its own (e.g. user closed the OS window).
+/// Arguments: `(viewer_id, session_id, target_device_id)`.
+pub type ViewerExitCallback = Arc<dyn Fn(String, String, String) + Send + Sync>;
+
+/// Result of opening a local desktop viewer bridge or native RustDesk window.
+#[derive(Debug, Clone)]
+pub struct OpenedViewer {
+    pub viewer_id: String,
+    pub viewer_url: String,
+    pub native_window: bool,
+    pub native_clipboard: bool,
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -65,48 +79,107 @@ enum SidecarViewerEvent {
     Other,
 }
 
-struct ActiveViewer {
-    session_id: String,
-    target_device_id: String,
-    tunnel: Option<ViewerTunnel>,
-    child: Option<Child>,
-    stdin: Option<ChildStdin>,
+enum ActiveViewer {
+    /// Native RustDesk Flutter desktop window supervised by a background exit-watcher task.
+    Native {
+        session_id: String,
+        target_device_id: String,
+        stdin: Option<ChildStdin>,
+        close_tx: Option<oneshot::Sender<()>>,
+        watcher: Option<JoinHandle<()>>,
+    },
+    /// Loopback WebView viewer (`openbitfun-rustdesk --viewer` or direct host web viewer tunnel).
+    Loopback {
+        session_id: String,
+        target_device_id: String,
+        tunnel: Option<ViewerTunnel>,
+        child: Option<Child>,
+        stdin: Option<ChildStdin>,
+    },
 }
 
 impl ActiveViewer {
-    async fn shutdown(mut self) {
-        drop(self.stdin.take());
-        if let Some(mut child) = self.child.take() {
-            let exited = tokio::time::timeout(Duration::from_millis(750), child.wait()).await;
-            if exited.is_err() {
-                let _ = child.kill().await;
-                let _ = child.wait().await;
+    fn target_info(&self) -> (String, String) {
+        match self {
+            Self::Native {
+                session_id,
+                target_device_id,
+                ..
             }
+            | Self::Loopback {
+                session_id,
+                target_device_id,
+                ..
+            } => (session_id.clone(), target_device_id.clone()),
         }
-        if let Some(mut tunnel) = self.tunnel.take() {
-            tunnel.shutdown().await;
+    }
+
+    async fn shutdown(self) {
+        match self {
+            Self::Native {
+                mut stdin,
+                mut close_tx,
+                mut watcher,
+                ..
+            } => {
+                // Closing stdin triggers `OPENBITFUN_RUSTDESK_WATCH_STDIN=1` graceful exit.
+                drop(stdin.take());
+                if let Some(tx) = close_tx.take() {
+                    let _ = tx.send(());
+                }
+                if let Some(handle) = watcher.take() {
+                    let _ = tokio::time::timeout(Duration::from_secs(3), handle).await;
+                }
+            }
+            Self::Loopback {
+                mut stdin,
+                mut child,
+                mut tunnel,
+                ..
+            } => {
+                drop(stdin.take());
+                if let Some(mut child) = child.take() {
+                    let exited =
+                        tokio::time::timeout(Duration::from_millis(750), child.wait()).await;
+                    if exited.is_err() {
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                    }
+                }
+                if let Some(mut tunnel) = tunnel.take() {
+                    tunnel.shutdown().await;
+                }
+            }
         }
     }
 }
 
-/// Manages active controller-side viewer tunnels and local `openbitfun-rustdesk --viewer` sidecars.
+/// Manages active controller-side viewer tunnels and native RustDesk Flutter / sidecar processes.
 #[derive(Default)]
 pub struct RemoteDesktopViewerManager {
-    viewers: Mutex<HashMap<String, ActiveViewer>>,
-    targets: StdMutex<HashMap<String, (String, String)>>, // viewer_id -> (session_id, target_device_id)
+    viewers: Arc<Mutex<HashMap<String, ActiveViewer>>>,
+    targets: Arc<StdMutex<HashMap<String, (String, String)>>>, // viewer_id -> (session_id, target_device_id)
+    on_exit: StdMutex<Option<ViewerExitCallback>>,
 }
 
 impl RemoteDesktopViewerManager {
-    /// Opens a controller viewer bridge for an already-opened host session.
-    ///
-    /// Returns `(viewer_id, loopback_viewer_url, native_clipboard_active)`.
+    /// Registers a callback invoked when a native RustDesk window closes on its own.
+    pub fn set_exit_callback(&self, cb: ViewerExitCallback) {
+        if let Ok(mut guard) = self.on_exit.lock() {
+            *guard = Some(cb);
+        }
+    }
+
+    /// Opens a controller viewer (native RustDesk Flutter window when installed, otherwise
+    /// loopback viewer bridge) for an already-opened host session.
     pub async fn open(
         &self,
         link: Option<Arc<Link>>,
         target_device_id: String,
+        target_device_name: &str,
         opened: &RemoteDesktopOpenResponse,
         config: &RemoteDesktopSessionConfig,
-    ) -> Result<(String, String, bool), String> {
+    ) -> Result<OpenedViewer, String> {
         if opened.transport_mode != RemoteDesktopTransportMode::RustdeskLink {
             return Err(
                 "remote_desktop_upgrade_required: target device is running an older non-RustDesk build"
@@ -114,11 +187,131 @@ impl RemoteDesktopViewerManager {
             );
         }
 
-        // Case 1: Host exposed raw RustDesk server port + one-time password -> spawn local
-        // `openbitfun-rustdesk --viewer` connecting over Link TCP for full native RustDesk UX!
+        // Case 1: Host exposed raw RustDesk server port + one-time password.
         if let (Some(remote_rd_port), Some(rd_password)) =
             (opened.rustdesk_port, opened.rustdesk_token.as_ref())
         {
+            // Case 1a (Primary Desktop path): Native RustDesk Flutter desktop client window!
+            if let Some(client_bin) = find_rustdesk_client() {
+                let (tunnel, local_rd_port) = if let Some(link) = link {
+                    let t =
+                        ViewerTunnel::open(link, target_device_id.clone(), remote_rd_port).await?;
+                    let p = t.port();
+                    (Some(t), p)
+                } else {
+                    (None, remote_rd_port)
+                };
+
+                let title = if target_device_name.trim().is_empty() {
+                    "Remote Desktop".to_string()
+                } else {
+                    format!("{} · Remote Desktop", target_device_name.trim())
+                };
+                let mut cmd = create_tokio_command(&client_bin.executable);
+                cmd.arg("--openbitfun-session")
+                    .current_dir(&client_bin.work_dir)
+                    .env("OPENBITFUN_RUSTDESK_SESSION", "1")
+                    .env("OPENBITFUN_RUSTDESK_WATCH_STDIN", "1")
+                    .env(
+                        "OPENBITFUN_RUSTDESK_CONNECT",
+                        format!("127.0.0.1:{local_rd_port}"),
+                    )
+                    .env("OPENBITFUN_RUSTDESK_PASSWORD", rd_password)
+                    .env("OPENBITFUN_RUSTDESK_TITLE", &title)
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::inherit());
+                if config.view_only {
+                    cmd.env("OPENBITFUN_RUSTDESK_VIEW_ONLY", "1");
+                }
+                let mut child = match cmd.spawn() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        if let Some(mut t) = tunnel {
+                            t.shutdown().await;
+                        }
+                        return Err(format!("rustdesk_viewer_spawn_failed: {e}"));
+                    }
+                };
+                let stdin = child.stdin.take();
+
+                // Brief startup sanity check so an immediate crash surfaces loudly as an error.
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if let Ok(Some(status)) = child.try_wait() {
+                    drop(stdin);
+                    if let Some(mut t) = tunnel {
+                        t.shutdown().await;
+                    }
+                    return Err(format!(
+                        "rustdesk_viewer_exited_before_ready: status={status}"
+                    ));
+                }
+
+                let viewer_id = format!("rdv-{}", Uuid::new_v4().simple());
+                let session_id = opened.session_id.clone();
+                let (close_tx, close_rx) = oneshot::channel::<()>();
+
+                let viewers_bg = Arc::clone(&self.viewers);
+                let targets_bg = Arc::clone(&self.targets);
+                let on_exit = self.on_exit.lock().ok().and_then(|g| g.clone());
+                let vid_bg = viewer_id.clone();
+                let sid_bg = session_id.clone();
+                let tid_bg = target_device_id.clone();
+
+                let watcher = tokio::spawn(async move {
+                    let mut tunnel = tunnel;
+                    let exited_by_user = tokio::select! {
+                        biased;
+                        _ = close_rx => {
+                            let exited = tokio::time::timeout(
+                                Duration::from_millis(1500),
+                                child.wait(),
+                            )
+                            .await;
+                            if exited.is_err() {
+                                let _ = child.kill().await;
+                                let _ = child.wait().await;
+                            }
+                            false
+                        }
+                        _ = child.wait() => true,
+                    };
+                    if let Some(mut t) = tunnel.take() {
+                        t.shutdown().await;
+                    }
+                    if exited_by_user {
+                        if let Ok(mut map) = targets_bg.lock() {
+                            map.remove(&vid_bg);
+                        }
+                        let _ = viewers_bg.lock().await.remove(&vid_bg);
+                        if let Some(cb) = on_exit {
+                            cb(vid_bg, sid_bg, tid_bg);
+                        }
+                    }
+                });
+
+                self.register(
+                    viewer_id.clone(),
+                    ActiveViewer::Native {
+                        session_id,
+                        target_device_id,
+                        stdin,
+                        close_tx: Some(close_tx),
+                        watcher: Some(watcher),
+                    },
+                )
+                .await;
+
+                return Ok(OpenedViewer {
+                    viewer_id,
+                    viewer_url: String::new(),
+                    native_window: true,
+                    native_clipboard: config.enable_clipboard && !config.view_only,
+                });
+            }
+
+            // Case 1b (Fallback when native Flutter client isn't staged): spawn local
+            // `openbitfun-rustdesk --viewer` connecting over Link TCP.
             let bin = find_rustdesk_binary().ok_or_else(|| {
                 "rustdesk_not_installed: openbitfun-rustdesk sidecar is not installed on this controller"
                     .to_string()
@@ -232,7 +425,7 @@ impl RemoteDesktopViewerManager {
             let native_clipboard = config.enable_clipboard && !config.view_only;
             self.register(
                 viewer_id.clone(),
-                ActiveViewer {
+                ActiveViewer::Loopback {
                     session_id: opened.session_id.clone(),
                     target_device_id,
                     tunnel,
@@ -241,7 +434,12 @@ impl RemoteDesktopViewerManager {
                 },
             )
             .await;
-            return Ok((viewer_id, viewer_url, native_clipboard));
+            return Ok(OpenedViewer {
+                viewer_id,
+                viewer_url,
+                native_window: false,
+                native_clipboard,
+            });
         }
 
         // Case 2: Host-rendered RustDesk Web Viewer (direct Link HTTP/WS tunnel).
@@ -268,7 +466,7 @@ impl RemoteDesktopViewerManager {
         let viewer_url = format!("http://127.0.0.1:{local_port}{path}");
         self.register(
             viewer_id.clone(),
-            ActiveViewer {
+            ActiveViewer::Loopback {
                 session_id: opened.session_id.clone(),
                 target_device_id,
                 tunnel,
@@ -277,15 +475,18 @@ impl RemoteDesktopViewerManager {
             },
         )
         .await;
-        Ok((viewer_id, viewer_url, false))
+        Ok(OpenedViewer {
+            viewer_id,
+            viewer_url,
+            native_window: false,
+            native_clipboard: false,
+        })
     }
 
     async fn register(&self, viewer_id: String, viewer: ActiveViewer) {
+        let info = viewer.target_info();
         if let Ok(mut map) = self.targets.lock() {
-            map.insert(
-                viewer_id.clone(),
-                (viewer.session_id.clone(), viewer.target_device_id.clone()),
-            );
+            map.insert(viewer_id.clone(), info);
         }
         self.viewers.lock().await.insert(viewer_id, viewer);
     }
