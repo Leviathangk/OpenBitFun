@@ -1,7 +1,7 @@
 // Stages and verifies the CLI's standalone `openbitfun-rustdesk` sidecar unit
 // (`resources/openbitfun-rustdesk/`), which CLI self-updates replace atomically.
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { RUSTDESK_NOTICES, rustdeskBinaryName, verifyMediaPackage } from '../remote-desktop-package.mjs';
 
@@ -56,5 +56,19 @@ copyFileSync(join(resolvedSource, binary), join(output, binary));
 if (!windows) chmodSync(join(output, binary), 0o755);
 for (const notice of RUSTDESK_NOTICES) {
   copyFileSync(join(resolvedSource, notice), join(output, notice));
+}
+if (!windows) {
+  const libSrc = join(resolvedSource, 'lib');
+  if (lstatSync(libSrc, { throwIfNoEntry: false })?.isDirectory()) {
+    const libDst = join(output, 'lib');
+    mkdirSync(libDst, { recursive: true });
+    for (const entry of readdirSync(libSrc)) {
+      if (!entry.includes('.so')) continue;
+      const srcPath = join(libSrc, entry);
+      if (lstatSync(srcPath, { throwIfNoEntry: false })?.isFile()) {
+        copyFileSync(srcPath, join(libDst, entry));
+      }
+    }
+  }
 }
 verifyMediaPackage(output, { cli: true, windows, requireRustdesk: true });

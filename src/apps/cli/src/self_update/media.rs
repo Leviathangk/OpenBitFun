@@ -169,6 +169,35 @@ pub(super) fn stage(
             incoming.join(rustdesk_binary_name()),
             fs::Permissions::from_mode(0o755),
         )?;
+        // Copy bundled Linux shared runtime libraries (`lib/*.so*`) when present so
+        // `openbitfun-rustdesk` remains self-contained via `$ORIGIN/lib` RPATH.
+        let lib_src = source.join("lib");
+        if stream_package_entry(&lib_src).is_ok_and(|meta| meta.is_dir()) {
+            let lib_dst = incoming.join("lib");
+            fs::create_dir_all(&lib_dst)?;
+            for entry in fs::read_dir(&lib_src)? {
+                let entry = entry?;
+                let file_name = entry.file_name();
+                let Some(name) = file_name.to_str() else {
+                    continue;
+                };
+                if !name.contains(".so") {
+                    continue;
+                }
+                let src = entry.path();
+                let Ok(meta) = stream_package_entry(&src) else {
+                    continue;
+                };
+                if meta.is_file() && meta.len() != 0 {
+                    let dst = lib_dst.join(name);
+                    ensure!(
+                        fs::copy(&src, &dst)? == meta.len(),
+                        "incomplete media runtime lib copy {}",
+                        name
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }

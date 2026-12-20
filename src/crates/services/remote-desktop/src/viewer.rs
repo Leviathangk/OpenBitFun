@@ -11,7 +11,7 @@
 //! 3. Host-rendered viewer path (`opened.host_viewer_port` + `opened.host_viewer_path`):
 //!    Opens a Link `ViewerTunnel` directly to the host's in-process RustDesk Web Viewer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
@@ -25,7 +25,7 @@ use openbitfun_services_core::process_manager::create_tokio_command;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::{Child, ChildStderr, ChildStdin};
 use tokio::sync::{oneshot, Mutex};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -172,6 +172,7 @@ impl RemoteDesktopViewerManager {
 
     /// Opens a controller viewer (native RustDesk Flutter window when installed, otherwise
     /// loopback viewer bridge) for an already-opened host session.
+    #[allow(clippy::too_many_arguments)]
     pub async fn open(
         &self,
         link: Option<Arc<Link>>,
@@ -179,6 +180,8 @@ impl RemoteDesktopViewerManager {
         target_device_name: &str,
         opened: &RemoteDesktopOpenResponse,
         config: &RemoteDesktopSessionConfig,
+        theme: Option<&str>,
+        locale: Option<&str>,
     ) -> Result<OpenedViewer, String> {
         if opened.transport_mode != RemoteDesktopTransportMode::RustdeskLink {
             return Err(
@@ -220,13 +223,24 @@ impl RemoteDesktopViewerManager {
                     .env("OPENBITFUN_RUSTDESK_TITLE", &title)
                     .stdin(Stdio::piped())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::inherit());
+                    .stderr(Stdio::piped());
+                if let Some(t) = theme.map(str::trim).filter(|s| !s.is_empty()) {
+                    cmd.env("OPENBITFUN_RUSTDESK_THEME", t);
+                }
+                if let Some(l) = locale.map(str::trim).filter(|s| !s.is_empty()) {
+                    cmd.env("OPENBITFUN_RUSTDESK_LANG", l);
+                }
                 if config.view_only {
                     cmd.env("OPENBITFUN_RUSTDESK_VIEW_ONLY", "1");
                 }
                 let mut child = match cmd.spawn() {
                     Ok(c) => c,
                     Err(e) => {
+                        log::error!(
+                            "Failed to spawn native RustDesk viewer ({}): {}",
+                            client_bin.executable.display(),
+                            e
+                        );
                         if let Some(mut t) = tunnel {
                             t.shutdown().await;
                         }
@@ -234,16 +248,34 @@ impl RemoteDesktopViewerManager {
                     }
                 };
                 let stdin = child.stdin.take();
+                let stderr_tail = spawn_stderr_collector(child.stderr.take(), "viewer-native");
 
                 // Brief startup sanity check so an immediate crash surfaces loudly as an error.
                 tokio::time::sleep(Duration::from_millis(150)).await;
                 if let Ok(Some(status)) = child.try_wait() {
                     drop(stdin);
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let detail = format_stderr_tail(&stderr_tail);
+                    log::error!(
+                        "Native RustDesk viewer ({}) exited before ready: status={} stderr={}",
+                        client_bin.executable.display(),
+                        status,
+                        if detail.is_empty() {
+                            "<empty>"
+                        } else {
+                            &detail
+                        }
+                    );
                     if let Some(mut t) = tunnel {
                         t.shutdown().await;
                     }
+                    let suffix = if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({detail})")
+                    };
                     return Err(format!(
-                        "rustdesk_viewer_exited_before_ready: status={status}"
+                        "rustdesk_viewer_exited_before_ready: status={status}{suffix}"
                     ));
                 }
 
@@ -332,10 +364,15 @@ impl RemoteDesktopViewerManager {
                 .current_dir(&bin.work_dir)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::inherit());
+                .stderr(Stdio::piped());
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
+                    log::error!(
+                        "Failed to spawn RustDesk fallback viewer ({}): {}",
+                        bin.executable.display(),
+                        e
+                    );
                     if let Some(mut t) = tunnel {
                         t.shutdown().await;
                     }
@@ -350,6 +387,7 @@ impl RemoteDesktopViewerManager {
                 .stdout
                 .take()
                 .ok_or_else(|| "rustdesk_viewer_spawn_failed: missing stdout".to_string())?;
+            let stderr_tail = spawn_stderr_collector(child.stderr.take(), "viewer-fallback");
 
             let preferred_codec = match config.codec {
                 RemoteDesktopCodec::Hevc => Some("auto".to_string()),
@@ -410,10 +448,25 @@ impl RemoteDesktopViewerManager {
                     drop(stdin);
                     let _ = child.kill().await;
                     let _ = child.wait().await;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let detail = format_stderr_tail(&stderr_tail);
+                    log::error!(
+                        "RustDesk fallback viewer ({}) failed before ready: err={} stderr={}",
+                        bin.executable.display(),
+                        err,
+                        if detail.is_empty() {
+                            "<empty>"
+                        } else {
+                            &detail
+                        }
+                    );
                     if let Some(mut t) = tunnel {
                         t.shutdown().await;
                     }
-                    return Err(err);
+                    if detail.is_empty() {
+                        return Err(err);
+                    }
+                    return Err(format!("{err}: {detail}"));
                 }
             };
 
@@ -528,6 +581,44 @@ fn clamp_optional(value: u32, min: u32, max: u32) -> u32 {
     } else {
         value.clamp(min, max)
     }
+}
+
+fn spawn_stderr_collector(
+    stderr: Option<ChildStderr>,
+    role: &'static str,
+) -> Arc<StdMutex<VecDeque<String>>> {
+    let tail: Arc<StdMutex<VecDeque<String>>> =
+        Arc::new(StdMutex::new(VecDeque::with_capacity(16)));
+    let Some(stderr) = stderr else {
+        return tail;
+    };
+    let tail_bg = Arc::clone(&tail);
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let clipped: String = trimmed.chars().take(240).collect();
+            log::warn!("openbitfun-rustdesk {role} stderr: {clipped}");
+            if let Ok(mut buf) = tail_bg.lock() {
+                if buf.len() >= 12 {
+                    buf.pop_front();
+                }
+                buf.push_back(clipped);
+            }
+        }
+    });
+    tail
+}
+
+fn format_stderr_tail(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
+    let Ok(guard) = tail.lock() else {
+        return String::new();
+    };
+    let joined = guard.iter().cloned().collect::<Vec<_>>().join(" | ");
+    joined.chars().take(400).collect()
 }
 
 fn generate_session_token() -> String {

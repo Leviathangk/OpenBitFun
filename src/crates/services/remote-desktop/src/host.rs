@@ -9,7 +9,7 @@
 //! - Never spawns public RustDesk rendezvous/relay traffic; all media, clipboard, input,
 //!   and file-transfer traffic rides over OpenBitFun Link's encrypted P2P tunnel.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::process::Stdio;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -27,7 +27,7 @@ use openbitfun_services_core::process_manager::create_tokio_command;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStdin};
+use tokio::process::{Child, ChildStderr, ChildStdin};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -447,10 +447,15 @@ impl RemoteDesktopHostManager {
             .current_dir(&bin.work_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::inherit());
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("rustdesk_spawn_failed: {e}"))?;
+            .stderr(Stdio::piped());
+        let mut child = cmd.spawn().map_err(|e| {
+            log::error!(
+                "Failed to spawn openbitfun-rustdesk host ({}): {}",
+                bin.executable.display(),
+                e
+            );
+            format!("rustdesk_spawn_failed: {e}")
+        })?;
 
         let mut stdin = child
             .stdin
@@ -460,6 +465,7 @@ impl RemoteDesktopHostManager {
             .stdout
             .take()
             .ok_or_else(|| "rustdesk_spawn_failed: missing stdout".to_string())?;
+        let stderr_tail = spawn_stderr_collector(child.stderr.take());
 
         let preferred_codec = match request.config.codec {
             RemoteDesktopCodec::Hevc => Some("auto".to_string()),
@@ -516,15 +522,27 @@ impl RemoteDesktopHostManager {
             Err("rustdesk_exited_before_ready".to_string())
         })
         .await
-        .map_err(|_| "rustdesk_start_timeout".to_string())?;
+        .map_err(|_| "rustdesk_start_timeout".to_string());
 
         let (primary_port, rustdesk_local_port, _input, hevc, wire_codecs) = match ready {
-            Ok(v) => v,
-            Err(err) => {
+            Ok(Ok(v)) => v,
+            Ok(Err(err)) | Err(err) => {
                 drop(stdin);
                 let _ = child.kill().await;
-                let _ = child.wait().await;
-                return Err(err);
+                let status = child.wait().await.ok();
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let detail = format_stderr_tail(&stderr_tail);
+                log::error!(
+                    "openbitfun-rustdesk host ({}) failed before ready: err={} status={:?} stderr={}",
+                    bin.executable.display(),
+                    err,
+                    status.map(|s| s.to_string()),
+                    if detail.is_empty() { "<empty>" } else { &detail }
+                );
+                if detail.is_empty() {
+                    return Err(err);
+                }
+                return Err(format!("{err}: {detail}"));
             }
         };
 
@@ -922,17 +940,96 @@ async fn run_sidecar_probe(
     }
     let out = tokio::time::timeout(PROBE_TIMEOUT, cmd.output())
         .await
-        .map_err(|_| "rustdesk_probe_timeout".to_string())?
-        .map_err(|e| format!("rustdesk_probe_failed: {e}"))?;
+        .map_err(|_| {
+            log::warn!(
+                "openbitfun-rustdesk probe ({}) timed out after {:?}",
+                bin.executable.display(),
+                PROBE_TIMEOUT
+            );
+            "rustdesk_probe_timeout".to_string()
+        })?
+        .map_err(|e| {
+            log::warn!(
+                "openbitfun-rustdesk probe ({}) failed to spawn: {}",
+                bin.executable.display(),
+                e
+            );
+            format!("rustdesk_probe_failed: {e}")
+        })?;
     if !out.status.success() {
-        return Err("rustdesk_probe_failed".to_string());
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        let summary: String = stderr
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ")
+            .chars()
+            .take(300)
+            .collect();
+        log::warn!(
+            "openbitfun-rustdesk probe ({}) exited with status={}: {}",
+            bin.executable.display(),
+            out.status,
+            if summary.is_empty() {
+                "<empty stderr>"
+            } else {
+                &summary
+            }
+        );
+        return Err(if summary.is_empty() {
+            format!("rustdesk_probe_failed: status={}", out.status)
+        } else {
+            format!("rustdesk_probe_failed: status={} ({summary})", out.status)
+        });
     }
-    let parsed: SidecarProbe = serde_json::from_slice(&out.stdout)
-        .map_err(|e| format!("rustdesk_probe_invalid_json: {e}"))?;
+    let parsed: SidecarProbe = serde_json::from_slice(&out.stdout).map_err(|e| {
+        log::warn!(
+            "openbitfun-rustdesk probe ({}) returned invalid JSON: {}",
+            bin.executable.display(),
+            e
+        );
+        format!("rustdesk_probe_invalid_json: {e}")
+    })?;
     if parsed.protocol != SIDECAR_PROTOCOL {
         return Err("rustdesk_protocol_mismatch".to_string());
     }
     Ok(parsed)
+}
+
+fn spawn_stderr_collector(stderr: Option<ChildStderr>) -> Arc<StdMutex<VecDeque<String>>> {
+    let tail: Arc<StdMutex<VecDeque<String>>> =
+        Arc::new(StdMutex::new(VecDeque::with_capacity(16)));
+    let Some(stderr) = stderr else {
+        return tail;
+    };
+    let tail_bg = Arc::clone(&tail);
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(stderr).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let clipped: String = trimmed.chars().take(240).collect();
+            log::warn!("openbitfun-rustdesk host stderr: {clipped}");
+            if let Ok(mut buf) = tail_bg.lock() {
+                if buf.len() >= 12 {
+                    buf.pop_front();
+                }
+                buf.push_back(clipped);
+            }
+        }
+    });
+    tail
+}
+
+fn format_stderr_tail(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
+    let Ok(guard) = tail.lock() else {
+        return String::new();
+    };
+    let joined = guard.iter().cloned().collect::<Vec<_>>().join(" | ");
+    joined.chars().take(400).collect()
 }
 
 fn default_codecs(hevc: bool) -> Vec<RemoteDesktopCodec> {

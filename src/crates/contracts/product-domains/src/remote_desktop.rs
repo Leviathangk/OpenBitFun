@@ -603,6 +603,14 @@ pub struct RemoteDesktopLocalViewerOpenRequest {
     pub offer_glass_link: bool,
     pub offer_rustdesk_link: bool,
     pub config: RemoteDesktopSessionConfig,
+    /// Active controller UI color scheme (`"dark"` or `"light"`), forwarded to the native
+    /// RustDesk window so its chrome matches OpenBitFun. Older controllers omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    /// Active controller UI locale (e.g. `"zh-CN"`, `"en-US"`, `"zh-TW"`), forwarded to the
+    /// native RustDesk window. Older controllers omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<String>,
 }
 
 /// Response from `remote_desktop_local_viewer_open`.
@@ -990,5 +998,35 @@ mod tests {
         let resp_debug = format!("{open_resp:?}");
         assert!(!resp_debug.contains("super-secret-clip-token"));
         assert!(resp_debug.contains("has_clipboard_token: true"));
+    }
+
+    #[test]
+    fn local_viewer_open_request_accepts_legacy_payload_and_round_trips_appearance() {
+        let legacy = serde_json::json!({
+            "targetDeviceId": "dev-1",
+            "targetDeviceName": "Studio",
+            "offerRustdeskLink": true,
+            "config": {},
+        });
+        let decoded: RemoteDesktopLocalViewerOpenRequest =
+            serde_json::from_value(legacy).expect("legacy local viewer request should deserialize");
+        assert_eq!(decoded.target_device_id, "dev-1");
+        assert_eq!(decoded.theme, None);
+        assert_eq!(decoded.locale, None);
+
+        let modern = RemoteDesktopLocalViewerOpenRequest {
+            target_device_id: "dev-2".to_string(),
+            target_device_name: "Mini".to_string(),
+            offer_glass_link: false,
+            offer_rustdesk_link: true,
+            config: RemoteDesktopSessionConfig::default(),
+            theme: Some("dark".to_string()),
+            locale: Some("zh-CN".to_string()),
+        };
+        let wire = serde_json::to_string(&modern).unwrap();
+        let round_tripped: RemoteDesktopLocalViewerOpenRequest =
+            serde_json::from_str(&wire).unwrap();
+        assert_eq!(round_tripped.theme.as_deref(), Some("dark"));
+        assert_eq!(round_tripped.locale.as_deref(), Some("zh-CN"));
     }
 }
