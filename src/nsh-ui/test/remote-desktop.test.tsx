@@ -15,7 +15,6 @@ import {
   installRemoteDesktopClipboardAdapter,
   installRemoteDesktopWebViewBridge,
   loadRemoteDesktopUnlockStatus,
-  lockRemoteDesktopMouse,
   openRemoteDesktop,
   openRemoteDesktopKeyboard,
   receiveRemoteDesktopViewerEvent,
@@ -29,7 +28,6 @@ import {
   remoteDesktopError,
   remoteDesktopFps,
   remoteDesktopHostAllowUnlock,
-  remoteDesktopMouseMode,
   remoteDesktopNativeTouch,
   remoteDesktopNativeWindowAvailable,
   remoteDesktopOpen,
@@ -49,7 +47,6 @@ import {
   setRemoteDesktopBitrateKbps,
   setRemoteDesktopCodec,
   setRemoteDesktopFps,
-  setRemoteDesktopMouseMode,
   setRemoteDesktopResolution,
   setRemoteDesktopTouchMode,
   switchRemoteDesktopDisplay,
@@ -365,29 +362,31 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       expect(remoteDesktopPhase()).toBe("connected");
       expect(remoteDesktopCodec()).toBe("vp9");
 
+      expect(remoteDesktopResolution()).toBe("auto");
+      expect(remoteDesktopFps()).toBe(0);
+      expect(remoteDesktopBitrateKbps()).toBe(0);
+      // Initial sync leaves RustDesk's native adaptive quality untouched when on defaults.
+      expect(messages.some(m => m.type === "quality")).toBe(false);
+
       messages.length = 0;
       setRemoteDesktopResolution("1440p");
       setRemoteDesktopFps(60);
       setRemoteDesktopBitrateKbps(15000);
       setRemoteDesktopCodec("av1");
-      setRemoteDesktopMouseMode("relative");
       toggleRemoteDesktopStats();
       await toggleRemoteDesktopClipboardSync();
       toggleRemoteDesktopFiles();
-      lockRemoteDesktopMouse();
       sendRemoteDesktopShortcut("ctrl_alt_del");
       switchRemoteDesktopDisplay("0");
 
       expect(remoteDesktopPreferredCodec()).toBe("av1");
       expect(remoteDesktopCodec()).toBe("av1");
-      expect(messages).toContainEqual({ type: "quality", maxWidth: 2560, maxHeight: 1440, targetFps: 30, bitrateKbps: 8000 });
+      expect(messages).toContainEqual({ type: "quality", maxWidth: 2560, maxHeight: 1440, targetFps: 0, bitrateKbps: 0 });
       expect(messages).toContainEqual({ type: "quality", maxWidth: 2560, maxHeight: 1440, targetFps: 60, bitrateKbps: 15000 });
       expect(messages).toContainEqual({ type: "codec", codec: "av1" });
-      expect(messages).toContainEqual({ type: "mouse", mode: "relative" });
       expect(messages).toContainEqual({ type: "stats", enabled: true });
       expect(messages).toContainEqual({ type: "clipboard", enabled: false });
       expect(messages).toContainEqual({ type: "files" });
-      expect(messages).toContainEqual({ type: "lock" });
       expect(messages).toContainEqual({ type: "shortcut", action: "ctrl_alt_del" });
       expect(messages).toContainEqual({ type: "display", id: 0 });
       expect(remoteDesktopViewerUrl()).toBe(url);
@@ -414,11 +413,10 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       expect(remoteDesktopViewerUrl()).toBeNull();
       expect(calls.filter(name => name === "remote_desktop_local_viewer_close").length).toBe(1);
     } finally {
-      setRemoteDesktopResolution("1080p");
-      setRemoteDesktopFps(30);
-      setRemoteDesktopBitrateKbps(8000);
+      setRemoteDesktopResolution("auto");
+      setRemoteDesktopFps(0);
+      setRemoteDesktopBitrateKbps(0);
       setRemoteDesktopCodec("auto");
-      setRemoteDesktopMouseMode("follow");
       if (remoteDesktopShowStats()) toggleRemoteDesktopStats();
       if (!remoteDesktopClipboardSync()) await toggleRemoteDesktopClipboardSync();
       installRemoteDesktopWebViewBridge(null);

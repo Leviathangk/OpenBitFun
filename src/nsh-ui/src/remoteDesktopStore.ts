@@ -27,10 +27,9 @@ export type RemoteDesktopRouteTier =
   | "relayed_server"
   | "unknown";
 
-export type RemoteDesktopResolution = "window" | "720p" | "1080p" | "1440p" | "4k";
-export type RemoteDesktopFps = 15 | 30 | 60 | 120;
-export type RemoteDesktopBitrateKbps = 2000 | 4000 | 8000 | 15000 | 30000;
-export type RemoteDesktopMouseMode = "follow" | "relative" | "localCursor";
+export type RemoteDesktopResolution = "auto" | "720p" | "1080p" | "1440p" | "4k";
+export type RemoteDesktopFps = 0 | 15 | 30 | 60 | 120;
+export type RemoteDesktopBitrateKbps = 0 | 2000 | 4000 | 8000 | 15000 | 30000;
 export type RemoteDesktopTouchMode = "pointAndDrag" | "mouseRelative" | "touch" | "localCursor" | "tablet";
 export type RemoteDesktopShortcutId =
   | "ctrl_alt_del"
@@ -162,7 +161,6 @@ export interface RemoteDesktopWebViewBridge {
 }
 
 export type ViewerCommand =
-  | { type: "mouse"; mode: RemoteDesktopMouseMode }
   | { type: "touch"; mode: RemoteDesktopTouchMode }
   | { type: "keyboard"; visible?: boolean }
   | { type: "keyboardInset"; bottom: number }
@@ -177,7 +175,7 @@ export type ViewerCommand =
       altKey: boolean;
       metaKey: boolean;
     }
-  | { type: "lock" | "release" | "resetZoom" | "close" | "state" | "files" }
+  | { type: "release" | "resetZoom" | "close" | "state" | "files" }
   | { type: "audio" | "stats" | "clipboard"; enabled: boolean }
   | { type: "clipboardSet"; text?: string; imagePngBase64?: string }
   | { type: "codec"; codec: RemoteDesktopCodecChoice }
@@ -225,12 +223,11 @@ export const remoteDesktopCanTransferFiles = computed(
   () => filesSupported() && remoteDesktopPhase() === "connected" && !remoteDesktopViewOnly(),
 );
 
-// Toolbar quality ceilings (RustDesk VideoQoS adapts resolution, FPS, and bitrate within these limits).
-export const remoteDesktopResolution = signal<RemoteDesktopResolution>("1080p");
-export const remoteDesktopFps = signal<RemoteDesktopFps>(30);
-export const remoteDesktopBitrateKbps = signal<RemoteDesktopBitrateKbps>(8000);
+// Optional toolbar overrides ("auto" / 0 defers to RustDesk's native adaptive VideoQoS defaults).
+export const remoteDesktopResolution = signal<RemoteDesktopResolution>("auto");
+export const remoteDesktopFps = signal<RemoteDesktopFps>(0);
+export const remoteDesktopBitrateKbps = signal<RemoteDesktopBitrateKbps>(0);
 export const remoteDesktopClipboardSync = signal(true);
-export const remoteDesktopMouseMode = signal<RemoteDesktopMouseMode>("follow");
 export const remoteDesktopTouchMode = signal<RemoteDesktopTouchMode>("pointAndDrag");
 export const remoteDesktopNativeTouch = signal(false);
 export const remoteDesktopShowStats = signal(false);
@@ -302,16 +299,16 @@ function desktopRoute(deviceId: string, requireFleet: boolean) {
 
 function resolutionDimensions(res: RemoteDesktopResolution): [number, number] {
   switch (res) {
-    case "window":
+    case "auto":
       return [0, 0];
     case "720p":
       return [1280, 720];
+    case "1080p":
+      return [1920, 1080];
     case "1440p":
       return [2560, 1440];
     case "4k":
       return [3840, 2160];
-    default:
-      return [1920, 1080];
   }
 }
 
@@ -330,11 +327,12 @@ function syncToolbarToViewer(): void {
   const post = activeWebViewBridge?.sendViewerCommand;
   if (!post) return;
   post({ type: "touch", mode: remoteDesktopTouchMode() });
-  post({ type: "mouse", mode: remoteDesktopMouseMode() });
   post({ type: "stats", enabled: remoteDesktopShowStats() });
   post({ type: "audio", enabled: remoteDesktopAudio() });
   post({ type: "clipboard", enabled: remoteDesktopClipboardSync() && !remoteDesktopViewOnly() });
-  post(qualityCommand());
+  if (remoteDesktopResolution() !== "auto" || remoteDesktopFps() !== 0 || remoteDesktopBitrateKbps() !== 0) {
+    post(qualityCommand());
+  }
   const pref = remoteDesktopPreferredCodec();
   if (pref !== "auto") {
     post({ type: "codec", codec: pref });
@@ -448,11 +446,6 @@ export function toggleRemoteDesktopFiles(): void {
   activeWebViewBridge?.sendViewerCommand({ type: "files" });
 }
 
-export function setRemoteDesktopMouseMode(mode: RemoteDesktopMouseMode): void {
-  remoteDesktopMouseMode.set(mode);
-  activeWebViewBridge?.sendViewerCommand({ type: "mouse", mode });
-}
-
 export function setRemoteDesktopTouchMode(mode: RemoteDesktopTouchMode): void {
   if (mode === "tablet" && !remoteDesktopNativeTouch()) mode = "pointAndDrag";
   remoteDesktopTouchMode.set(mode);
@@ -467,10 +460,6 @@ export function toggleRemoteDesktopStats(): void {
   const next = !remoteDesktopShowStats();
   remoteDesktopShowStats.set(next);
   activeWebViewBridge?.sendViewerCommand({ type: "stats", enabled: next });
-}
-
-export function lockRemoteDesktopMouse(): void {
-  activeWebViewBridge?.sendViewerCommand({ type: "lock" });
 }
 
 export function sendRemoteDesktopShortcut(shortcut: RemoteDesktopShortcutId): void {
@@ -684,7 +673,7 @@ function defaultSessionConfig() {
     privacyScreen: false,
     virtualDisplay: false,
     transportMode: "rustdesk_link" as RemoteDesktopTransportMode,
-    swapCmdCtrl: true,
+    swapCmdCtrl: false,
   };
 }
 
@@ -861,7 +850,6 @@ export function receiveRemoteDesktopViewerEvent(data: string): void {
       }
       break;
     case "notice":
-      if (event.code === "pointer_lock_unavailable") pushToast(tr("remoteDesktop.error.pointerLock"), "info");
       if (event.code === "audio_unavailable" || event.code === "opus_failed") {
         remoteDesktopAudio.set(false);
         pushToast(tr("remoteDesktop.error.audio"), "info");

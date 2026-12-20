@@ -468,10 +468,10 @@ impl RemoteDesktopHostManager {
         let start_msg = SidecarHostStart {
             protocol: SIDECAR_PROTOCOL,
             token: token.clone(),
-            max_width: request.config.max_width.clamp(640, 7680),
-            max_height: request.config.max_height.clamp(360, 4320),
-            fps: request.config.target_fps.clamp(5, 120),
-            bitrate_kbps: request.config.bitrate_kbps.clamp(500, 100_000),
+            max_width: clamp_optional(request.config.max_width, 640, 7680),
+            max_height: clamp_optional(request.config.max_height, 360, 4320),
+            fps: clamp_optional(request.config.target_fps, 5, 120),
+            bitrate_kbps: clamp_optional(request.config.bitrate_kbps, 500, 100_000),
             preferred_codec,
             audio: request.config.enable_audio,
             view_only: request.config.view_only,
@@ -955,6 +955,14 @@ fn host_platform() -> &'static str {
         "windows"
     } else {
         "linux"
+    }
+}
+
+fn clamp_optional(value: u32, min: u32, max: u32) -> u32 {
+    if value == 0 {
+        0
+    } else {
+        value.clamp(min, max)
     }
 }
 

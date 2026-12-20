@@ -33,7 +33,6 @@ import {
   failRemoteDesktopViewer,
   installRemoteDesktopWebViewBridge,
   lockAndDisconnect,
-  lockRemoteDesktopMouse,
   openRemoteDesktop,
   openRemoteDesktopKeyboard,
   receiveRemoteDesktopViewerEvent,
@@ -52,7 +51,6 @@ import {
   remoteDesktopHostSessions,
   remoteDesktopInputUnavailable,
   remoteDesktopLocking,
-  remoteDesktopMouseMode,
   remoteDesktopNativeTouch,
   remoteDesktopNativeWindowAvailable,
   remoteDesktopOpen,
@@ -74,7 +72,6 @@ import {
   setRemoteDesktopBitrateKbps,
   setRemoteDesktopCodec,
   setRemoteDesktopFps,
-  setRemoteDesktopMouseMode,
   setRemoteDesktopResolution,
   setRemoteDesktopTouchMode,
   switchRemoteDesktopAccess,
@@ -88,7 +85,6 @@ import {
   type RemoteDesktopCodecChoice,
   type RemoteDesktopFps,
   type RemoteDesktopHostSessionInfo,
-  type RemoteDesktopMouseMode,
   type RemoteDesktopResolution,
   type RemoteDesktopRouteTier,
   type RemoteDesktopShortcutId,
@@ -132,7 +128,7 @@ function routeTierTone(tier: RemoteDesktopRouteTier): "success" | "warning" | "n
 
 function resolutionShortLabel(res: RemoteDesktopResolution): string {
   switch (res) {
-    case "window":
+    case "auto":
       return tr("remoteDesktop.resolution.windowShort");
     case "720p":
       return "720p";
@@ -147,8 +143,8 @@ function resolutionShortLabel(res: RemoteDesktopResolution): string {
 
 function resolutionMenuLabel(res: RemoteDesktopResolution): string {
   switch (res) {
-    case "window":
-      return tr("remoteDesktop.resolution.window");
+    case "auto":
+      return tr("remoteDesktop.resolution.windowShort");
     case "720p":
       return "720p (1280×720)";
     case "1080p":
@@ -160,18 +156,22 @@ function resolutionMenuLabel(res: RemoteDesktopResolution): string {
   }
 }
 
+function fpsMenuLabel(fps: RemoteDesktopFps): string {
+  return fps === 0 ? tr("remoteDesktop.resolution.windowShort") : `${fps} fps`;
+}
+
 function bitrateShortLabel(kbps: RemoteDesktopBitrateKbps): string {
-  return `${Math.round(kbps / 1000)}M`;
+  return kbps === 0 ? tr("remoteDesktop.resolution.windowShort") : `${Math.round(kbps / 1000)}M`;
 }
 
 function bitrateMenuLabel(kbps: RemoteDesktopBitrateKbps): string {
-  return `${Math.round(kbps / 1000)} Mbps`;
+  return kbps === 0 ? tr("remoteDesktop.resolution.windowShort") : `${Math.round(kbps / 1000)} Mbps`;
 }
 
 function codecMenuLabel(codec: RemoteDesktopCodecChoice): string {
   switch (codec) {
     case "auto":
-      return "Auto";
+      return tr("remoteDesktop.resolution.windowShort");
     case "hevc":
       return "H.265 / HEVC";
     case "h264":
@@ -184,17 +184,6 @@ function codecMenuLabel(codec: RemoteDesktopCodecChoice): string {
       return "AV1";
     case "jpeg":
       return "JPEG";
-  }
-}
-
-function mouseModeLabel(mode: RemoteDesktopMouseMode): string {
-  switch (mode) {
-    case "follow":
-      return tr("remoteDesktop.mouseMode.follow");
-    case "relative":
-      return tr("remoteDesktop.mouseMode.relative");
-    case "localCursor":
-      return tr("remoteDesktop.mouseMode.localCursor");
   }
 }
 
@@ -213,10 +202,9 @@ function touchModeLabel(mode: RemoteDesktopTouchMode): string {
   }
 }
 
-const RESOLUTIONS: readonly RemoteDesktopResolution[] = ["window", "720p", "1080p", "1440p", "4k"];
-const FPS_OPTIONS: readonly RemoteDesktopFps[] = [15, 30, 60, 120];
-const BITRATE_OPTIONS: readonly RemoteDesktopBitrateKbps[] = [2000, 4000, 8000, 15000, 30000];
-const MOUSE_MODES: readonly RemoteDesktopMouseMode[] = ["follow", "relative", "localCursor"];
+const RESOLUTIONS: readonly RemoteDesktopResolution[] = ["auto", "720p", "1080p", "1440p", "4k"];
+const FPS_OPTIONS: readonly RemoteDesktopFps[] = [0, 15, 30, 60, 120];
+const BITRATE_OPTIONS: readonly RemoteDesktopBitrateKbps[] = [0, 2000, 4000, 8000, 15000, 30000];
 const RUSTDESK_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = ["pointAndDrag", "mouseRelative"];
 const TABLET_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = [...RUSTDESK_TOUCH_MODES, "tablet"];
 
@@ -373,10 +361,14 @@ export function RemoteDesktopSurface(props: {
   };
 
   const displayTriggerLabel = () => {
-    const res = resolutionShortLabel(remoteDesktopResolution());
+    const res = remoteDesktopResolution();
     const fps = remoteDesktopFps();
-    if (isMobileSurface()) return `${res} · ${fps}`;
-    return `${res} · ${fps}fps · ${bitrateShortLabel(remoteDesktopBitrateKbps())}`;
+    const kbps = remoteDesktopBitrateKbps();
+    const parts: string[] = [];
+    if (res !== "auto") parts.push(resolutionShortLabel(res));
+    if (fps !== 0) parts.push(isMobileSurface() ? String(fps) : `${fps}fps`);
+    if (!isMobileSurface() && kbps !== 0) parts.push(bitrateShortLabel(kbps));
+    return parts.length > 0 ? parts.join(" · ") : tr("remoteDesktop.resolution.windowShort");
   };
 
   const codecOptions = (): RemoteDesktopCodecChoice[] => ["auto", ...remoteDesktopAvailableCodecs()];
@@ -405,7 +397,7 @@ export function RemoteDesktopSurface(props: {
     { type: "separator" },
     { label: tr("remoteDesktop.fps"), disabled: true },
     ...FPS_OPTIONS.map((fps) => ({
-      label: `${fps} fps`,
+      label: fpsMenuLabel(fps),
       checked: remoteDesktopFps() === fps,
       onSelect: () => setRemoteDesktopFps(fps),
     })),
@@ -439,7 +431,7 @@ export function RemoteDesktopSurface(props: {
     { id: "rd-hdr-fps", label: tr("remoteDesktop.fps"), header: true, separator: true },
     ...FPS_OPTIONS.map((fps) => ({
       id: `rd-fps-${fps}`,
-      label: `${fps} fps`,
+      label: fpsMenuLabel(fps),
       active: remoteDesktopFps() === fps,
       onSelect: () => {
         displayMenuOpen.set(false);
@@ -550,14 +542,6 @@ export function RemoteDesktopSurface(props: {
           { type: "separator" as const },
         ]
       : []),
-    { label: tr("remoteDesktop.mouseMode"), disabled: true },
-    ...MOUSE_MODES.map((mode) => ({
-      label: mouseModeLabel(mode),
-      checked: remoteDesktopMouseMode() === mode,
-      onSelect: () => setRemoteDesktopMouseMode(mode),
-    })),
-    { type: "separator" },
-    { label: tr("remoteDesktop.lockMouse"), onSelect: () => lockRemoteDesktopMouse() },
     {
       label: tr("remoteDesktop.clipboardSync"),
       checked: remoteDesktopClipboardSync(),
@@ -648,28 +632,6 @@ export function RemoteDesktopSurface(props: {
           onSelect: () => {
             controlsMenuOpen.set(false);
             openRemoteDesktopKeyboard();
-          },
-        },
-      );
-    } else {
-      items.push(
-        { id: "rd-hdr-mouse", label: tr("remoteDesktop.mouseMode"), header: true },
-        ...MOUSE_MODES.map((mode) => ({
-          id: `rd-mouse-${mode}`,
-          label: mouseModeLabel(mode),
-          active: remoteDesktopMouseMode() === mode,
-          onSelect: () => {
-            controlsMenuOpen.set(false);
-            setRemoteDesktopMouseMode(mode);
-          },
-        })),
-        {
-          id: "rd-lock-mouse",
-          label: tr("remoteDesktop.lockMouse"),
-          separator: true,
-          onSelect: () => {
-            controlsMenuOpen.set(false);
-            lockRemoteDesktopMouse();
           },
         },
       );

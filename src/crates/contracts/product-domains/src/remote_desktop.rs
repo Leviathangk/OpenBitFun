@@ -185,11 +185,10 @@ pub enum RemoteDesktopLocalSetupStatus {
     PortalConsent,
 }
 
-fn default_bitrate_kbps() -> u32 {
-    4000
-}
-
 /// Session configuration sent by the viewer when opening a session.
+///
+/// `0` for `max_width`, `max_height`, `target_fps`, or `bitrate_kbps` defers to
+/// RustDesk's built-in adaptive resolution / frame-rate / ABR defaults.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteDesktopSessionConfig {
@@ -197,7 +196,6 @@ pub struct RemoteDesktopSessionConfig {
     pub max_width: u32,
     pub max_height: u32,
     pub target_fps: u32,
-    #[serde(default = "default_bitrate_kbps")]
     pub bitrate_kbps: u32,
     pub codec: RemoteDesktopCodec,
     pub chroma_444: bool,
@@ -216,10 +214,10 @@ impl Default for RemoteDesktopSessionConfig {
     fn default() -> Self {
         Self {
             display_id: None,
-            max_width: 1920,
-            max_height: 1080,
-            target_fps: 15,
-            bitrate_kbps: default_bitrate_kbps(),
+            max_width: 0,
+            max_height: 0,
+            target_fps: 0,
+            bitrate_kbps: 0,
             codec: RemoteDesktopCodec::Hevc,
             chroma_444: false,
             enable_audio: true,
@@ -769,20 +767,29 @@ mod tests {
     }
 
     #[test]
-    fn open_request_defaults_to_hevc_1080p_15fps_4mbps() {
+    fn open_request_defaults_to_rustdesk_adaptive_and_accepts_explicit_legacy_values() {
         let parsed: RemoteDesktopOpenRequest = serde_json::from_str("{}").unwrap();
         assert!(!parsed.offer_glass_link);
         assert!(!parsed.config.view_only);
-        assert_eq!(parsed.config.max_width, 1920);
-        assert_eq!(parsed.config.max_height, 1080);
-        assert_eq!(parsed.config.target_fps, 15);
-        assert_eq!(parsed.config.bitrate_kbps, 4000);
+        assert_eq!(parsed.config.max_width, 0);
+        assert_eq!(parsed.config.max_height, 0);
+        assert_eq!(parsed.config.target_fps, 0);
+        assert_eq!(parsed.config.bitrate_kbps, 0);
         assert_eq!(parsed.config.codec, RemoteDesktopCodec::Hevc);
         assert_eq!(
             parsed.config.transport_mode,
             RemoteDesktopTransportMode::SunshineMoonlight
         );
         assert!(parsed.config.enable_clipboard);
+
+        let legacy: RemoteDesktopOpenRequest = serde_json::from_str(
+            r#"{"config":{"maxWidth":1920,"maxHeight":1080,"targetFps":15,"bitrateKbps":4000}}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.config.max_width, 1920);
+        assert_eq!(legacy.config.max_height, 1080);
+        assert_eq!(legacy.config.target_fps, 15);
+        assert_eq!(legacy.config.bitrate_kbps, 4000);
     }
 
     #[test]

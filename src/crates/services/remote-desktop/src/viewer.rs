@@ -167,10 +167,10 @@ impl RemoteDesktopViewerManager {
                 target_port: local_rd_port,
                 password: rd_password.clone(),
                 token: web_token.clone(),
-                max_width: config.max_width.clamp(640, 7680),
-                max_height: config.max_height.clamp(360, 4320),
-                fps: config.target_fps.clamp(5, 120),
-                bitrate_kbps: config.bitrate_kbps.clamp(500, 100_000),
+                max_width: clamp_optional(config.max_width, 640, 7680),
+                max_height: clamp_optional(config.max_height, 360, 4320),
+                fps: clamp_optional(config.target_fps, 5, 120),
+                bitrate_kbps: clamp_optional(config.bitrate_kbps, 500, 100_000),
                 preferred_codec,
                 audio: config.enable_audio,
                 clipboard: config.enable_clipboard && !config.view_only,
@@ -318,6 +318,14 @@ impl RemoteDesktopViewerManager {
         for viewer in list {
             viewer.shutdown().await;
         }
+    }
+}
+
+fn clamp_optional(value: u32, min: u32, max: u32) -> u32 {
+    if value == 0 {
+        0
+    } else {
+        value.clamp(min, max)
     }
 }
 
