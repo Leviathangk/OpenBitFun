@@ -16,7 +16,8 @@ import {
 import { controllerPort, type ControllerTcpTunnel } from "./controller/controllerPort";
 import { controllerAccount } from "./controller/controllerStore";
 import { EVENTS_DROPPED_EVENT, type FleetEventsDropped } from "./fleetTypes";
-import { localizeHostError, tr } from "./i18n";
+import { currentLocale, localizeHostError, tr } from "./i18n";
+import { resolvedScheme } from "./theme";
 import { pushToast } from "./ui/overlays";
 
 export type RemoteDesktopCodec = "h264" | "hevc" | "vp9" | "vp8" | "av1" | "jpeg";
@@ -1070,6 +1071,8 @@ export async function openRemoteDesktop(
       targetDeviceName: deviceName,
       offerRustdeskLink: true,
       config: defaultSessionConfig(),
+      theme: resolvedScheme(),
+      locale: currentLocale(),
     });
     if (desktopOpeningDeviceId === deviceId) desktopOpeningDeviceId = null;
     if (seq !== openSeq || connection !== backendConnection() || port !== controllerPort()) {

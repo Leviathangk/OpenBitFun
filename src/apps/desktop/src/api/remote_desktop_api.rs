@@ -162,9 +162,13 @@ pub async fn remote_desktop_open(
 ) -> Result<RemoteDesktopOpenResponse, String> {
     let allowed = device::remote_control_allowed().unwrap_or(false);
     let provider = DesktopLinkProvider;
-    host_manager()
+    let res = host_manager()
         .open_session(request, allowed, Some(&provider))
-        .await
+        .await;
+    if let Err(ref err) = res {
+        log::warn!("remote_desktop_open failed: {err}");
+    }
+    res
 }
 
 /// Applies live controls (zero-PIN pairing, stats polling, and optional remote unlock).
@@ -269,7 +273,11 @@ pub async fn remote_desktop_local_viewer_open(
         args: json!({ "request": open_req }),
     })
     .await
-    .map_err(|err| err.into_message())?;
+    .map_err(|err| {
+        let msg = err.into_message();
+        log::warn!("remote_desktop_local_viewer_open host call failed: {msg}");
+        msg
+    })?;
 
     if !session_current(&scope) {
         return Err("desktop_account_changed".into());
@@ -287,6 +295,8 @@ pub async fn remote_desktop_local_viewer_open(
             &request.target_device_name,
             &opened,
             &config,
+            request.theme.as_deref(),
+            request.locale.as_deref(),
         )
         .await;
 
@@ -299,6 +309,7 @@ pub async fn remote_desktop_local_viewer_open(
     let opened_viewer = match open_result {
         Ok(v) => v,
         Err(err) => {
+            log::warn!("remote_desktop_local_viewer_open viewer launch failed: {err}");
             notify_host_closed(scope, target_id, session_id, "viewer_open_failed").await;
             return Err(err);
         }

@@ -89,9 +89,16 @@ test('the staged CLI RustDesk sidecar unit includes binary and AGPL-3.0 notices 
   for (const [file, content] of [[binary, 'rustdesk'], ['LICENCE', 'AGPL-3.0'], ['NOTICES.txt', 'bobleer/rustdesk']]) {
     fs.writeFileSync(path.join(root, file), content);
   }
+  if (process.platform !== 'win32') {
+    fs.mkdirSync(path.join(root, 'lib'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'lib/libpulse.so.0'), 'fake-so');
+  }
   const result = run(root);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(run('--verify').status, 0);
+  if (process.platform !== 'win32') {
+    assert.equal(fs.readFileSync(path.join(dest, 'lib/libpulse.so.0'), 'utf8'), 'fake-so');
+  }
   for (const file of [binary, 'LICENCE', 'NOTICES.txt']) {
     fs.rmSync(path.join(dest, file));
     const failure = run('--verify');

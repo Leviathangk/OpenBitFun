@@ -226,17 +226,14 @@ Security** and check **Screen & System Audio Recording** and **Accessibility**
 for the app or helper named by macOS. Then choose **Check again**. Screen
 recording alone lets you use **View desktop only**.
 
-Linux needs `libpipewire-0.3.so.0` even on X11 (Ubuntu 24.04
-package `libpipewire-0.3-0t64`). Wayland also needs a screen-sharing
-portal and a supported input provider. A local permission dialog may
-require someone at the host.
+Linux X11 hosts work out of the box using the bundled `openbitfun-rustdesk`
+sidecar and its bundled runtime libraries (`lib/`). Wayland hosts need a
+running desktop screen-sharing portal (`xdg-desktop-portal`), and a local
+permission dialog may require someone at the host.
 
-For Linux source builds, install `pkg-config`, `libpipewire-0.3-dev`,
-`libclang-dev`, `nasm`, `libgstreamer1.0-dev` and
-`libgstreamer-plugins-base1.0-dev`. On Ubuntu 22.04 run
-`bash scripts/ci/prepare-remote-desktop-linux.sh` from the repository root.
-Apply the printed `export PKG_CONFIG_PATH=…` in the build shell to use the
-compatible SPA headers without replacing system libraries.
+For local source builds, run `pnpm run remote-desktop:install` to stage the
+prebuilt `openbitfun-rustdesk` sidecar and native desktop client into
+`~/.openbitfun/remote-desktop/rustdesk`.
 
 Automatic unlock is off by default. Enable **Allow unlocking this device**
 locally on the host with the current OS account. The encrypted credential
