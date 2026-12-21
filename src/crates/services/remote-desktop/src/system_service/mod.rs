@@ -38,18 +38,6 @@ mod platform {
     pub async fn unlock(_username: &str, _password: &str) -> Result<(), String> {
         Err("unlock_unsupported_platform: system remote desktop service is not supported on this OS".to_string())
     }
-    pub async fn spawn_sunshine(
-        _executable: &Path,
-        _work_dir: &Path,
-        _conf_path: &Path,
-        _creds_user: &str,
-        _creds_pass: &str,
-    ) -> Result<u32, String> {
-        Err("system_service_unsupported".to_string())
-    }
-    pub async fn stop_sunshine() -> Result<(), String> {
-        Ok(())
-    }
     pub fn run_cli(_args: &[String]) -> Result<(), String> {
         Err("system remote desktop service is not supported on this OS".to_string())
     }
@@ -168,22 +156,6 @@ pub(crate) async fn unlock_via_service(
     allowed: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), String> {
     platform::unlock(username, password, allowed).await
-}
-
-/// Legacy surface. Starting a caller-supplied executable with elevated rights is refused.
-pub async fn spawn_sunshine_via_service(
-    executable: &Path,
-    work_dir: &Path,
-    conf_path: &Path,
-    creds_user: &str,
-    creds_pass: &str,
-) -> Result<u32, String> {
-    platform::spawn_sunshine(executable, work_dir, conf_path, creds_user, creds_pass).await
-}
-
-/// Stops any Sunshine instance managed by the privileged system service.
-pub async fn stop_sunshine_via_service() -> Result<(), String> {
-    platform::stop_sunshine().await
 }
 
 /// Entrypoint invoked by `src/bin/openbitfun-rd-service.rs`.

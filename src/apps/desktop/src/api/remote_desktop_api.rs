@@ -250,18 +250,17 @@ pub async fn remote_desktop_local_viewer_open(
         .map(|d| d.device_name)
         .filter(|s| !s.trim().is_empty());
 
-    // When the controller has the native RustDesk Flutter client (or fallback local viewer binary)
-    // installed, request raw RustDesk server mode (`host_viewer: false`) so desktop connects directly
-    // via native RustDesk protocol over EasyTier. Otherwise fall back to the host's web viewer.
-    let use_local_rustdesk_viewer = openbitfun_remote_desktop::binaries::find_rustdesk_client()
-        .is_some()
-        || openbitfun_remote_desktop::binaries::find_rustdesk_binary().is_some();
+    // When the controller has the native `openbitfun-rd` Flutter client staged, request raw
+    // RustDesk server mode (`host_viewer: false`) so desktop connects directly over EasyTier
+    // using pure upstream RustDesk end-to-end. Otherwise fall back to the host's web viewer.
+    let use_native_rustdesk_client =
+        openbitfun_remote_desktop::binaries::find_rustdesk_client().is_some();
 
     let open_req = RemoteDesktopOpenRequest {
         controller_name: controller_name.clone(),
         controller_device_id: local_device_id,
         sunshine_base_port: None,
-        host_viewer: !use_local_rustdesk_viewer,
+        host_viewer: !use_native_rustdesk_client,
         offer_glass_link: false,
         offer_rustdesk_link: true,
         config: config.clone(),
@@ -297,6 +296,7 @@ pub async fn remote_desktop_local_viewer_open(
             &config,
             request.theme.as_deref(),
             request.locale.as_deref(),
+            request.window_title.as_deref(),
         )
         .await;
 
