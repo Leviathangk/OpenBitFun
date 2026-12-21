@@ -250,9 +250,11 @@ network namespaces).
 18. **Low-latency WAN streaming buffers, immediate ACKs, and UDP session queue**
     (`gateway/dataplane/stack.rs`, `gateway/smoltcp/tokio_smoltcp/socket_allocator.rs`,
     `tunnel/mpsc.rs`, `socket/udp/mod.rs`). Raises data-plane `smoltcp` TCP
-    RX/TX buffers from 128 KiB to 256 KiB, disables `smoltcp`'s 10 ms delayed
-    ACK (`set_ack_delay(None)`), and sizes `CONNECTION_QUEUE` and
-    `UDP_SESSION_QUEUE_CAPACITY` to 512 so a full 256 KiB video burst plus
+    RX/TX buffers from 128 KiB to 256 KiB, raises UDP RX/TX buffers from
+    128 KiB / 128 packets to 512 KiB / 512 packets for KCP video keyframe
+    bursts over `LinkUdpSocket`, disables `smoltcp`'s 10 ms delayed ACK
+    (`set_ack_delay(None)`), and sizes `CONNECTION_QUEUE` and
+    `UDP_SESSION_QUEUE_CAPACITY` to 512 so a full video burst plus
     `udp-fec-v1` repair packets never drop in local ring queues while keeping
     `ORDINARY_QUEUE` at 32. Paired with `enable_udp_fec = true` in
     `openbitfun-link` to eliminate 1 s `smoltcp` minimum-RTO stalls on 1–3%

@@ -34,7 +34,7 @@ use uuid::Uuid;
 
 use crate::binaries::find_rustdesk_binary;
 use crate::ports::{route_tier_from_mesh, STREAM_SLOTS};
-use crate::tunnel::HostViewerTcpTunnel;
+use crate::tunnel::{HostViewerTcpTunnel, HostViewerUdpTunnel};
 use crate::unlock::RemoteUnlockManager;
 
 const SIDECAR_PROTOCOL: u8 = 2;
@@ -87,6 +87,8 @@ enum SidecarEvent {
         port: u16,
         #[serde(default)]
         rustdesk_port: Option<u16>,
+        #[serde(default)]
+        rustdesk_udp_port: Option<u16>,
         protocol: u8,
         input: bool,
         hevc: bool,
@@ -154,6 +156,20 @@ struct SidecarTelemetry {
     audio: bool,
 }
 
+enum HostTunnel {
+    Tcp(HostViewerTcpTunnel),
+    Udp(HostViewerUdpTunnel),
+}
+
+impl HostTunnel {
+    async fn shutdown(self) {
+        match self {
+            Self::Tcp(t) => t.shutdown().await,
+            Self::Udp(u) => u.shutdown().await,
+        }
+    }
+}
+
 struct ActiveHostSession {
     session_id: String,
     virtual_port: u16,
@@ -163,7 +179,7 @@ struct ActiveHostSession {
     started_at_ms: u64,
     child: Child,
     stdin: Option<ChildStdin>,
-    tunnel: Option<HostViewerTcpTunnel>,
+    tunnel: Option<HostTunnel>,
     watcher: Option<JoinHandle<()>>,
     telemetry: Arc<RwLock<SidecarTelemetry>>,
     displays: Arc<RwLock<(u32, Vec<RemoteDesktopDisplayInfo>)>>,
@@ -171,7 +187,8 @@ struct ActiveHostSession {
 
 impl ActiveHostSession {
     async fn shutdown(mut self) {
-        // Closing stdin signals `openbitfun-rustdesk` to release held keys and exit cleanly.
+        // Closing stdin signals `openbitfun-rustdesk` to restore any changed display
+        // resolution, release held keys, and exit cleanly.
         drop(self.stdin.take());
         if let Some(tunnel) = self.tunnel.take() {
             tunnel.shutdown().await;
@@ -179,7 +196,7 @@ impl ActiveHostSession {
         if let Some(w) = self.watcher.take() {
             w.abort();
         }
-        let exited = tokio::time::timeout(Duration::from_millis(750), self.child.wait()).await;
+        let exited = tokio::time::timeout(Duration::from_millis(1500), self.child.wait()).await;
         if exited.is_err() {
             let _ = self.child.kill().await;
             let _ = self.child.wait().await;
@@ -359,7 +376,7 @@ impl RemoteDesktopHostManager {
                     mobile_clipboard_limits: None,
                     supports_virtual_display: false,
                     supports_privacy_screen: false,
-                    supports_link_udp: false,
+                    supports_link_udp: true,
                     displays: Vec::new(),
                     active_sessions,
                     engine: if p.engine.is_empty() {
@@ -504,6 +521,7 @@ impl RemoteDesktopHostManager {
                         SidecarEvent::Ready {
                             port,
                             rustdesk_port,
+                            rustdesk_udp_port,
                             protocol,
                             input,
                             hevc,
@@ -512,7 +530,14 @@ impl RemoteDesktopHostManager {
                             if protocol != SIDECAR_PROTOCOL {
                                 return Err("rustdesk_protocol_mismatch".to_string());
                             }
-                            return Ok((port, rustdesk_port, input, hevc, codecs));
+                            return Ok((
+                                port,
+                                rustdesk_port,
+                                rustdesk_udp_port,
+                                input,
+                                hevc,
+                                codecs,
+                            ));
                         }
                         SidecarEvent::Error { code } => return Err(code),
                         _ => {}
@@ -524,7 +549,14 @@ impl RemoteDesktopHostManager {
         .await
         .map_err(|_| "rustdesk_start_timeout".to_string());
 
-        let (primary_port, rustdesk_local_port, _input, hevc, wire_codecs) = match ready {
+        let (
+            primary_port,
+            _rustdesk_local_port,
+            rustdesk_udp_local_port,
+            _input,
+            hevc,
+            wire_codecs,
+        ) = match ready {
             Ok(Ok(v)) => v,
             Ok(Err(err)) | Err(err) => {
                 drop(stdin);
@@ -533,12 +565,12 @@ impl RemoteDesktopHostManager {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 let detail = format_stderr_tail(&stderr_tail);
                 log::error!(
-                    "openbitfun-rustdesk host ({}) failed before ready: err={} status={:?} stderr={}",
-                    bin.executable.display(),
-                    err,
-                    status.map(|s| s.to_string()),
-                    if detail.is_empty() { "<empty>" } else { &detail }
-                );
+                        "openbitfun-rustdesk host ({}) failed before ready: err={} status={:?} stderr={}",
+                        bin.executable.display(),
+                        err,
+                        status.map(|s| s.to_string()),
+                        if detail.is_empty() { "<empty>" } else { &detail }
+                    );
                 if detail.is_empty() {
                     return Err(err);
                 }
@@ -546,22 +578,48 @@ impl RemoteDesktopHostManager {
             }
         };
 
-        // Determine which local port to expose over OpenBitFun Link:
-        // - Mobile/Browser (`host_viewer: true`): expose the host-side Web Viewer (`primary_port`).
-        // - Desktop (`host_viewer: false`): expose the raw RustDesk server TCP port (`rustdesk_local_port`)
-        //   so the controller's local `openbitfun-rustdesk --viewer` speaks native RustDesk protocol end-to-end.
+        // Determine which local port and Link transport to expose:
+        // - Mobile/Browser (`host_viewer: true`): expose host-side Web Viewer HTTP+WS over Link TCP.
+        // - Desktop (`host_viewer: false`): expose RustDesk native KCP-over-UDP over Link UDP.
         let local_target_port = if request.host_viewer {
             primary_port
         } else {
-            rustdesk_local_port.unwrap_or(primary_port)
+            match rustdesk_udp_local_port {
+                Some(p) => p,
+                None => {
+                    drop(stdin);
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(
+                        "rustdesk_udp_unavailable: sidecar binary does not expose KCP UDP port; reinstall remote desktop runtime"
+                            .to_string(),
+                    );
+                }
+            }
         };
 
         let link = link_provider.and_then(|p| p.link());
         let (tunnel, exposed_port, route_tier) = if let Some(link) = link {
-            let tunnel =
+            let tunnel_res = if request.host_viewer {
                 HostViewerTcpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
                     .await
-                    .map_err(|e| format!("link_tunnel_failed: {e}"))?;
+                    .map(HostTunnel::Tcp)
+                    .map_err(|e| format!("link_tunnel_failed: {e}"))
+            } else {
+                HostViewerUdpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
+                    .await
+                    .map(HostTunnel::Udp)
+                    .map_err(|e| format!("link_udp_tunnel_failed: {e}"))
+            };
+            let tunnel = match tunnel_res {
+                Ok(t) => t,
+                Err(err) => {
+                    drop(stdin);
+                    let _ = child.kill().await;
+                    let _ = child.wait().await;
+                    return Err(err);
+                }
+            };
             let route = match request.controller_device_id.as_deref() {
                 Some(dev_id) => link.peer_route(dev_id),
                 None => None,
@@ -671,7 +729,7 @@ impl RemoteDesktopHostManager {
             mobile_clipboard_limits: None,
             supports_virtual_display: false,
             supports_privacy_screen: false,
-            supports_link_udp: false,
+            supports_link_udp: true,
             displays: Vec::new(),
             active_sessions: 1,
             engine: "rustdesk".to_string(),

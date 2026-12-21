@@ -26,7 +26,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::binaries::find_rustdesk_client;
-use crate::viewer_tunnel::ViewerTunnel;
+use crate::viewer_tunnel::{ViewerTunnel, ViewerUdpTunnel};
 
 /// Callback invoked when a native RustDesk viewer window exits on its own (e.g. user closed the OS window).
 /// Arguments: `(viewer_id, session_id, target_device_id)`.
@@ -147,7 +147,8 @@ impl RemoteDesktopViewerManager {
             })?;
 
             let (tunnel, local_rd_port) = if let Some(link) = link {
-                let t = ViewerTunnel::open(link, target_device_id.clone(), remote_rd_port).await?;
+                let t =
+                    ViewerUdpTunnel::open(link, target_device_id.clone(), remote_rd_port).await?;
                 let p = t.port();
                 (Some(t), p)
             } else {
@@ -155,13 +156,15 @@ impl RemoteDesktopViewerManager {
             };
 
             let title = resolve_window_title(target_device_name, locale, window_title);
+            let peer_key = stable_peer_key(&target_device_id);
             let mut cmd = create_tokio_command(&client_bin.executable);
             cmd.arg("--openbitfun-session")
                 .current_dir(&client_bin.work_dir)
                 .env("OPENBITFUN_RUSTDESK_SESSION", "1")
                 .env("OPENBITFUN_RUSTDESK_WATCH_STDIN", "1")
+                .env("OPENBITFUN_RUSTDESK_CONNECT", &peer_key)
                 .env(
-                    "OPENBITFUN_RUSTDESK_CONNECT",
+                    "OPENBITFUN_RUSTDESK_KCP_ADDR",
                     format!("127.0.0.1:{local_rd_port}"),
                 )
                 .env("OPENBITFUN_RUSTDESK_PASSWORD", rd_password)
@@ -365,6 +368,40 @@ impl RemoteDesktopViewerManager {
     }
 }
 
+/// Stable, deterministic `domain:port` peer identifier derived from `target_device_id`.
+///
+/// Must satisfy RustDesk's `is_direct_ip_access` (`is_domain_port_str`) check so:
+/// 1. The client treats our Link-encrypted KCP tunnel as direct access (no spurious
+///    "Insecure Connection" confirmation dialog).
+/// 2. The controlled host accepts `LoginRequest.username` without requiring a
+///    rendezvous-assigned numeric ID (avoiding `Offline` login rejection).
+/// 3. RustDesk's `PeerConfig` (which safely base64-encodes `:` in filenames on all OSes)
+///    persists per-device quality, FPS, codec, and view-style preferences across sessions.
+/// No DNS resolution occurs because `OPENBITFUN_RUSTDESK_KCP_ADDR` bypasses name lookup.
+fn stable_peer_key(target_device_id: &str) -> String {
+    let mut label: String = target_device_id
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .take(56)
+        .collect();
+    while label.ends_with('-') {
+        label.pop();
+    }
+    let label = label.trim_start_matches('-');
+    if label.is_empty() {
+        "local.obf.internal:21118".to_string()
+    } else {
+        format!("d-{label}.obf.internal:21118")
+    }
+}
+
 fn resolve_window_title(
     target_device_name: &str,
     locale: Option<&str>,
@@ -434,7 +471,58 @@ fn format_stderr_tail(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_window_title;
+    use super::{resolve_window_title, stable_peer_key};
+
+    #[test]
+    fn stable_peer_key_matches_rustdesk_direct_domain_port_contract() {
+        assert_eq!(
+            stable_peer_key("d532fc61a2f412546e6a70815fecb2ce"),
+            "d-d532fc61a2f412546e6a70815fecb2ce.obf.internal:21118"
+        );
+        assert_eq!(
+            stable_peer_key("dev_abc-123"),
+            "d-dev-abc-123.obf.internal:21118"
+        );
+        assert_eq!(
+            stable_peer_key("127.0.0.1:48011"),
+            "d-127-0-0-1-48011.obf.internal:21118"
+        );
+        assert_eq!(stable_peer_key("   "), "local.obf.internal:21118");
+        assert_eq!(stable_peer_key("___"), "local.obf.internal:21118");
+        assert_eq!(stable_peer_key("a"), "d-a.obf.internal:21118");
+
+        // Every generated key must be an RFC-1123 `<labels>.<alpha-tld>:<port>` string
+        // so RustDesk's `is_direct_ip_access` returns true on both client and host.
+        for sample in [
+            "d532fc61a2f412546e6a70815fecb2ce",
+            "dev_abc-123",
+            "127.0.0.1:48011",
+            "___",
+            "a",
+            &"x".repeat(80),
+        ] {
+            let key = stable_peer_key(sample);
+            let (host, port) = key.rsplit_once(':').expect("must include :port");
+            assert!(port.parse::<u16>().is_ok(), "invalid port in {key}");
+            let labels: Vec<&str> = host.split('.').collect();
+            assert!(labels.len() >= 2, "must have multiple labels: {key}");
+            for label in &labels {
+                assert!((1..=63).contains(&label.len()), "bad label len: {key}");
+                assert!(
+                    label
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+                    "invalid label char in {key}"
+                );
+                assert!(
+                    !label.starts_with('-') && !label.ends_with('-'),
+                    "leading/trailing hyphen in {key}"
+                );
+            }
+            let tld = labels.last().unwrap();
+            assert!(tld.len() >= 2 && tld.bytes().all(|b| b.is_ascii_lowercase()));
+        }
+    }
 
     #[test]
     fn resolve_window_title_prefers_explicit_and_falls_back_by_locale() {

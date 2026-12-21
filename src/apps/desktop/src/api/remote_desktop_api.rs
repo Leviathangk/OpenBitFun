@@ -161,9 +161,13 @@ pub async fn remote_desktop_open(
     request: RemoteDesktopOpenRequest,
 ) -> Result<RemoteDesktopOpenResponse, String> {
     let allowed = device::remote_control_allowed().unwrap_or(false);
+    let local_device_id = crate::mesh::global().and_then(|rt| rt.status().device_id);
+    let same_host = local_device_id.is_some()
+        && request.controller_device_id.as_deref() == local_device_id.as_deref();
     let provider = DesktopLinkProvider;
+    let link_provider: Option<&dyn LinkProvider> = if same_host { None } else { Some(&provider) };
     let res = host_manager()
-        .open_session(request, allowed, Some(&provider))
+        .open_session(request, allowed, link_provider)
         .await;
     if let Err(ref err) = res {
         log::warn!("remote_desktop_open failed: {err}");
