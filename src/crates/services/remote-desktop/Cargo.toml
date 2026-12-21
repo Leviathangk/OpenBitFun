@@ -41,7 +41,7 @@ host = [
     "windows/Win32_UI_Shell",
     "windows/Win32_UI_WindowsAndMessaging",
 ]
-# Desktop controller: tunnels Link TCP to host and supervises local `openbitfun-rustdesk --viewer`.
+# Desktop controller: tunnels Link TCP to host and supervises the native `openbitfun-rd` desktop client.
 viewer = ["desktop-process"]
 
 [[bin]]

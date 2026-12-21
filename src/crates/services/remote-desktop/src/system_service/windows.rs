@@ -404,20 +404,6 @@ pub(super) async fn unlock(
     }
 }
 
-pub async fn spawn_sunshine(
-    _executable: &Path,
-    _work_dir: &Path,
-    _conf_path: &Path,
-    _creds_user: &str,
-    _creds_pass: &str,
-) -> Result<u32, String> {
-    Err("windows_uses_user_session_sunshine".into())
-}
-
-pub async fn stop_sunshine() -> Result<(), String> {
-    Err("windows_uses_user_session_sunshine".into())
-}
-
 // ---------------------------------------------------------------------------
 // Service executable CLI (`--install`, `--service`, `--winlogon-worker`)
 // ---------------------------------------------------------------------------

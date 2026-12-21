@@ -1174,9 +1174,11 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       const openReq = (calls.find(c => c.command === "remote_desktop_local_viewer_open")?.args?.request ?? {}) as {
         theme?: string;
         locale?: string;
+        windowTitle?: string;
       };
       expect(["dark", "light"]).toContain(openReq.theme);
       expect(typeof openReq.locale === "string" && openReq.locale.length > 0).toBe(true);
+      expect(openReq.windowTitle).toContain("HP-PC");
       expect(remoteDesktopNativeSession()).toEqual({
         viewerId: "rdv-native-1",
         sessionId: "rd-native-1",

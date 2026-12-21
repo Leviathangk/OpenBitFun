@@ -611,6 +611,10 @@ pub struct RemoteDesktopLocalViewerOpenRequest {
     /// native RustDesk window. Older controllers omit this.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
+    /// Localized window title computed by the controller UI (e.g. `"Mini · 远程桌面"` /
+    /// `"Mini · Remote Desktop"`). Older controllers omit this and fall back to locale suffixing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_title: Option<String>,
 }
 
 /// Response from `remote_desktop_local_viewer_open`.
@@ -1013,6 +1017,7 @@ mod tests {
         assert_eq!(decoded.target_device_id, "dev-1");
         assert_eq!(decoded.theme, None);
         assert_eq!(decoded.locale, None);
+        assert_eq!(decoded.window_title, None);
 
         let modern = RemoteDesktopLocalViewerOpenRequest {
             target_device_id: "dev-2".to_string(),
@@ -1022,11 +1027,16 @@ mod tests {
             config: RemoteDesktopSessionConfig::default(),
             theme: Some("dark".to_string()),
             locale: Some("zh-CN".to_string()),
+            window_title: Some("Mini · 远程桌面".to_string()),
         };
         let wire = serde_json::to_string(&modern).unwrap();
         let round_tripped: RemoteDesktopLocalViewerOpenRequest =
             serde_json::from_str(&wire).unwrap();
         assert_eq!(round_tripped.theme.as_deref(), Some("dark"));
         assert_eq!(round_tripped.locale.as_deref(), Some("zh-CN"));
+        assert_eq!(
+            round_tripped.window_title.as_deref(),
+            Some("Mini · 远程桌面")
+        );
     }
 }

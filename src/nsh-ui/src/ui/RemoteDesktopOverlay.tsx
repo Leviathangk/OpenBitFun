@@ -58,7 +58,6 @@ import {
   remoteDesktopPlatform,
   remoteDesktopPreferredCodec,
   remoteDesktopReconnecting,
-  remoteDesktopResolution,
   remoteDesktopRouteTier,
   remoteDesktopSessionId,
   remoteDesktopShowStats,
@@ -72,7 +71,6 @@ import {
   setRemoteDesktopBitrateKbps,
   setRemoteDesktopCodec,
   setRemoteDesktopFps,
-  setRemoteDesktopResolution,
   setRemoteDesktopTouchMode,
   switchRemoteDesktopAccess,
   switchRemoteDesktopDisplay,
@@ -85,7 +83,6 @@ import {
   type RemoteDesktopCodecChoice,
   type RemoteDesktopFps,
   type RemoteDesktopHostSessionInfo,
-  type RemoteDesktopResolution,
   type RemoteDesktopRouteTier,
   type RemoteDesktopShortcutId,
   type RemoteDesktopTouchMode,
@@ -124,36 +121,6 @@ function routeTierTone(tier: RemoteDesktopRouteTier): "success" | "warning" | "n
   if (tier === "direct_lan" || tier === "direct_wan") return "success";
   if (tier === "relayed_server") return "warning";
   return "neutral";
-}
-
-function resolutionShortLabel(res: RemoteDesktopResolution): string {
-  switch (res) {
-    case "auto":
-      return tr("remoteDesktop.resolution.windowShort");
-    case "720p":
-      return "720p";
-    case "1080p":
-      return "1080p";
-    case "1440p":
-      return "2K";
-    case "4k":
-      return "4K";
-  }
-}
-
-function resolutionMenuLabel(res: RemoteDesktopResolution): string {
-  switch (res) {
-    case "auto":
-      return tr("remoteDesktop.resolution.windowShort");
-    case "720p":
-      return "720p (1280×720)";
-    case "1080p":
-      return "1080p (1920×1080)";
-    case "1440p":
-      return "2K (2560×1440)";
-    case "4k":
-      return "4K (3840×2160)";
-  }
 }
 
 function fpsMenuLabel(fps: RemoteDesktopFps): string {
@@ -202,7 +169,6 @@ function touchModeLabel(mode: RemoteDesktopTouchMode): string {
   }
 }
 
-const RESOLUTIONS: readonly RemoteDesktopResolution[] = ["auto", "720p", "1080p", "1440p", "4k"];
 const FPS_OPTIONS: readonly RemoteDesktopFps[] = [0, 15, 30, 60, 120];
 const BITRATE_OPTIONS: readonly RemoteDesktopBitrateKbps[] = [0, 2000, 4000, 8000, 15000, 30000];
 const RUSTDESK_TOUCH_MODES: readonly RemoteDesktopTouchMode[] = ["pointAndDrag", "mouseRelative"];
@@ -361,11 +327,9 @@ export function RemoteDesktopSurface(props: {
   };
 
   const displayTriggerLabel = () => {
-    const res = remoteDesktopResolution();
     const fps = remoteDesktopFps();
     const kbps = remoteDesktopBitrateKbps();
     const parts: string[] = [];
-    if (res !== "auto") parts.push(resolutionShortLabel(res));
     if (fps !== 0) parts.push(isMobileSurface() ? String(fps) : `${fps}fps`);
     if (!isMobileSurface() && kbps !== 0) parts.push(bitrateShortLabel(kbps));
     return parts.length > 0 ? parts.join(" · ") : tr("remoteDesktop.resolution.windowShort");
@@ -388,13 +352,6 @@ export function RemoteDesktopSurface(props: {
 
   const displayNativeMenuItems = (): MenuItem[] => [
     ...monitors(),
-    { label: tr("remoteDesktop.resolution"), disabled: true },
-    ...RESOLUTIONS.map((res) => ({
-      label: resolutionMenuLabel(res),
-      checked: remoteDesktopResolution() === res,
-      onSelect: () => setRemoteDesktopResolution(res),
-    })),
-    { type: "separator" },
     { label: tr("remoteDesktop.fps"), disabled: true },
     ...FPS_OPTIONS.map((fps) => ({
       label: fpsMenuLabel(fps),
@@ -418,17 +375,7 @@ export function RemoteDesktopSurface(props: {
 
   const displayDropdownItems = (): DropdownMenuItem[] => [
     ...monitors().map((item) => ({ ...item, active: item.checked })),
-    { id: "rd-hdr-res", label: tr("remoteDesktop.resolution"), header: true },
-    ...RESOLUTIONS.map((res) => ({
-      id: `rd-res-${res}`,
-      label: resolutionMenuLabel(res),
-      active: remoteDesktopResolution() === res,
-      onSelect: () => {
-        displayMenuOpen.set(false);
-        setRemoteDesktopResolution(res);
-      },
-    })),
-    { id: "rd-hdr-fps", label: tr("remoteDesktop.fps"), header: true, separator: true },
+    { id: "rd-hdr-fps", label: tr("remoteDesktop.fps"), header: true, separator: monitors().length > 0 },
     ...FPS_OPTIONS.map((fps) => ({
       id: `rd-fps-${fps}`,
       label: fpsMenuLabel(fps),

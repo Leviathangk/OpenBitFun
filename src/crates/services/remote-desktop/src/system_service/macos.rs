@@ -6,7 +6,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -209,21 +209,6 @@ pub(super) async fn unlock(
             "unlock_still_locked: macOS system service unlock failed".to_string()
         }))
     }
-}
-
-pub async fn spawn_sunshine(
-    _executable: &Path,
-    _work_dir: &Path,
-    _conf_path: &Path,
-    _creds_user: &str,
-    _creds_pass: &str,
-) -> Result<u32, String> {
-    // On macOS, ScreenCaptureKit requires the active GUI Aqua user session (where OpenBitFun runs).
-    Err("macos_uses_user_session_sunshine".to_string())
-}
-
-pub async fn stop_sunshine() -> Result<(), String> {
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

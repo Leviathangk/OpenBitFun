@@ -1,9 +1,9 @@
 // Display state for RustDesk Remote Desktop over OpenBitFun Link.
 //
-// Desktop controllers launch the native RustDesk Flutter Desktop Client window
-// directly over a Link TCP tunnel (`nativeWindow: true`, zero WebView, zero
-// custom desktop toolbar or JS rendering). If the native Flutter client is not
-// staged locally, desktop falls back to `openbitfun-rustdesk --viewer`.
+// Desktop controllers launch the native `openbitfun-rd` Flutter Desktop Client
+// window directly over a Link TCP tunnel (`nativeWindow: true`, zero WebView,
+// zero custom desktop toolbar or JS rendering). If the native client is not
+// staged locally, desktop falls back to the host's in-process Web Viewer.
 // Mobile controllers connect over a Link TCP tunnel to the host's in-process
 // RustDesk Web Viewer (virtual mouse/keyboard, FileManager drawer, and mobile
 // clipboard relay). The backend owns session authority, permissions, and unlock.
@@ -388,7 +388,7 @@ function startStatsPolling(deviceId: string, sessionId: string): void {
 }
 
 // Mobile WebView clipboard relay: desktop controllers use native RustDesk OS-to-OS clipboard
-// directly inside `openbitfun-rustdesk --viewer`, whereas mobile phones relay text through the
+// directly inside `openbitfun-rd`, whereas mobile phones relay text through the
 // host Web Viewer's `clipboard` / `clipboardSet` WebSocket messages.
 function stopMobileClipboardRelay(): void {
   if (mobileClipboardTimer !== null) {
@@ -1064,8 +1064,8 @@ export async function openRemoteDesktop(
       return;
     }
 
-    // Native Desktop controller path: backend spawns either the native RustDesk Flutter
-    // desktop window directly (`nativeWindow: true`) or the fallback loopback viewer over Link TCP.
+    // Native Desktop controller path: backend spawns either the native `openbitfun-rd` Flutter
+    // desktop window directly (`nativeWindow: true`) or the host Web Viewer over Link TCP.
     const res = await invokeLocalViewer<LocalViewerOpenResponse>(connection, "remote_desktop_local_viewer_open", {
       targetDeviceId: deviceId,
       targetDeviceName: deviceName,
@@ -1073,6 +1073,7 @@ export async function openRemoteDesktop(
       config: defaultSessionConfig(),
       theme: resolvedScheme(),
       locale: currentLocale(),
+      windowTitle: formatWindowTitle(deviceName),
     });
     if (desktopOpeningDeviceId === deviceId) desktopOpeningDeviceId = null;
     if (seq !== openSeq || connection !== backendConnection() || port !== controllerPort()) {
