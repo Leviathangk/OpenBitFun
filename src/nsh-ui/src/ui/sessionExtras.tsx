@@ -17,6 +17,8 @@ import {
   type ViewRef,
   type WebViewRef,
 } from "nsh";
+import { acpClientLabelOnDevice } from "../agentModeStore";
+import { stopDialogTurn } from "../api";
 import {
   backgroundCommandsTarget,
   backgroundInputDraft,
@@ -39,7 +41,7 @@ import {
   sideQuestionOpen,
   subscribeSideQuestionEvents,
 } from "../btwStore";
-import { formatCount, formatPlural, formatTokens, type ToolCallView } from "../format";
+import { formatCount, formatPlural, formatTokens, toolCallOf, type ToolCallView } from "../format";
 import {
   clearSessionGoal,
   goalBusy,
@@ -77,13 +79,21 @@ import {
   openMcpPromptForm,
   type McpPromptEntry,
 } from "../mcpPromptsStore";
+import { secondaryTurns } from "../splitSessionStore";
 import {
   activeSessionDevice,
   activeSessionId,
   activeWorkspaceId,
   activeWorkspaceRoot,
   composerText,
+  deviceIdOfKey,
+  secondarySessionKey,
+  sessionIdOfKey,
+  sessionKey,
+  sessionTurns,
 } from "../state";
+import { resolveAcpSubagent, resolveSubagentName, subagentArguments } from "../subagentIdentity";
+import { confirmSubagentEnd, runningSubagents } from "../subagentLinkStore";
 import {
   compactLayout,
   fontMono,
@@ -565,6 +575,30 @@ export { openSideQuestion, sideQuestionOpen };
 // ── Background commands ───────────────────────────────────────────────────────
 
 const backgroundListOpen = signal(false);
+const stopping = signal<Record<string, string>>({});
+
+type BackgroundSubagent = ReturnType<typeof runningSubagents>[number];
+
+async function stopSubagent({ key, turnId, workspace }: BackgroundSubagent) {
+  if (stopping()[key] === turnId) return;
+  const device = deviceIdOfKey(key);
+  stopping.update(current => ({ ...current, [key]: turnId }));
+  try {
+    await stopDialogTurn(sessionIdOfKey(key), turnId, device ? { target: device } : undefined);
+    if (workspace && !await confirmSubagentEnd(key, turnId, workspace)) {
+      pushToast(tr("subagent.stopUnconfirmed"), "warning");
+    }
+  } catch (error) {
+    pushToast(errorText(error), "error");
+  } finally {
+    stopping.update(current => {
+      if (current[key] !== turnId) return current;
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+  }
+}
 
 const BACKGROUND_STATUS_KEYS: Record<string, MessageKey> = {
   running: "background.status.running",
@@ -592,13 +626,14 @@ export function BackgroundCommandsButton(props: {
     const id = activeSessionId();
     return id ? { sessionId: id, deviceId: activeSessionDevice() } : null;
   };
-  const running = computed(() => runningBackgroundCommandsFor(resolveTarget()).length);
+  const subagents = computed(() => runningSubagents(resolveTarget()));
+  const running = computed(() => runningBackgroundCommandsFor(resolveTarget()).length + subagents().length);
   const description = () => formatPlural(running(), "background.runningOne", "background.runningOther");
   return (
     <If when={Boolean(resolveTarget()?.sessionId) && running() > 0}>
       <Button
         testID="background-commands-button"
-        leadingIcon="terminal"
+        leadingIcon={subagents().length ? "agent" : "terminal"}
         label={formatCount(running())}
         tooltip={description()}
         accessibilityLabel={description()}
@@ -668,6 +703,27 @@ function BackgroundCommandsDialog(): JSX.Element {
   const running = () => viewing()?.status === "running";
   const currentTarget = () => backgroundCommandsTarget();
   const runningList = computed(() => runningBackgroundCommandsFor(currentTarget()));
+  const subagents = computed(() => {
+    const target = currentTarget();
+    const tasks = runningSubagents(target);
+    if (!target || !tasks.length) return [];
+    // Saved lineage may point to a follow-up. Match the launch card in this pane's loaded turns.
+    const turns = sessionKey(target.sessionId, target.deviceId) === secondarySessionKey() ? secondaryTurns() : sessionTurns();
+    const launches = new Map<string, string>();
+    for (const turn of turns) {
+      for (const item of turn.items) {
+        if (item.kind !== "tool" || !item.tool.subagentSessionId || subagentArguments(toolCallOf(item.tool)).isFollowup) continue;
+        launches.set(item.tool.subagentSessionId, item.tool.id);
+      }
+    }
+    return tasks.map(task => {
+      const acp = resolveAcpSubagent(task.agentType, task.entry?.subagentType, task.entry?.agentType);
+      const name = acp
+        ? acp.name || acpClientLabelOnDevice(acp.clientId, target.deviceId)
+        : resolveSubagentName(launches.get(sessionIdOfKey(task.key)) || task.launchId);
+      return { ...task, name };
+    });
+  });
   return (
     <ModalDialog
       open={backgroundListOpen()}
@@ -717,7 +773,28 @@ function BackgroundCommandsDialog(): JSX.Element {
         when={viewing()}
         else={
           <View style={{ gap: space.hair }}>
-            <If when={runningList().length === 0}>
+            <If when={subagents().length > 1}>
+              <View style={{ alignItems: "flex-end" }}>
+                <Button label={tr("subagent.stopAll")} variant="secondary" size="sm"
+                  onPress={() => subagents().forEach(task => void stopSubagent(task))} />
+              </View>
+            </If>
+            <Each of={subagents()} key={task => task.key}>
+              {task => (
+                <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: layout.touchTarget }}>
+                  <Icon name="agent" />
+                  <Text style={{ ...textStyle("body", { color: palette().text }), flex: 1 }}>
+                    {task().name}
+                  </Text>
+                  <Button label={tr("common.stop")} variant="secondary" size="sm"
+                    testID={`stop-subagent-${sessionIdOfKey(task().key)}`}
+                    accessibilityLabel={`${tr("common.stop")} ${task().name}`}
+                    loading={stopping()[task().key] === task().turnId}
+                    onPress={() => void stopSubagent(task())} />
+                </View>
+              )}
+            </Each>
+            <If when={!subagents().length && !runningList().length}>
               <Text style={textStyle("body", { color: palette().textSecondary })}>{tr("background.none")}</Text>
             </If>
             <Each of={runningList()} key={command => `${command.remote}:${command.execSessionId}`}>

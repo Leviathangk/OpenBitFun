@@ -5611,6 +5611,8 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "subagentIdentity.names.moonBunny": "兔兔",
   "subagent.status.incubating": "孵化中",
   "subagent.status.running": "執行中",
+  "subagent.stopAll": "停止全部子任務",
+  "subagent.stopUnconfirmed": "尚未確認子任務已停止，可以重試。",
   "subagent.status.waiting": "需確認",
   "subagent.status.completed": "已完成",
   "subagent.status.failed": "失敗",
