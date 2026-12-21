@@ -8,9 +8,10 @@ use windows::core::{BOOL, PWSTR};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Security::{CheckTokenMembership, IsValidSid, PSID, SECURITY_MAX_SID_SIZE};
 use windows::Win32::System::RemoteDesktop::{
-    WTSActive, WTSFreeMemory, WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW,
-    WTSSessionInfoEx, WTSINFOEXW, WTSINFOEX_LEVEL1_W, WTS_CURRENT_SESSION, WTS_SESSIONSTATE_LOCK,
-    WTS_SESSIONSTATE_UNLOCK,
+    WTSActive, WTSDisconnected, WTSEnumerateProcessesW, WTSFreeMemory,
+    WTSGetActiveConsoleSessionId, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+    WTSINFOEX_LEVEL1_W, WTS_CURRENT_SESSION, WTS_PROCESS_INFOW, WTS_SESSIONSTATE_LOCK,
+    WTS_SESSIONSTATE_UNKNOWN, WTS_SESSIONSTATE_UNLOCK,
 };
 use windows::Win32::System::Shutdown::LockWorkStation;
 use windows::Win32::System::StationsAndDesktops::{
@@ -78,21 +79,111 @@ fn default_desktop() -> bool {
     }
 }
 
+fn session_lock_ui_state(session_id: u32) -> (bool, bool) {
+    // SAFETY: WTSEnumerateProcessesW allocates a contiguous array of `count`
+    // WTS_PROCESS_INFOW records owned by WTSFreeMemory. Each pProcessName is a
+    // NUL-terminated UTF-16 string within that allocation.
+    unsafe {
+        let mut ptr: *mut WTS_PROCESS_INFOW = std::ptr::null_mut();
+        let mut count = 0u32;
+        if WTSEnumerateProcessesW(None, 0, 1, &mut ptr, &mut count).is_err() || ptr.is_null() {
+            return (false, false);
+        }
+        let mut has_logon_ui = false;
+        let mut has_consent = false;
+        let entries = std::slice::from_raw_parts(ptr, count as usize);
+        for proc in entries {
+            if proc.SessionId != session_id || proc.pProcessName.is_null() {
+                continue;
+            }
+            let Ok(proc_name) = proc.pProcessName.to_string() else {
+                continue;
+            };
+            if proc_name.eq_ignore_ascii_case("LogonUI.exe") {
+                has_logon_ui = true;
+            } else if proc_name.eq_ignore_ascii_case("consent.exe") {
+                has_consent = true;
+            }
+        }
+        WTSFreeMemory(ptr.cast::<c_void>());
+        (has_logon_ui, has_consent)
+    }
+}
+
+fn logon_ui_without_uac(session_id: u32) -> bool {
+    let (logon_ui, consent) = session_lock_ui_state(session_id);
+    logon_ui && !consent
+}
+
+fn console_owned_by_other_user(
+    session_user: &str,
+    session_id: u32,
+    console: u32,
+    console_info: Option<&WTSINFOEX_LEVEL1_W>,
+) -> bool {
+    if console == u32::MAX {
+        return true;
+    }
+    if console == session_id {
+        return false;
+    }
+    let Some(info) = console_info else {
+        return true;
+    };
+    let console_user = name(&info.UserName);
+    !console_user.is_empty() && !console_user.eq_ignore_ascii_case(session_user)
+}
+
+fn classify_detailed(
+    s: &WTSINFOEX_LEVEL1_W,
+    console: u32,
+    console_info: Option<&WTSINFOEX_LEVEL1_W>,
+    interactive: impl FnOnce() -> bool,
+    logon_ui_locked: impl FnOnce() -> bool,
+) -> ScreenState {
+    if s.SessionId == 0 || s.UserName[0] == 0 {
+        return ScreenState::Unavailable;
+    }
+    // A disconnected interactive session (e.g. after closing Windows RDP / Windows App)
+    // can be reattached and unlocked on the physical console only when no other account
+    // is signed in on that console.
+    if s.SessionState == WTSDisconnected {
+        let user = name(&s.UserName);
+        return if !console_owned_by_other_user(&user, s.SessionId, console, console_info) {
+            ScreenState::Locked
+        } else {
+            ScreenState::Unavailable
+        };
+    }
+    if s.SessionState != WTSActive {
+        return ScreenState::Unavailable;
+    }
+    let on_console = s.SessionId == console && console != u32::MAX;
+    match s.SessionFlags as u32 {
+        WTS_SESSIONSTATE_LOCK if on_console => ScreenState::Locked,
+        WTS_SESSIONSTATE_UNLOCK | WTS_SESSIONSTATE_UNKNOWN => {
+            if interactive() {
+                ScreenState::Available
+            } else if on_console && logon_ui_locked() {
+                // Windows 10/11 can report WTS_SESSIONSTATE_UNKNOWN (-1) or a stale
+                // UNLOCK flag while WinSta0\Winlogon + LogonUI.exe holds the console.
+                // `logon_ui_locked` explicitly excludes UAC (`consent.exe`).
+                ScreenState::Locked
+            } else {
+                ScreenState::Unavailable
+            }
+        }
+        _ => ScreenState::Unavailable,
+    }
+}
+
+#[cfg(test)]
 fn classify(
     s: &WTSINFOEX_LEVEL1_W,
     console: u32,
     interactive: impl FnOnce() -> bool,
 ) -> ScreenState {
-    if s.SessionState != WTSActive || s.SessionId == 0 || s.UserName[0] == 0 {
-        return ScreenState::Unavailable;
-    }
-    match s.SessionFlags as u32 {
-        WTS_SESSIONSTATE_LOCK if s.SessionId == console && console != u32::MAX => {
-            ScreenState::Locked
-        }
-        WTS_SESSIONSTATE_UNLOCK if interactive() => ScreenState::Available,
-        _ => ScreenState::Unavailable,
-    }
+    classify_detailed(s, console, None, interactive, || false)
 }
 
 /// UAC and access-denied on the input desktop do not establish a session lock.
@@ -100,31 +191,138 @@ fn classify(
 /// cannot authorize a request for a different physical console.
 pub(super) fn screen_state() -> ScreenState {
     let Some(info) = session_info(WTS_CURRENT_SESSION) else {
+        log::warn!("Windows interactive session unavailable: WTSSessionInfoEx query returned none");
         return ScreenState::Unavailable;
     };
-    classify(
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let console_info =
+        (info.SessionState == WTSDisconnected && console != u32::MAX && console != info.SessionId)
+            .then(|| session_info(console))
+            .flatten();
+    let mut default_desk: Option<bool> = None;
+    let mut ui_state: Option<(bool, bool)> = None;
+    let state = classify_detailed(
         &info,
-        unsafe { WTSGetActiveConsoleSessionId() },
-        default_desktop,
-    )
+        console,
+        console_info.as_ref(),
+        || {
+            let v = default_desktop();
+            default_desk = Some(v);
+            v
+        },
+        || {
+            let s = session_lock_ui_state(info.SessionId);
+            ui_state = Some(s);
+            s.0 && !s.1
+        },
+    );
+    if state == ScreenState::Unavailable {
+        let other_user = info.SessionState == WTSDisconnected
+            && console_owned_by_other_user(
+                &name(&info.UserName),
+                info.SessionId,
+                console,
+                console_info.as_ref(),
+            );
+        log::warn!(
+            "Windows interactive session unavailable: session_id={} console_id={} state={} flags={:#x} default_desktop={:?} logon_ui={:?} uac={:?} console_other_user={}",
+            info.SessionId,
+            console,
+            info.SessionState.0,
+            info.SessionFlags as u32,
+            default_desk,
+            ui_state.map(|s| s.0),
+            ui_state.map(|s| s.1),
+            other_user,
+        );
+    }
+    state
 }
 
 pub(crate) fn locked_console_for(id: u32, username: &str) -> bool {
     let console = unsafe { WTSGetActiveConsoleSessionId() };
-    if id != console || id == 0 || id == u32::MAX || username.is_empty() {
+    if id == 0 || id == u32::MAX || console == u32::MAX || username.is_empty() {
         return false;
     }
     session_info(id).is_some_and(|s| {
-        s.SessionId == id
-            && classify(&s, console, || false) == ScreenState::Locked
-            && username.eq_ignore_ascii_case(&name(&s.UserName))
+        if s.SessionId != id || !username.eq_ignore_ascii_case(&name(&s.UserName)) {
+            return false;
+        }
+        let console_info = (s.SessionState == WTSDisconnected && console != id)
+            .then(|| session_info(console))
+            .flatten();
+        classify_detailed(
+            &s,
+            console,
+            console_info.as_ref(),
+            || false,
+            || logon_ui_without_uac(s.SessionId),
+        ) == ScreenState::Locked
     })
 }
 
 pub(crate) fn current_console_locked() -> bool {
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
     session_info(WTS_CURRENT_SESSION).is_some_and(|s| {
-        classify(&s, unsafe { WTSGetActiveConsoleSessionId() }, || false) == ScreenState::Locked
+        let console_info =
+            (s.SessionState == WTSDisconnected && console != u32::MAX && console != s.SessionId)
+                .then(|| session_info(console))
+                .flatten();
+        classify_detailed(
+            &s,
+            console,
+            console_info.as_ref(),
+            || false,
+            || logon_ui_without_uac(s.SessionId),
+        ) == ScreenState::Locked
     })
+}
+
+pub(crate) fn session_is_disconnected(id: u32) -> bool {
+    session_info(id).is_some_and(|s| s.SessionState == WTSDisconnected)
+}
+
+pub(crate) fn current_session_is_disconnected() -> bool {
+    session_is_disconnected(WTS_CURRENT_SESSION)
+}
+
+/// Verifies inside `--winlogon-worker` (running on the active console's `WinSta0\Winlogon`)
+/// that `target_id` is still an eligible locked/disconnected session on this exact console.
+pub(crate) fn target_session_locked_on_current_console(target_id: u32) -> bool {
+    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    if target_id == 0 || console == u32::MAX {
+        return false;
+    }
+    let Some(my_session) = session_info(WTS_CURRENT_SESSION) else {
+        return false;
+    };
+    if my_session.SessionId != console {
+        return false;
+    }
+    let Some(target) = session_info(target_id) else {
+        return false;
+    };
+    if target.SessionId != target_id || target.UserName[0] == 0 {
+        return false;
+    }
+    if target_id == console {
+        classify_detailed(
+            &target,
+            console,
+            None,
+            || false,
+            || logon_ui_without_uac(console),
+        ) == ScreenState::Locked
+    } else {
+        target.SessionState == WTSDisconnected
+            && !console_owned_by_other_user(
+                &name(&target.UserName),
+                target_id,
+                console,
+                Some(&my_session),
+            )
+            && logon_ui_without_uac(console)
+    }
 }
 
 // WTS_CURRENT_SESSION also works for a process launched as a different user
@@ -173,10 +371,15 @@ fn lock_target(
 ) -> Option<(ConsoleLogin, ScreenState)> {
     // In particular an RDP client may be allowed to capture its own session
     // while having no authority over the physical console.
-    if s.SessionId != console || console == u32::MAX || s.LogonTime <= 0 || !owns_station() {
+    if s.SessionState != WTSActive
+        || s.SessionId != console
+        || console == u32::MAX
+        || s.LogonTime <= 0
+        || !owns_station()
+    {
         return None;
     }
-    let state = classify(s, console, interactive);
+    let state = classify_detailed(s, console, None, interactive, || false);
     (state != ScreenState::Unavailable).then_some((
         ConsoleLogin {
             session_id: console,
@@ -357,6 +560,71 @@ mod tests {
         assert_eq!(classify(&s, 2, || true), ScreenState::Unavailable);
         s.UserName[0] = 65;
         s.SessionState = windows::Win32::System::RemoteDesktop::WTSDisconnected;
-        assert_eq!(classify(&s, 2, || true), ScreenState::Unavailable);
+        // Without console occupancy info (unknown console owner), disconnected fails closed.
+        assert_eq!(classify(&s, 1, || true), ScreenState::Unavailable);
+        // Same-session disconnected console is safely unlockable.
+        assert_eq!(classify(&s, 2, || true), ScreenState::Locked);
+    }
+
+    #[test]
+    fn unknown_flag_logon_ui_and_disconnected_rdp_sessions_classify_safely() {
+        let mut s = WTSINFOEX_LEVEL1_W {
+            SessionId: 1,
+            SessionState: WTSActive,
+            SessionFlags: WTS_SESSIONSTATE_UNKNOWN as i32,
+            ..Default::default()
+        };
+        s.UserName[0] = b'a' as u16;
+        // WTS_SESSIONSTATE_UNKNOWN on an unlocked desktop is Available.
+        assert_eq!(
+            classify_detailed(&s, 1, None, || true, || false),
+            ScreenState::Available
+        );
+        // WTS_SESSIONSTATE_UNKNOWN on a locked console with LogonUI (no UAC) is Locked.
+        assert_eq!(
+            classify_detailed(&s, 1, None, || false, || true),
+            ScreenState::Locked
+        );
+        // WTS_SESSIONSTATE_UNKNOWN with UAC / unknown desktop (no LogonUI) stays Unavailable.
+        assert_eq!(
+            classify_detailed(&s, 1, None, || false, || false),
+            ScreenState::Unavailable
+        );
+        // Stale UNLOCK flag with LogonUI (no UAC) on the active console is Locked.
+        s.SessionFlags = WTS_SESSIONSTATE_UNLOCK as i32;
+        assert_eq!(
+            classify_detailed(&s, 1, None, || false, || true),
+            ScreenState::Locked
+        );
+        // Stale UNLOCK flag with UAC (`logon_ui_locked == false`) stays Unavailable.
+        assert_eq!(
+            classify_detailed(&s, 1, None, || false, || false),
+            ScreenState::Unavailable
+        );
+
+        // Disconnected RDP session (session 1) with an empty pre-login console (session 2).
+        s.SessionState = WTSDisconnected;
+        let empty_console = WTSINFOEX_LEVEL1_W {
+            SessionId: 2,
+            SessionState: WTSActive,
+            ..Default::default()
+        };
+        assert_eq!(
+            classify_detailed(&s, 2, Some(&empty_console), || false, || false),
+            ScreenState::Locked
+        );
+        // Disconnected session must NEVER hijack a console owned by another user.
+        let mut other_console = empty_console;
+        other_console.UserName[0] = b'b' as u16;
+        assert_eq!(
+            classify_detailed(&s, 2, Some(&other_console), || false, || false),
+            ScreenState::Unavailable
+        );
+        // Same user on console is allowed.
+        other_console.UserName[0] = b'A' as u16;
+        assert_eq!(
+            classify_detailed(&s, 2, Some(&other_console), || false, || false),
+            ScreenState::Locked
+        );
     }
 }

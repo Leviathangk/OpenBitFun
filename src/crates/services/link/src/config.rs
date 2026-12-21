@@ -168,6 +168,10 @@ impl DeviceNodeConfig {
         flags.insert("multi_thread".into(), Value::Boolean(false));
         flags.insert("enable_ipv6".into(), Value::Boolean(true));
         flags.insert("accept_dns".into(), Value::Boolean(false));
+        // Zero-delay sliding-window Reed-Solomon FEC on UDP peer connections only
+        // (negotiated via `udp-fec-v1`; LAN TCP and WSS relays are unaffected).
+        // Prevents 1-3% WAN UDP loss from triggering smoltcp's 1 s minimum RTO stalls.
+        flags.insert("enable_udp_fec".into(), Value::Boolean(true));
         if self.disable_p2p {
             flags.insert("disable_p2p".into(), Value::Boolean(true));
         }
@@ -298,6 +302,7 @@ mod tests {
         let parsed: Table = toml::from_str(&text).unwrap();
         assert_eq!(parsed["flags"]["no_tun"].as_bool(), Some(true));
         assert_eq!(parsed["flags"]["enable_ipv6"].as_bool(), Some(true));
+        assert_eq!(parsed["flags"]["enable_udp_fec"].as_bool(), Some(true));
         assert_eq!(
             parsed["network_identity"]["network_secret"].as_str(),
             Some("a\"b\\c-secret-0123456789")

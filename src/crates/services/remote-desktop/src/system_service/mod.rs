@@ -104,6 +104,7 @@ pub struct ServiceResponse {
     pub agent_connected: bool,
     pub accessibility_trusted: bool,
     pub session_bound_unlock: bool,
+    pub disconnected_session_unlock: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
