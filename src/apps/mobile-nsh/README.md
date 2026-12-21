@@ -128,10 +128,9 @@ In **Controls & shortcuts**, choose a touch mode.
 - Use **Send shortcut** for combinations the phone reserves. The copy and
   paste buttons follow the host's shortcuts.
 
-Choose **View desktop only** in the device menu to watch without first
-requesting control. If the remote computer denies keyboard or mouse access,
-choose **View only** on the error screen. Older computers that cannot enforce
-view-only access require an update.
+If the remote computer denies keyboard or mouse access, choose **View only** on
+the error screen. Older computers that cannot enforce view-only access require
+an update.
 
 **View only** in **Controls & shortcuts** reconnects without keyboard, mouse,
 unlock, clipboard sync or file transfer. The toolbar shows **View only**. You can still toggle the

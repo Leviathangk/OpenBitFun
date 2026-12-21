@@ -109,12 +109,12 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     expect(sshIdx).toBeGreaterThanOrEqual(0);
     expect(rdIdx).toBe(sshIdx + 1);
     expect(items[rdIdx]?.disabled).toBe(false);
-    expect(items[rdIdx + 1]?.id).toBe("device-view-desktop-dev-remote-1");
+    expect(items.some(item => item.id === "device-view-desktop-dev-remote-1")).toBe(false);
 
     const localItems = deviceMenuItems(mockNode({ deviceId: "dev-local", isClient: true }));
     const localRd = localItems.find(item => item.id === "device-remote-desktop-dev-local");
     expect(localRd?.disabled).toBe(true);
-    expect(localItems.find(item => item.id === "device-view-desktop-dev-local")?.disabled).toBe(true);
+    expect(localItems.some(item => item.id === "device-view-desktop-dev-local")).toBe(false);
   });
 
   test("opens and closes a local loopback RustDesk viewer bridge on native desktop", async () => {
@@ -552,7 +552,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     installBackendConnection(local);
     installControllerPort(null);
     const stale = deviceMenuItems(mockNode()).filter(item => item.id.includes("-desktop-"));
-    expect(stale.length).toBe(2);
+    expect(stale.length).toBe(1);
     const noTunnel = { ...mobileTestPort(), remoteDesktopTunnel: undefined };
     try {
       for (const [kind, port] of [

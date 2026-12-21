@@ -31,7 +31,7 @@ use windows::Win32::Security::{
     TokenElevation, TokenPrimary, TokenSessionId, TokenStatistics, PSECURITY_DESCRIPTOR,
     SECURITY_ATTRIBUTES, TOKEN_ALL_ACCESS, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_STATISTICS,
 };
-use windows::Win32::Storage::FileSystem::WriteFile;
+use windows::Win32::Storage::FileSystem::{MoveFileExW, WriteFile, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::{
     CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
@@ -55,7 +55,8 @@ use windows::Win32::System::Services::{
 };
 use windows::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
-    WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+    TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
     STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -79,6 +80,7 @@ const SERVICE_PIPE_SDDL: &str = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 
 static SERVICE_STATUS_HANDLE_RAW: AtomicIsize = AtomicIsize::new(0);
 static SERVICE_STOP_NOTIFY: OnceLock<Arc<Notify>> = OnceLock::new();
+static WINDOWS_INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn installed_service_dir() -> PathBuf {
     let base = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
@@ -214,6 +216,7 @@ pub async fn ping_service() -> Result<ServiceResponse, String> {
 }
 
 pub async fn ensure_installed(_username: &str) -> Result<(), String> {
+    let _install_guard = WINDOWS_INSTALL_LOCK.lock().await;
     if ping_service().await.is_ok_and(|r| r.supports_unlock()) {
         return Ok(());
     }
@@ -483,35 +486,25 @@ fn install_windows_service() -> Result<(), String> {
         ));
     }
 
-    // Stop any running instance of the service so Windows releases the file lock before copy.
+    // Stop any running instance of the service AND wait for its OS process to exit so Windows
+    // releases the executable image mapping before replacement.
     stop_existing_service_if_running();
 
-    if current_exe != target_exe {
-        std::fs::copy(&current_exe, &target_exe).map_err(|e| {
-            format!(
-                "failed to copy service binary to {}: {e}",
-                target_exe.display()
-            )
-        })?;
-    }
-
-    let mut icacls_exe = create_command("icacls.exe");
-    icacls_exe.args([
-        target_exe.to_string_lossy().as_ref(),
-        "/inheritance:r",
-        "/grant:r",
-        "*S-1-5-18:F",
-        "*S-1-5-32-544:F",
-        "*S-1-5-32-545:RX",
-    ]);
-    let exe_acl = icacls_exe
-        .output()
-        .map_err(|e| format!("icacls failed on service executable: {e}"))?;
-    if !exe_acl.status.success() {
-        return Err(format!(
-            "icacls failed on service executable (status {})",
-            exe_acl.status
-        ));
+    if super::same_executable_path(&current_exe, &target_exe) {
+        apply_service_exe_acl(&target_exe)?;
+    } else {
+        super::replace_service_binary_staged(
+            &current_exe,
+            &target_exe,
+            SERVICE_BINARY_BASENAME,
+            20,
+            Duration::from_millis(150),
+            apply_service_exe_acl,
+            |from, to| std::fs::rename(from, to),
+            schedule_delete_on_reboot,
+        )?;
+        // Re-apply explicit ACL on the final target path to ensure consistent ownership/ACEs.
+        apply_service_exe_acl(&target_exe)?;
     }
 
     // Register or update the LocalSystem Windows Service and start it immediately.
@@ -627,30 +620,114 @@ fn install_windows_service() -> Result<(), String> {
     Ok(())
 }
 
+fn apply_service_exe_acl(path: &Path) -> Result<(), String> {
+    let mut icacls_exe = create_command("icacls.exe");
+    icacls_exe.args([
+        path.to_string_lossy().as_ref(),
+        "/inheritance:r",
+        "/grant:r",
+        "*S-1-5-18:F",
+        "*S-1-5-32-544:F",
+        "*S-1-5-32-545:RX",
+    ]);
+    let exe_acl = icacls_exe
+        .output()
+        .map_err(|e| format!("icacls failed on service executable: {e}"))?;
+    if !exe_acl.status.success() {
+        return Err(format!(
+            "icacls failed on service executable (status {})",
+            exe_acl.status
+        ));
+    }
+    Ok(())
+}
+
+fn schedule_delete_on_reboot(path: &Path) {
+    let wide = HSTRING::from(path.as_os_str());
+    unsafe {
+        let _ = MoveFileExW(
+            PCWSTR(wide.as_ptr()),
+            PCWSTR::null(),
+            MOVEFILE_DELAY_UNTIL_REBOOT,
+        );
+    }
+}
+
+fn query_service_status_process(
+    svc: windows::Win32::System::Services::SC_HANDLE,
+) -> Option<SERVICE_STATUS_PROCESS> {
+    let mut status = SERVICE_STATUS_PROCESS::default();
+    let mut needed = 0u32;
+    unsafe {
+        let output = std::slice::from_raw_parts_mut(
+            std::ptr::from_mut(&mut status).cast::<u8>(),
+            std::mem::size_of::<SERVICE_STATUS_PROCESS>(),
+        );
+        QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, Some(output), &mut needed)
+            .ok()
+            .map(|()| status)
+    }
+}
+
 fn stop_existing_service_if_running() {
     let svc_name = HSTRING::from(SERVICE_NAME);
+    let mut tracked_proc: Option<HANDLE> = None;
+    let mut tracked_pid = 0u32;
+    let current_pid = std::process::id();
+
+    let capture_proc = |pid: u32, proc_slot: &mut Option<HANDLE>, pid_slot: &mut u32| {
+        if pid == 0 || pid == current_pid || pid == *pid_slot {
+            return;
+        }
+        unsafe {
+            if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
+                if let Some(prev) = proc_slot.replace(handle) {
+                    let _ = CloseHandle(prev);
+                }
+                *pid_slot = pid;
+            }
+        }
+    };
+
     unsafe {
         let Ok(scm) = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS) else {
             return;
         };
         if let Ok(svc) = OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_ALL_ACCESS) {
-            let mut status = SERVICE_STATUS::default();
-            if QueryServiceStatus(svc, &mut status).is_ok()
-                && status.dwCurrentState != SERVICE_STOPPED
-            {
-                let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut status);
-                for _ in 0..24 {
-                    if QueryServiceStatus(svc, &mut status).is_ok()
-                        && status.dwCurrentState == SERVICE_STOPPED
-                    {
-                        break;
+            if let Some(ssp) = query_service_status_process(svc) {
+                capture_proc(ssp.dwProcessId, &mut tracked_proc, &mut tracked_pid);
+                if ssp.dwCurrentState != SERVICE_STOPPED {
+                    let mut ctrl_status = SERVICE_STATUS::default();
+                    let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut ctrl_status);
+                    for _ in 0..32 {
+                        let Some(cur) = query_service_status_process(svc) else {
+                            break;
+                        };
+                        capture_proc(cur.dwProcessId, &mut tracked_proc, &mut tracked_pid);
+                        if cur.dwCurrentState == SERVICE_STOPPED {
+                            break;
+                        }
+                        if cur.dwCurrentState == SERVICE_RUNNING {
+                            let _ = ControlService(svc, SERVICE_CONTROL_STOP, &mut ctrl_status);
+                        }
+                        std::thread::sleep(Duration::from_millis(250));
                     }
-                    std::thread::sleep(Duration::from_millis(250));
                 }
             }
             let _ = CloseServiceHandle(svc);
         }
         let _ = CloseServiceHandle(scm);
+
+        // SCM reports SERVICE_STOPPED before the service process finishes unwinding and unmapping
+        // its executable image. Wait on the actual OS process handle so the file lock is released.
+        if let Some(proc_handle) = tracked_proc {
+            let wait_res = WaitForSingleObject(proc_handle, 8_000);
+            if wait_res != WAIT_OBJECT_0 {
+                let _ = TerminateProcess(proc_handle, 1);
+                let _ = WaitForSingleObject(proc_handle, 2_000);
+            }
+            let _ = CloseHandle(proc_handle);
+        }
     }
 }
 
@@ -753,7 +830,12 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
         NO_ERROR.0,
     );
 
+    // Best-effort cleanup of any `.old.*` / `.new.*` binaries left behind by prior upgrades.
+    super::cleanup_stale_service_files(&installed_service_dir(), SERVICE_BINARY_BASENAME);
+
     rt.block_on(run_pipe_server(stop_notify));
+    // Tear down Tokio worker threads and pipe handles BEFORE reporting SERVICE_STOPPED to SCM.
+    drop(rt);
 
     set_scm_status(SERVICE_STOPPED, 0, NO_ERROR.0);
 }

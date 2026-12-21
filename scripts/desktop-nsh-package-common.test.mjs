@@ -189,23 +189,38 @@ test('all native layouts verify openbitfun-rd-service and staged openbitfun-rust
     const folder = join(out, platform);
     const bin = platform === 'macos' ? join(folder, 'MacOS') : folder;
     const resources = platform === 'macos' ? join(folder, 'Resources') : folder;
+    const helpers = platform === 'macos' ? join(folder, 'Helpers') : null;
     const windows = platform === 'windows';
     const suffix = windows ? '.exe' : '';
     const verify = (requireRustdesk = false) =>
-      verifyMediaPackage(bin, { resources, windows, requireRustdesk });
+      verifyMediaPackage(bin, { resources, helpers, windows, requireRustdesk });
     mkdirSync(bin, { recursive: true });
     assert.throws(() => verify(false), /openbitfun-rd-service/);
     writeFileSync(join(bin, 'openbitfun-rd-service' + suffix), 'service', { mode: 0o755 });
     verify(false);
 
     const rdDir = join(resources, 'remote-desktop', 'rustdesk');
+    const binaryDir = helpers ?? rdDir;
     mkdirSync(rdDir, { recursive: true });
+    mkdirSync(binaryDir, { recursive: true });
     assert.throws(() => verify(true), /openbitfun-rustdesk/);
-    writeFileSync(join(rdDir, 'openbitfun-rustdesk' + suffix), 'rustdesk', { mode: 0o755 });
+    writeFileSync(join(binaryDir, 'openbitfun-rustdesk' + suffix), 'rustdesk', { mode: 0o755 });
     writeFileSync(join(rdDir, 'LICENCE'), 'AGPL-3.0');
     assert.throws(() => verify(true), /NOTICES\.txt/);
     writeFileSync(join(rdDir, 'NOTICES.txt'), 'bobleer/rustdesk');
     verify(true);
+
+    if (platform === 'macos') {
+      const helperAppExe = join(helpers, 'openbitfun-rd.app', 'Contents', 'MacOS', 'openbitfun-rd');
+      mkdirSync(join(helpers, 'openbitfun-rd.app', 'Contents', 'MacOS'), { recursive: true });
+      writeFileSync(helperAppExe, 'openbitfun-rd-client', { mode: 0o755 });
+      verify(true);
+      // Reject stale Mach-O binary left inside Contents/Resources/remote-desktop/rustdesk.
+      writeFileSync(join(rdDir, 'openbitfun-rustdesk'), 'misplaced', { mode: 0o755 });
+      assert.throws(() => verify(true), /Contents\/Helpers/);
+      rmSync(join(rdDir, 'openbitfun-rustdesk'));
+      verify(true);
+    }
   }
 });
 

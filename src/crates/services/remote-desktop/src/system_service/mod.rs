@@ -198,6 +198,161 @@ pub fn find_service_binary() -> Option<PathBuf> {
     bundled_service_binary(&crate::binaries::package_entrypoint()?)
 }
 
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn same_executable_path(a: &Path, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let resolved = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let raw = resolved.to_string_lossy().to_string();
+        if cfg!(windows) {
+            raw.strip_prefix(r"\\?\")
+                .unwrap_or(&raw)
+                .to_ascii_lowercase()
+        } else {
+            raw
+        }
+    };
+    norm(a) == norm(b)
+}
+
+#[cfg(any(target_os = "windows", test))]
+pub(crate) fn cleanup_stale_service_files(dir: &Path, basename: &str) {
+    let old_prefix = format!("{basename}.old.");
+    let new_prefix = format!("{basename}.new.");
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        if name.starts_with(&old_prefix) || name.starts_with(&new_prefix) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+#[cfg(any(target_os = "windows", test))]
+fn is_retryable_replace_error(err: &std::io::Error) -> bool {
+    // Windows ERROR_ACCESS_DENIED (5), ERROR_SHARING_VIOLATION (32), ERROR_LOCK_VIOLATION (33)
+    matches!(err.raw_os_error(), Some(5 | 32 | 33))
+        || err.kind() == std::io::ErrorKind::PermissionDenied
+}
+
+/// Replaces `target_exe` with `source_exe` safely on Windows:
+/// 1. Copies `source_exe` into a unique sibling staging file (`<basename>.new.<pid>.<nonce>`).
+/// 2. Applies caller-supplied preparation (e.g. strict ACLs) to the staged file before swap.
+/// 3. Moves any existing `target_exe` aside (`<basename>.old.<pid>.<attempt>`) — which Windows
+///    permits even while a lingering process or antivirus still has the old image mapped — then
+///    renames the staged binary into place, rolling back if the final rename fails.
+/// 4. Removes the old backup immediately or delegates locked-file cleanup (e.g. delete on reboot).
+#[cfg(any(target_os = "windows", test))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn replace_service_binary_staged<FPrep, FRename, FLocked>(
+    source_exe: &Path,
+    target_exe: &Path,
+    basename: &str,
+    max_attempts: usize,
+    retry_delay: std::time::Duration,
+    mut prepare_staged: FPrep,
+    mut rename_fn: FRename,
+    mut on_locked_backup: FLocked,
+) -> Result<(), String>
+where
+    FPrep: FnMut(&Path) -> Result<(), String>,
+    FRename: FnMut(&Path, &Path) -> std::io::Result<()>,
+    FLocked: FnMut(&Path),
+{
+    let target_dir = target_exe.parent().ok_or_else(|| {
+        format!(
+            "service target path has no parent directory: {}",
+            target_exe.display()
+        )
+    })?;
+    cleanup_stale_service_files(target_dir, basename);
+
+    let pid = std::process::id();
+    let nonce = uuid::Uuid::new_v4().simple();
+    let staged_new = target_dir.join(format!("{basename}.new.{pid}.{nonce}"));
+    std::fs::copy(source_exe, &staged_new).map_err(|e| {
+        let _ = std::fs::remove_file(&staged_new);
+        format!(
+            "failed to stage service binary to {}: {e}",
+            staged_new.display()
+        )
+    })?;
+
+    if let Err(err) = prepare_staged(&staged_new) {
+        let _ = std::fs::remove_file(&staged_new);
+        return Err(err);
+    }
+
+    let attempts = max_attempts.max(1);
+    let mut last_err: Option<std::io::Error> = None;
+
+    for attempt in 0..attempts {
+        let mut backup_path: Option<PathBuf> = None;
+        if target_exe.exists() {
+            let candidate = target_dir.join(format!("{basename}.old.{pid}.{nonce}.{attempt}"));
+            match rename_fn(target_exe, &candidate) {
+                Ok(()) => backup_path = Some(candidate),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(err) => {
+                    if is_retryable_replace_error(&err) && attempt + 1 < attempts {
+                        last_err = Some(err);
+                        if !retry_delay.is_zero() {
+                            std::thread::sleep(retry_delay);
+                        }
+                        continue;
+                    }
+                    let _ = std::fs::remove_file(&staged_new);
+                    return Err(format!(
+                        "failed to move existing service binary {} aside: {err}",
+                        target_exe.display()
+                    ));
+                }
+            }
+        }
+
+        match rename_fn(&staged_new, target_exe) {
+            Ok(()) => {
+                if let Some(backup) = backup_path {
+                    if std::fs::remove_file(&backup).is_err() {
+                        on_locked_backup(&backup);
+                    }
+                }
+                return Ok(());
+            }
+            Err(err) => {
+                if let Some(backup) = backup_path {
+                    let _ = rename_fn(&backup, target_exe);
+                }
+                if is_retryable_replace_error(&err) && attempt + 1 < attempts {
+                    last_err = Some(err);
+                    if !retry_delay.is_zero() {
+                        std::thread::sleep(retry_delay);
+                    }
+                    continue;
+                }
+                let _ = std::fs::remove_file(&staged_new);
+                return Err(format!(
+                    "failed to move staged service binary to {}: {err}",
+                    target_exe.display()
+                ));
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(&staged_new);
+    Err(format!(
+        "failed to copy service binary to {}: {}",
+        target_exe.display(),
+        last_err
+            .map(|e| e.to_string())
+            .unwrap_or_else(|| "file remained locked after retries".to_string())
+    ))
+}
+
 fn bundled_service_binary(executable: &Path) -> Option<PathBuf> {
     let dir = executable.parent()?;
     #[cfg(debug_assertions)]
@@ -277,5 +432,96 @@ mod tests {
         assert!(read_frame(&mut input).await.is_err());
         let oversized = "x".repeat(8192) + "\n";
         assert!(read_frame(&mut oversized.as_bytes()).await.is_err());
+    }
+
+    #[test]
+    fn staged_service_replace_handles_fresh_upgrade_stale_cleanup_retries_and_rollback() {
+        let temp = tempfile::tempdir().unwrap();
+        let src_dir = temp.path().join("src");
+        let dst_dir = temp.path().join("dst");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::create_dir_all(&dst_dir).unwrap();
+
+        let src = src_dir.join(SERVICE_BINARY_BASENAME);
+        let target = dst_dir.join(SERVICE_BINARY_BASENAME);
+        std::fs::write(&src, b"v1-binary").unwrap();
+
+        // 1. Fresh install stages, runs prepare_staged, and swaps into target.
+        let mut prepared = false;
+        replace_service_binary_staged(
+            &src,
+            &target,
+            SERVICE_BINARY_BASENAME,
+            3,
+            std::time::Duration::ZERO,
+            |staged| {
+                assert!(staged.exists());
+                prepared = true;
+                Ok(())
+            },
+            |from, to| std::fs::rename(from, to),
+            |_| panic!("fresh install should not leave locked backup"),
+        )
+        .unwrap();
+        assert!(prepared);
+        assert_eq!(std::fs::read(&target).unwrap(), b"v1-binary");
+
+        // 2. Upgrade cleans stale debris and recovers from transient sharing violations.
+        let stale_old = dst_dir.join(format!("{SERVICE_BINARY_BASENAME}.old.999"));
+        let stale_new = dst_dir.join(format!("{SERVICE_BINARY_BASENAME}.new.999"));
+        std::fs::write(&stale_old, b"stale").unwrap();
+        std::fs::write(&stale_new, b"stale").unwrap();
+        std::fs::write(&src, b"v2-binary").unwrap();
+
+        let mut fail_once = true;
+        replace_service_binary_staged(
+            &src,
+            &target,
+            SERVICE_BINARY_BASENAME,
+            4,
+            std::time::Duration::ZERO,
+            |_| Ok(()),
+            |from, to| {
+                if fail_once && from == target {
+                    fail_once = false;
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "simulated sharing violation",
+                    ));
+                }
+                std::fs::rename(from, to)
+            },
+            |_| {},
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(&target).unwrap(), b"v2-binary");
+        assert!(!stale_old.exists());
+        assert!(!stale_new.exists());
+
+        // 3. Permanent swap failure rolls back backup to target_exe and removes staged file.
+        std::fs::write(&src, b"v3-binary").unwrap();
+        let err = replace_service_binary_staged(
+            &src,
+            &target,
+            SERVICE_BINARY_BASENAME,
+            2,
+            std::time::Duration::ZERO,
+            |_| Ok(()),
+            |from, to| {
+                if to == target && from.to_string_lossy().contains(".new.") {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "simulated permanent lock",
+                    ));
+                }
+                std::fs::rename(from, to)
+            },
+            |_| {},
+        )
+        .unwrap_err();
+        assert!(err.contains("failed to move staged service binary"));
+        assert_eq!(std::fs::read(&target).unwrap(), b"v2-binary");
+        assert!(same_executable_path(&target, &target));
+        assert!(!same_executable_path(&src, &target));
     }
 }

@@ -224,7 +224,7 @@ On macOS, **Request recording** and **Request input** each request one
 permission. If macOS has already asked, open **System Settings → Privacy &
 Security** and check **Screen & System Audio Recording** and **Accessibility**
 for the app or helper named by macOS. Then choose **Check again**. Screen
-recording alone lets you use **View desktop only**.
+recording alone allows view-only fallback when input permission is unavailable.
 
 Linux X11 hosts work out of the box using the bundled `openbitfun-rustdesk`
 sidecar and its bundled runtime libraries (`lib/`). Wayland hosts need a

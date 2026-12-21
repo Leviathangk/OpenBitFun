@@ -175,10 +175,10 @@ test('installRustDesk extracts nested openbitfun-rustdesk/ archive with AGPL not
   const work = mkdtempSync(path.join(tmpdir(), 'openbitfun-rd-archive-'));
   try {
     const srcRoot = path.join(work, 'src', 'openbitfun-rustdesk');
-    const clientMacOsDir = path.join(srcRoot, 'client', 'RustDesk.app', 'Contents', 'MacOS');
+    const clientMacOsDir = path.join(srcRoot, 'client', 'openbitfun-rd.app', 'Contents', 'MacOS');
     mkdirSync(clientMacOsDir, { recursive: true });
     writeFileSync(path.join(srcRoot, 'openbitfun-rustdesk'), '#!/bin/sh\necho ok\n');
-    writeFileSync(path.join(clientMacOsDir, 'RustDesk'), '#!/bin/sh\necho client\n');
+    writeFileSync(path.join(clientMacOsDir, 'openbitfun-rd'), '#!/bin/sh\necho client\n');
     writeFileSync(path.join(srcRoot, 'LICENCE'), 'AGPL-3.0');
     writeFileSync(path.join(srcRoot, 'NOTICES.txt'), 'https://github.com/bobleer/rustdesk');
     const archive = path.join(work, 'openbitfun-rustdesk-darwin-arm64.tar.gz');
@@ -196,7 +196,7 @@ test('installRustDesk extracts nested openbitfun-rustdesk/ archive with AGPL not
     });
     assert.equal(res.installed, true);
     assert.equal(res.binary, path.join(dir, 'rustdesk', 'openbitfun-rustdesk'));
-    assert.ok(existsSync(path.join(dir, 'rustdesk', 'client', 'RustDesk.app', 'Contents', 'MacOS', 'RustDesk')));
+    assert.ok(existsSync(path.join(dir, 'rustdesk', 'client', 'openbitfun-rd.app', 'Contents', 'MacOS', 'openbitfun-rd')));
     assert.ok(existsSync(path.join(dir, 'rustdesk', 'LICENCE')));
     assert.ok(existsSync(path.join(dir, 'rustdesk', 'NOTICES.txt')));
   } finally {

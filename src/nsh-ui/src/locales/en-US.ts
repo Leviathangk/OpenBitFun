@@ -4652,7 +4652,6 @@ export const enUSMessages = {
   "device.updateNeeded": "Update needed",
   "device.ssh": "SSH connections",
   "device.remoteDesktop": "Remote desktop",
-  "device.viewDesktop": "View desktop only",
   "remoteDesktop.connecting": "Connecting to {{device}}…",
   "remoteDesktop.connectFailed": "Couldn't connect to remote desktop",
   "remoteDesktop.lockAndDisconnect": "Lock and disconnect",
