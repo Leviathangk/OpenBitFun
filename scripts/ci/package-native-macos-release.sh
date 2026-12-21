@@ -79,13 +79,13 @@ if [[ "${signing}" == "true" ]]; then
     codesign --force --timestamp --options runtime --sign "${APPLE_SIGNING_IDENTITY}" "$@"
   }
   # Inner code first (libraries, helper executables), then nested bundles
-  # deepest-first (.framework, .xpc, .appex, .app such as bundled Sunshine.app),
+  # deepest-first (.framework, .xpc, .appex, .app such as Contents/Helpers/openbitfun-rd.app),
   # then the outer bundle whose signature seals them and signs the main executable.
   while IFS= read -r -d '' candidate; do
     [[ "${candidate}" == "${runner}" ]] && continue
     file -b "${candidate}" | grep -q 'Mach-O' || continue
     case "${candidate}" in
-      */Contents/MacOS/*) sign --entitlements "${entitlements}" "${candidate}" ;;
+      */Contents/MacOS/*|*/Contents/Helpers/openbitfun-rustdesk) sign --entitlements "${entitlements}" "${candidate}" ;;
       *) sign "${candidate}" ;;
     esac
   done < <(find "${app}/Contents" -type f -print0)

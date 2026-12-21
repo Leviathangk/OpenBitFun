@@ -62,9 +62,11 @@ LLDB 使用批处理崩溃命令。CDB 在栈溢出、访问冲突、快速失�
   `~/.openbitfun/remote-desktop/rustdesk`（支持 `--target <rust-triple>` 跨目标构建，或通过
   `OPENBITFUN_RUSTDESK_BIN` 直接暂存本地构建的 fork 产物）。`pnpm install` 通过 `--postinstall`
   按需拉取（CI 或 `OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1` 时跳过）；`pnpm run remote-desktop:install`
-  使用 `--ensure`。桌面打包脚本（`desktop-nsh-package-common.mjs`）及 Release/Nightly 工作流在启用
-  `OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL=1` 时将其打入发布包（macOS 为 `Contents/Resources/remote-desktop`，
-  Windows/Linux 为 `remote-desktop/`）。
+  使用 `--ensure`。桌面打包脚本（`desktop-nsh-package-common.mjs` /
+  `package-desktop-nsh-macos.mjs`）及 Release/Nightly 工作流在启用
+  `OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL=1` 时将其打入发布包（macOS 将可执行文件与
+  `openbitfun-rd.app` 放在 `Contents/Helpers/`，仅在 `Contents/Resources/remote-desktop/rustdesk/`
+  保留纯文本 AGPL 声明；Windows/Linux 为 `remote-desktop/`）。
 - `desktop-release-env.mjs` 通过 `GITHUB_ENV` 将发布渠道更新端点与 minisign 发布公钥编译进原生后端。
   正式发布需要齐备的公私钥。
 - `package-native-macos-release.sh` 将 `target/desktop-nsh/OpenBitFun.app` 打包到

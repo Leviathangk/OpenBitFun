@@ -189,17 +189,6 @@ export function deviceMenuItems(node: DeviceTreeNode): DropdownMenuItem[] {
       onSelect: desktopDisabled ? undefined : () => openRemoteDesktop(desktopId, node.name),
     },
   );
-  if (desktopAvailable) {
-    items.push({
-      id: `device-view-desktop-${id}`,
-      label: tr("device.viewDesktop"),
-      icon: "eye",
-      accessibilityLabel: `device-view-desktop-${id}`,
-      disabled: desktopDisabled,
-      hint: thisDesktop ? tr("device.thisDevice") : undefined,
-      onSelect: desktopDisabled ? undefined : () => openRemoteDesktop(desktopId, node.name, { viewOnly: true }),
-    });
-  }
   if (!controllerPort() && !compactLayout()) {
     items.push(
       {

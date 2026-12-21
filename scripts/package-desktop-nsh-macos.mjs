@@ -7,6 +7,9 @@
 //   Contents/MacOS/<binaryName> -> <Name>            the product's legacy executable name
 //                                                    (`openbitfun-desktop`, the upgrade bridge)
 //   Contents/Frameworks/libopenbitfun_desktop_lib.dylib  the backend, loaded in-process
+//   Contents/Helpers/openbitfun-rustdesk             isolated RustDesk host sidecar (Mach-O)
+//   Contents/Helpers/openbitfun-rd.app               native OpenBitFun Remote Desktop viewer (.app)
+//   Contents/Resources/remote-desktop/rustdesk/{LICENCE,NOTICES.txt}  AGPL-3.0 notices (text only)
 //   Contents/Resources/nsh/{bundle.nshc,app.json,assets}  the UI bundle (app.json: product id/name)
 //   Contents/Resources/nsh-web/                      the same UI for browsers/phones (OBP)
 //   Contents/Resources/resources/{worker_host.js,ext-host/extension-host.js}
@@ -22,8 +25,8 @@
 // TAURI_UPDATER_PUBKEY so the backend verifies packages with the release key.
 // Requires Rust 1.97 or newer for the NSH crates.
 
-import { verifyMediaPackage } from "./remote-desktop-package.mjs";
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { RUSTDESK_NOTICES, verifyMediaPackage } from "./remote-desktop-package.mjs";
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   backendResources,
@@ -95,19 +98,55 @@ if (identity.binaryName.toLowerCase() !== executable.toLowerCase()) {
 cpSync(dylib, join(contents, "Frameworks/libopenbitfun_desktop_lib.dylib"));
 copyUiBundle(nshOut, join(contents, "Resources/nsh"), identity);
 
+const remoteDesktop = remoteDesktopResource({ target });
 copyResources(
   [
     ...backendResources({
       webSite,
       dshProfile: dshProfileResource(),
-      remoteDesktop: remoteDesktopResource({ target }),
+      // On macOS, Apple's Nested Code rules (TN2206) require helper executables and nested
+      // `.app` bundles to live under `Contents/Helpers/`, keeping `Contents/Resources/` code-free.
+      remoteDesktop: null,
     }),
     [productIcon(identity, "macos"), "AppIcon.icns"],
   ],
   join(contents, "Resources"),
 );
 
-verifyMediaPackage(join(contents, "MacOS"), { resources: join(contents, "Resources"), windows: false });
+const helpersDir = join(contents, "Helpers");
+if (remoteDesktop) {
+  const [rdRoot] = remoteDesktop;
+  const rdSrc = join(rdRoot, "rustdesk");
+  const noticesDst = join(contents, "Resources", "remote-desktop", "rustdesk");
+  mkdirSync(helpersDir, { recursive: true });
+  mkdirSync(noticesDst, { recursive: true });
+  const helperBinDst = join(helpersDir, "openbitfun-rustdesk");
+  cpSync(join(rdSrc, "openbitfun-rustdesk"), helperBinDst);
+  chmodSync(helperBinDst, 0o755);
+  for (const appName of ["openbitfun-rd.app", "RustDesk.app"]) {
+    const clientAppSrc = join(rdSrc, "client", appName);
+    if (existsSync(clientAppSrc)) {
+      cpSync(clientAppSrc, join(helpersDir, appName), {
+        recursive: true,
+        verbatimSymlinks: true,
+      });
+      break;
+    }
+  }
+  for (const notice of RUSTDESK_NOTICES) {
+    cpSync(join(rdSrc, notice), join(noticesDst, notice));
+  }
+  const versionStamp = join(rdSrc, ".version");
+  if (existsSync(versionStamp)) {
+    cpSync(versionStamp, join(noticesDst, ".version"));
+  }
+}
+
+verifyMediaPackage(join(contents, "MacOS"), {
+  resources: join(contents, "Resources"),
+  helpers: helpersDir,
+  windows: false,
+});
 
 const xml = value => String(value).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const plist = `<?xml version="1.0" encoding="UTF-8"?>
@@ -146,9 +185,8 @@ for (const [locale, purpose] of [
 }
 
 // Ad hoc signature for local runs; release signing and notarization belong to the release pipeline.
-// Sign nested sidecar Mach-O binaries bottom-up first so `codesign --verify --deep --strict` passes.
-const bundledRemoteDesktop = join(contents, "Resources", "remote-desktop");
-if (existsSync(bundledRemoteDesktop)) {
+// Sign nested helper Mach-O binaries and bundles bottom-up first so `codesign --verify --deep --strict` passes.
+if (existsSync(helpersDir)) {
   run("bash", [
     "-euo",
     "pipefail",
@@ -165,7 +203,7 @@ if (existsSync(bundledRemoteDesktop)) {
       done < <(find "$root" -mindepth 1 \\( -name '*.framework' -o -name '*.app' -o -name '*.xpc' -o -name '*.appex' \\) -type d | awk '{ print length($0), $0 }' | sort -rn | cut -d' ' -f2-)
     `,
     "_",
-    bundledRemoteDesktop,
+    helpersDir,
   ]);
 }
 run("codesign", ["--force", "--deep", "--sign", "-", app]);

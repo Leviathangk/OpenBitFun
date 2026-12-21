@@ -4651,7 +4651,6 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "device.updateNeeded": "需要更新",
   "device.ssh": "SSH 连接",
   "device.remoteDesktop": "远程桌面",
-  "device.viewDesktop": "仅查看桌面",
   "remoteDesktop.connecting": "正在连接 {{device}} 的远程桌面…",
   "remoteDesktop.connectFailed": "无法连接远程桌面",
   "remoteDesktop.lockAndDisconnect": "锁屏并断开",

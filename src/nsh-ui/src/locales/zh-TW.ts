@@ -4651,7 +4651,6 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "device.updateNeeded": "需要更新",
   "device.ssh": "SSH 連線",
   "device.remoteDesktop": "遠端桌面",
-  "device.viewDesktop": "僅檢視桌面",
   "remoteDesktop.connecting": "正在連線 {{device}} 的遠端桌面…",
   "remoteDesktop.connectFailed": "無法連線遠端桌面",
   "remoteDesktop.lockAndDisconnect": "鎖定並中斷連線",

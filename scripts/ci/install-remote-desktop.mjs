@@ -32,39 +32,39 @@ import { downloadAsset } from './download-asset.mjs';
 import { RUSTDESK_NOTICES, rustdeskBinaryName } from '../remote-desktop-package.mjs';
 
 export const RUSTDESK_REPO = 'bobleer/rustdesk';
-export const RUSTDESK_VERSION = 'v1.5.5-obf.4';
+export const RUSTDESK_VERSION = 'v1.5.5-obf.5';
 
 // Pinned 64-hex SHA-256 digests from the `bobleer/rustdesk` `openbitfun-sidecar.yml`
-// release workflow (`SHA256SUMS.txt` for `v1.5.5-obf.4`).
+// release workflow (`SHA256SUMS.txt` for `v1.5.5-obf.5`).
 export const RUSTDESK_ASSETS = {
   'darwin-arm64': {
     asset: 'openbitfun-rustdesk-darwin-arm64.tar.gz',
-    sha256: 'ea51f8bf8b3c8a4a88302a0026f2bc7712d2ebbe2b78c5e7685e2be844e77f55',
+    sha256: '2465a2e32f31c5f6974d416d09fcf2caa1af94afa3168e8273322b2fa986dae6',
     kind: 'tar.gz',
   },
   'darwin-x64': {
     asset: 'openbitfun-rustdesk-darwin-x64.tar.gz',
-    sha256: 'd661391a0d41c0a00faa2052448d50d99245e54f5a25f7838430e228db605d4f',
+    sha256: '6f68706e5ce269f2f5c0bb0177e2e88fba63f274a88b697bbd01ab835c09ea75',
     kind: 'tar.gz',
   },
   'win32-x64': {
     asset: 'openbitfun-rustdesk-win32-x64.zip',
-    sha256: '5289aa4570c7f3e4b2ca5c0acadfff6a1f148c9e8fb718347726fcdbf59a3ebf',
+    sha256: 'bcdf42215de9ef12dbbe99ae930dba5cebc9a6e6de97c9f8a20164b328011fd3',
     kind: 'zip',
   },
   'win32-arm64': {
     asset: 'openbitfun-rustdesk-win32-arm64.zip',
-    sha256: 'bcb8d9fec0a38876361834c6a5fb8065b22a6dba3dae45f7af992e9b050f0d38',
+    sha256: '6714287787c9f3a204a589d4605e81a03c64ac4596d725b3e71a8dd5f217b7b9',
     kind: 'zip',
   },
   'linux-x64': {
     asset: 'openbitfun-rustdesk-linux-x64.tar.gz',
-    sha256: 'd7878871e6511e89cc0e2d7c4774bc983f9f88078a04d3b8612d9e9ee46646e5',
+    sha256: 'bc46921551a27378fd99e3f4530e91c589926f6c393e2b1181c29e73aa8f42a0',
     kind: 'tar.gz',
   },
   'linux-arm64': {
     asset: 'openbitfun-rustdesk-linux-arm64.tar.gz',
-    sha256: '5a3a53c9471e96a203b6bfab5c2dcf214616c7e4ca3f85175ff0f757fee2631e',
+    sha256: 'f2443b451ecbad217e51bc494e378d62b12aaaf30bfeeb881b216c9a2acdeaa4',
     kind: 'tar.gz',
   },
 };
@@ -129,9 +129,9 @@ export function rustdeskAsset(platform = process.platform, arch = process.arch, 
 }
 
 export function rustdeskClientRelPath(platform = process.platform) {
-  if (platform === 'darwin') return path.join('client', 'RustDesk.app', 'Contents', 'MacOS', 'RustDesk');
-  if (platform === 'win32') return path.join('client', 'rustdesk.exe');
-  return path.join('client', 'rustdesk');
+  if (platform === 'darwin') return path.join('client', 'openbitfun-rd.app', 'Contents', 'MacOS', 'openbitfun-rd');
+  if (platform === 'win32') return path.join('client', 'openbitfun-rd.exe');
+  return path.join('client', 'openbitfun-rd');
 }
 
 export function rustdeskBinaryCandidates(componentDir, platform = process.platform) {

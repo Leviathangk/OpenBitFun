@@ -89,9 +89,11 @@ layout/checkpoint probe. Logs contain normal test output; never log credentials.
   stage a locally built fork binary). `pnpm install` invokes it with `--postinstall`
   (skipped in CI or when `OPENBITFUN_SKIP_REMOTE_DESKTOP_INSTALL=1`);
   `pnpm run remote-desktop:install` runs `--ensure`. Desktop packaging
-  (`desktop-nsh-package-common.mjs`) and the Release/Nightly workflows bundle the
-  sidecar under `Contents/Resources/remote-desktop` (macOS) or `remote-desktop/`
-  (Windows and Linux) when `OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL=1` is set.
+  (`desktop-nsh-package-common.mjs` / `package-desktop-nsh-macos.mjs`) and the
+  Release/Nightly workflows bundle the sidecar and `openbitfun-rd` viewer under
+  `Contents/Helpers/` (macOS, with text-only AGPL notices in
+  `Contents/Resources/remote-desktop/rustdesk/`) or `remote-desktop/` (Windows
+  and Linux) when `OPENBITFUN_REQUIRE_REMOTE_DESKTOP_INSTALL=1` is set.
 - `desktop-release-env.mjs` compiles the release channel's updater endpoints and
   the minisign release key into the native backend (`GITHUB_ENV`); publishing
   builds fail without both release keys.

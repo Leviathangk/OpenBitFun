@@ -22,6 +22,7 @@ function requireFile(filePath, executable = false) {
 
 export function verifyMediaPackage(bin, {
   resources = bin,
+  helpers = null,
   cli = false,
   windows = process.platform === 'win32',
   requireRustdesk = cli,
@@ -33,10 +34,34 @@ export function verifyMediaPackage(bin, {
   }
   const rustdeskDir = cli ? bin : join(resources, 'remote-desktop', 'rustdesk');
   const hasRustdeskDir = lstatSync(rustdeskDir, { throwIfNoEntry: false })?.isDirectory();
-  if (requireRustdesk || hasRustdeskDir) {
-    requireFile(join(rustdeskDir, rustdeskBinaryName(windows)), executable);
+  const hasHelpersBinary = helpers
+    ? Boolean(lstatSync(join(helpers, rustdeskBinaryName(windows)), { throwIfNoEntry: false }))
+    : false;
+  if (requireRustdesk || hasRustdeskDir || hasHelpersBinary) {
+    const binaryDir = helpers ?? rustdeskDir;
+    requireFile(join(binaryDir, rustdeskBinaryName(windows)), executable);
     for (const notice of RUSTDESK_NOTICES) {
       requireFile(join(rustdeskDir, notice));
+    }
+    if (helpers) {
+      // On macOS, Mach-O binaries and nested `.app` bundles must stay under `Contents/Helpers/`,
+      // never inside `Contents/Resources/remote-desktop/rustdesk/`.
+      for (const forbidden of [rustdeskBinaryName(windows), 'client']) {
+        if (lstatSync(join(rustdeskDir, forbidden), { throwIfNoEntry: false })) {
+          throw new Error(
+            `Unexpected macOS code entry under Resources (belongs in Contents/Helpers): ${join(rustdeskDir, forbidden)}`,
+          );
+        }
+      }
+      for (const [bundle, exe] of [
+        ['openbitfun-rd.app', 'openbitfun-rd'],
+        ['RustDesk.app', 'RustDesk'],
+      ]) {
+        const helperApp = join(helpers, bundle);
+        if (lstatSync(helperApp, { throwIfNoEntry: false })?.isDirectory()) {
+          requireFile(join(helperApp, 'Contents', 'MacOS', exe), executable);
+        }
+      }
     }
   }
 }
