@@ -247,6 +247,17 @@ network namespaces).
     or stalling unrelated peers. No wire or peer version change. Link also
     paces large OBP writes on relayed routes for older relays.
 
+18. **Low-latency WAN streaming buffers, immediate ACKs, and UDP session queue**
+    (`gateway/dataplane/stack.rs`, `gateway/smoltcp/tokio_smoltcp/socket_allocator.rs`,
+    `tunnel/mpsc.rs`, `socket/udp/mod.rs`). Raises data-plane `smoltcp` TCP
+    RX/TX buffers from 128 KiB to 256 KiB, disables `smoltcp`'s 10 ms delayed
+    ACK (`set_ack_delay(None)`), and sizes `CONNECTION_QUEUE` and
+    `UDP_SESSION_QUEUE_CAPACITY` to 512 so a full 256 KiB video burst plus
+    `udp-fec-v1` repair packets never drop in local ring queues while keeping
+    `ORDINARY_QUEUE` at 32. Paired with `enable_udp_fec = true` in
+    `openbitfun-link` to eliminate 1 s `smoltcp` minimum-RTO stalls on 1–3%
+    loss WAN UDP P2P paths. No wire or peer version change.
+
 The data plane (`DataPlaneTcpStream`/`DataPlaneTcpListener`,
 `CoreInstance::data_plane_tcp_connect/bind`) is used unchanged: it is
 upstream's in-process virtual TCP over the node's smoltcp stack.

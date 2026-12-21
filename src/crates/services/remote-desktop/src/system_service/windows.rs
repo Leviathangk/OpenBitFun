@@ -40,7 +40,9 @@ use windows::Win32::System::Pipes::{
     CreatePipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
     GetNamedPipeServerProcessId,
 };
-use windows::Win32::System::RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken};
+use windows::Win32::System::RemoteDesktop::{
+    WTSConnectSessionW, WTSGetActiveConsoleSessionId, WTSQueryUserToken,
+};
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
     CreateServiceW, OpenSCManagerW, OpenServiceW, QueryServiceStatus, QueryServiceStatusEx,
@@ -67,7 +69,7 @@ use windows::Win32::UI::Shell::{
     ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
 use super::{find_service_binary, ServiceRequest, ServiceResponse, SERVICE_BINARY_BASENAME};
 
@@ -217,7 +219,10 @@ pub async fn ping_service() -> Result<ServiceResponse, String> {
 
 pub async fn ensure_installed(_username: &str) -> Result<(), String> {
     let _install_guard = WINDOWS_INSTALL_LOCK.lock().await;
-    if ping_service().await.is_ok_and(|r| r.supports_unlock()) {
+    if ping_service()
+        .await
+        .is_ok_and(|r| r.supports_unlock() && r.disconnected_session_unlock)
+    {
         return Ok(());
     }
 
@@ -381,6 +386,14 @@ pub(super) async fn unlock(
     if !helper.supports_unlock() {
         return Err("unlock_windows_setup_required".into());
     }
+    if crate::unlock::windows::current_session_is_disconnected()
+        && !helper.disconnected_session_unlock
+    {
+        return Err(
+            "unlock_windows_setup_required: reconfigure device unlock in Settings to update the Windows service for disconnected sessions"
+                .into(),
+        );
+    }
     if !crate::unlock::windows::current_console_locked() {
         return Err("unlock_not_confirmed".into());
     }
@@ -410,11 +423,18 @@ pub(super) async fn unlock(
 
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     let mut log_path: Option<PathBuf> = None;
+    let mut target_session: Option<u32> = None;
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--log" {
             if let Some(p) = args.get(i + 1) {
                 log_path = Some(PathBuf::from(p));
+                i += 2;
+                continue;
+            }
+        } else if args[i] == "--target-session" {
+            if let Some(raw) = args.get(i + 1) {
+                target_session = raw.parse::<u32>().ok();
                 i += 2;
                 continue;
             }
@@ -426,7 +446,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     let res = match mode {
         "--install" => install_windows_service(),
         "--service" => run_windows_service_dispatcher(),
-        "--winlogon-worker" => run_winlogon_worker(),
+        "--winlogon-worker" => run_winlogon_worker(target_session),
         other => Err(format!("unknown argument: {other}")),
     };
 
@@ -975,6 +995,7 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
             as_system: true,
             pid: Some(std::process::id()),
             session_bound_unlock: true,
+            disconnected_session_unlock: true,
             ..Default::default()
         },
         Ok(ServiceRequest::Unlock { username, password }) => {
@@ -987,7 +1008,7 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
                 if !crate::unlock::windows::locked_console_for(id, &username) {
                     return Err("unlock_not_confirmed".into());
                 }
-                perform_system_unlock(&password)
+                perform_system_unlock(id, &password)
             })
             .await
             .unwrap_or_else(|e| Err(format!("unlock worker panicked: {e}")));
@@ -1073,7 +1094,52 @@ fn invoke_send_sas_as_system() {
     }
 }
 
-fn perform_system_unlock(password: &str) -> Result<(), String> {
+fn try_wts_connect_session(
+    target_session_id: u32,
+    console_session_id: u32,
+    password: &str,
+) -> Result<(), windows::core::Error> {
+    let mut pwd_wide: Vec<u16> = password.encode_utf16().chain(std::iter::once(0)).collect();
+    let res = unsafe {
+        WTSConnectSessionW(
+            target_session_id,
+            console_session_id,
+            PCWSTR(pwd_wide.as_ptr()),
+            true,
+        )
+    };
+    pwd_wide.zeroize();
+    res
+}
+
+fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), String> {
+    let console_id = unsafe { WTSGetActiveConsoleSessionId() };
+    if crate::unlock::windows::session_is_disconnected(target_session_id)
+        && console_id != u32::MAX
+        && target_session_id != console_id
+    {
+        match try_wts_connect_session(target_session_id, console_id, password) {
+            Ok(()) => {
+                log::info!(
+                    "Windows disconnected session {} reattached to console {} via WTSConnectSessionW",
+                    target_session_id,
+                    console_id
+                );
+                return Ok(());
+            }
+            Err(err) => {
+                // WTSConnectSessionW requires an account password (Windows Hello PINs
+                // fail with ERROR_LOGON_FAILURE); fall back to Winlogon credential entry.
+                log::debug!(
+                    "WTSConnectSessionW({} -> {}) failed (HRESULT {:#010x}); falling back to Winlogon worker",
+                    target_session_id,
+                    console_id,
+                    err.code().0
+                );
+            }
+        }
+    }
+
     invoke_send_sas_as_system();
     std::thread::sleep(Duration::from_millis(500));
 
@@ -1106,10 +1172,13 @@ fn perform_system_unlock(password: &str) -> Result<(), String> {
 
         let mut desktop_wide: Vec<u16> = "WinSta0\\Winlogon\0".encode_utf16().collect();
         let exe_wide = HSTRING::from(self_exe.as_os_str());
-        let mut cmd_wide: Vec<u16> =
-            format!("\"{}\" --winlogon-worker\0", self_exe.to_string_lossy())
-                .encode_utf16()
-                .collect();
+        let mut cmd_wide: Vec<u16> = format!(
+            "\"{}\" --winlogon-worker --target-session {}\0",
+            self_exe.to_string_lossy(),
+            target_session_id
+        )
+        .encode_utf16()
+        .collect();
 
         let si = STARTUPINFOW {
             cb: std::mem::size_of::<STARTUPINFOW>() as u32,
@@ -1153,14 +1222,18 @@ fn perform_system_unlock(password: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn run_winlogon_worker() -> Result<(), String> {
+fn run_winlogon_worker(target_session: Option<u32>) -> Result<(), String> {
     let stdin = std::io::stdin();
     let mut line = Zeroizing::new(String::new());
     let _ = stdin.lock().read_line(&mut line);
     let password = line.trim_end_matches(['\r', '\n']);
     crate::unlock::check_password(password)?;
     let check = || {
-        if crate::unlock::windows::current_console_locked() {
+        let ok = match target_session {
+            Some(id) => crate::unlock::windows::target_session_locked_on_current_console(id),
+            None => crate::unlock::windows::current_console_locked(),
+        };
+        if ok {
             Ok(())
         } else {
             Err("unlock_not_confirmed".to_string())

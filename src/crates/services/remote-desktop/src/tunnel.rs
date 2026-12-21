@@ -55,8 +55,8 @@ impl HostViewerTcpTunnel {
                                         _ = tokio::io::copy_bidirectional_with_sizes(
                                             &mut link_stream,
                                             &mut local,
-                                            64 * 1024,
                                             16 * 1024,
+                                            64 * 1024,
                                         ) => {}
                                     }
                                 }

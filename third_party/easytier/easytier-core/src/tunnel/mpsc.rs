@@ -19,12 +19,13 @@ pub(crate) fn is_heartbeat(packet: &ZCPacket) -> bool {
     })
 }
 
-// OpenBitFun: the userspace TCP stack can submit its 128 KiB send buffer
-// in one turn (about 106 packets at the Link MTU). Reserve a bounded tail
-// for single data packets. A fragmented RPC can hold hundreds of packets
-// in one entry and must still be rejected after 32 entries.
+// OpenBitFun: the userspace TCP stack can submit its 256 KiB send buffer
+// in one turn (about 211 packets at the Link MTU). Reserve a bounded tail
+// for single data packets (512 entries also leaves headroom for FEC repairs).
+// A fragmented RPC can hold hundreds of packets in one entry and must still
+// be rejected after 32 entries.
 const ORDINARY_QUEUE: usize = 32;
-pub(crate) const CONNECTION_QUEUE: usize = 128;
+pub(crate) const CONNECTION_QUEUE: usize = 512;
 
 fn small_data_packet(item: &ZCPacket) -> bool {
     item.batch_len() == 1
@@ -431,7 +432,7 @@ mod tests {
             }
             writer.try_send(data(1244, PacketType::Data)).unwrap();
         }
-        assert!(CONNECTION_QUEUE * 1244 >= 128 * 1024);
+        assert!(CONNECTION_QUEUE * 1244 >= 256 * 1024);
         assert!(matches!(
             writer.try_send(data(1, PacketType::Data)),
             Err(TunnelError::BufferFull)
