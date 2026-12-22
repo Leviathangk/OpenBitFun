@@ -189,9 +189,11 @@ devices directly. You can review this choice in **Privacy & Security →
 Local Network**. A blocked LAN path may require a relay.
 
 - Use **Quality & display** to select a monitor and set limits. Resolution,
-  frame rate and bitrate adjust as the window and network change. The host
-  monitor keeps its original mode. HEVC requires compatible hardware and
-  playback support. AVC and a JPEG compatibility mode are also available.
+  frame rate and bitrate adjust as the window and network change. Desktop
+  sessions aim for 60 fps, or 30 fps when the host has no hardware video
+  encoder. The host monitor keeps its original mode. HEVC requires compatible
+  hardware and playback support. AVC and a JPEG compatibility mode are also
+  available.
   The viewer waits for a correctly sized picture before enabling control.
   Windows can reserve three- and four-finger touch for system gestures.
   Switch to mouse mode if the target app does not receive your touches.

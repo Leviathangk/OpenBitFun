@@ -169,9 +169,13 @@ impl DeviceNodeConfig {
         flags.insert("enable_ipv6".into(), Value::Boolean(true));
         flags.insert("accept_dns".into(), Value::Boolean(false));
         // Zero-delay sliding-window Reed-Solomon FEC on UDP peer connections only
-        // (negotiated via `udp-fec-v1`; LAN TCP and WSS relays are unaffected).
+        // (negotiated via `udp-fec-v1`; TCP fallbacks and WSS relays are unaffected).
         // Prevents 1-3% WAN UDP loss from triggering smoltcp's 1 s minimum RTO stalls.
         flags.insert("enable_udp_fec".into(), Value::Boolean(true));
+        // Direct connections try the UDP listener first, TCP next. EasyTier's own
+        // default is TCP: one lost packet then holds back every stream of the
+        // connection, on top of the retransmission KCP and smoltcp already do.
+        flags.insert("default_protocol".into(), Value::String("udp".into()));
         if self.disable_p2p {
             flags.insert("disable_p2p".into(), Value::Boolean(true));
         }
@@ -303,6 +307,7 @@ mod tests {
         assert_eq!(parsed["flags"]["no_tun"].as_bool(), Some(true));
         assert_eq!(parsed["flags"]["enable_ipv6"].as_bool(), Some(true));
         assert_eq!(parsed["flags"]["enable_udp_fec"].as_bool(), Some(true));
+        assert_eq!(parsed["flags"]["default_protocol"].as_str(), Some("udp"));
         assert_eq!(
             parsed["network_identity"]["network_secret"].as_str(),
             Some("a\"b\\c-secret-0123456789")

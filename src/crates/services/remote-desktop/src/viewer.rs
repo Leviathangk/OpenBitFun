@@ -16,7 +16,8 @@ use std::time::Duration;
 
 use openbitfun_link::Link;
 use openbitfun_product_domains::remote_desktop::{
-    RemoteDesktopOpenResponse, RemoteDesktopSessionConfig, RemoteDesktopTransportMode,
+    RemoteDesktopCodec, RemoteDesktopOpenResponse, RemoteDesktopSessionConfig,
+    RemoteDesktopTransportMode,
 };
 use openbitfun_services_core::process_manager::create_tokio_command;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -181,6 +182,7 @@ impl RemoteDesktopViewerManager {
             if config.view_only {
                 cmd.env("OPENBITFUN_RUSTDESK_VIEW_ONLY", "1");
             }
+            cmd.envs(explicit_quality_env(config));
             let mut child = match cmd.spawn() {
                 Ok(c) => c,
                 Err(e) => {
@@ -469,9 +471,76 @@ fn format_stderr_tail(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
     joined.chars().take(400).collect()
 }
 
+/// Environment for the quality settings the user picked in OpenBitFun. Everything left on
+/// automatic is omitted, so the client keeps its own defaults and per-device preferences.
+fn explicit_quality_env(config: &RemoteDesktopSessionConfig) -> Vec<(&'static str, String)> {
+    let mut env = Vec::new();
+    if config.target_fps > 0 {
+        env.push((
+            "OPENBITFUN_RUSTDESK_FPS",
+            config.target_fps.clamp(5, 120).to_string(),
+        ));
+    }
+    // RustDesk has presets instead of a bitrate; same mapping as its Web Viewer bridge.
+    let image_quality = match config.bitrate_kbps {
+        0 => None,
+        1..=2500 => Some("low"),
+        15000.. => Some("best"),
+        _ => Some("balanced"),
+    };
+    if let Some(image_quality) = image_quality {
+        env.push((
+            "OPENBITFUN_RUSTDESK_IMAGE_QUALITY",
+            image_quality.to_string(),
+        ));
+    }
+    // The UI sends HEVC for "automatic", which is what the client already prefers.
+    if !matches!(
+        config.codec,
+        RemoteDesktopCodec::Hevc | RemoteDesktopCodec::Jpeg
+    ) {
+        env.push((
+            "OPENBITFUN_RUSTDESK_CODEC",
+            config.codec.as_str().to_string(),
+        ));
+    }
+    env
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{resolve_window_title, stable_peer_key};
+    use super::{explicit_quality_env, resolve_window_title, stable_peer_key};
+    use openbitfun_product_domains::remote_desktop::{
+        RemoteDesktopCodec, RemoteDesktopSessionConfig,
+    };
+
+    #[test]
+    fn only_explicit_quality_settings_reach_the_native_client() {
+        let env = |target_fps, bitrate_kbps, codec| {
+            explicit_quality_env(&RemoteDesktopSessionConfig {
+                target_fps,
+                bitrate_kbps,
+                codec,
+                ..Default::default()
+            })
+        };
+        assert!(env(0, 0, RemoteDesktopCodec::Hevc).is_empty());
+        assert_eq!(
+            env(60, 30000, RemoteDesktopCodec::Av1),
+            [
+                ("OPENBITFUN_RUSTDESK_FPS", "60".to_string()),
+                ("OPENBITFUN_RUSTDESK_IMAGE_QUALITY", "best".to_string()),
+                ("OPENBITFUN_RUSTDESK_CODEC", "av1".to_string()),
+            ]
+        );
+        for (kbps, quality) in [(2000, "low"), (4000, "balanced"), (15000, "best")] {
+            assert_eq!(
+                env(0, kbps, RemoteDesktopCodec::Hevc),
+                [("OPENBITFUN_RUSTDESK_IMAGE_QUALITY", quality.to_string())]
+            );
+        }
+        assert_eq!(env(500, 0, RemoteDesktopCodec::Hevc)[0].1, "120");
+    }
 
     #[test]
     fn stable_peer_key_matches_rustdesk_direct_domain_port_contract() {

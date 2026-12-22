@@ -121,7 +121,6 @@ futures-util = "0.3.31"
 # Serialization
 serde = { version = "1.0", features = ["derive"] }
 jsonschema = { version = "0.64", default-features = false }
-schemars = { version = "1.2.2", default-features = false, features = ["std"] }
 serde_json = "1.0"
 jsonrepair-rs = { version = "0.2.7", default-features = false }
 serde_yaml = "0.9"
@@ -155,7 +154,6 @@ chrono-tz = "0.10.4"
 fern = { version = "0.7.1", default-features = false }
 cron = "0.15.0"
 regex = "1"
-tokenizers = { version = "0.22.2", default-features = false }
 base64 = "0.22"
 image = { version = "0.25", default-features = false }
 md5 = "0.7"
@@ -230,7 +228,6 @@ grep-regex = "0.1"
 globset = "0.4"
 
 # SSE
-eventsource-stream = "0.2.3"
 sse-stream = "0.2.3"
 
 # Command detection (cross-platform)

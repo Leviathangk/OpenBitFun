@@ -22,7 +22,7 @@ pub fn route_tier_from_mesh(route: Option<&MeshRoute>) -> RemoteDesktopRouteTier
         Some(MeshRoute::DirectIpv4) | Some(MeshRoute::DirectIpv6) => {
             RemoteDesktopRouteTier::DirectWan
         }
-        Some(MeshRoute::RelayedPeer { .. }) => RemoteDesktopRouteTier::RelayedPeer,
+        Some(MeshRoute::RelayedPeer) => RemoteDesktopRouteTier::RelayedPeer,
         Some(MeshRoute::RelayedServer) => RemoteDesktopRouteTier::RelayedServer,
         None => RemoteDesktopRouteTier::Unknown,
     }

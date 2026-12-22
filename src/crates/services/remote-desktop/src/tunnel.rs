@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use openbitfun_link::Link;
+use openbitfun_link::{enlarge_udp_buffers, Link};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
@@ -216,7 +216,10 @@ impl HostViewerUdpTunnel {
                         }
 
                         let local_udp = match UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await {
-                            Ok(sock) => sock,
+                            Ok(sock) => {
+                                enlarge_udp_buffers(&sock);
+                                sock
+                            }
                             Err(err) => {
                                 log::debug!("Host RustDesk loopback UDP bind failed: {err}");
                                 continue;

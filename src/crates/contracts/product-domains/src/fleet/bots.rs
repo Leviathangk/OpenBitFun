@@ -4,8 +4,8 @@
 //! account-level capabilities hosted on any online runtime device (Desktop or
 //! CLI daemon):
 //!
-//! - One runtime device may host multiple channels simultaneously (e.g. WeChat
-//!   + Feishu + Telegram on an always-on server), and different devices may
+//! - One runtime device may host multiple channels simultaneously (e.g. WeChat,
+//!   Feishu, and Telegram on an always-on server), and different devices may
 //!   host different channels at the same time.
 //! - Each runtime host publishes its local channel states (never credentials)
 //!   in `FleetDigest::bots`; non-secret ownership records also travel in the

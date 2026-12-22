@@ -40,6 +40,10 @@ pub use udp::{
     LinkUdpSocket, LINK_UDP_SAFE_PAYLOAD_BYTES, MESH_SUNSHINE_PORT_FIRST, MESH_SUNSHINE_PORT_LAST,
 };
 
+/// Raises a UDP socket's kernel buffers for media bursts, best effort. Link's own
+/// sockets already have them; use it on loopback sockets that feed Link.
+pub use easytier::openbitfun::enlarge_udp_buffers;
+
 /// The EasyTier release the fork is based on, as nodes report it.
 pub const EASYTIER_VERSION: &str = easytier::VERSION;
 

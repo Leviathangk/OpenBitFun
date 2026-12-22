@@ -66,6 +66,10 @@ export const optionalDependencyFeatureOwnerRules = [
       { depName: 'ignore', ownerFeatures: ['filesystem'] },
       { depName: 'cap-std', ownerFeatures: ['workspace-reader'] },
       { depName: 'libc', ownerFeatures: ['credential-vault', 'local-storage', 'process-runtime', 'workspace-reader'] },
+      {
+        depName: 'log',
+        ownerFeatures: ['credential-vault', 'filesystem', 'json-io', 'process-runtime', 'workspace-instructions'],
+      },
       { depName: 'rand', ownerFeatures: ['credential-vault'] },
       {
         depName: 'regex',
@@ -1564,6 +1568,7 @@ export const coreClosedFeatureProfileRules = [
       'dep:base64',
       'dep:chrono',
       'dep:ignore',
+      'dep:log',
       'dep:openbitfun-core-types',
       'dep:regex',
       'dep:sha2',
@@ -1580,6 +1585,7 @@ export const coreClosedFeatureProfileRules = [
     featureName: 'json-io',
     requiredFeatureRefs: [
       'dep:fs2',
+      'dep:log',
       'dep:tokio',
       'dep:windows',
       'tokio/fs',
@@ -1636,6 +1642,7 @@ export const coreClosedFeatureProfileRules = [
     featureName: 'process-runtime',
     requiredFeatureRefs: [
       'dep:libc',
+      'dep:log',
       'dep:tokio',
       'dep:which',
       'dep:win32job',
@@ -1657,6 +1664,7 @@ export const coreClosedFeatureProfileRules = [
     featureName: 'workspace-instructions',
     requiredFeatureRefs: [
       'dep:globset',
+      'dep:log',
       'dep:regex',
       'dep:serde_yaml',
       'dep:tokio',

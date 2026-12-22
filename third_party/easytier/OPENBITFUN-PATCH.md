@@ -260,6 +260,16 @@ network namespaces).
     `openbitfun-link` to eliminate 1 s `smoltcp` minimum-RTO stalls on 1–3%
     loss WAN UDP P2P paths. No wire or peer version change.
 
+19. **Larger kernel buffers on UDP sockets** (`openbitfun.rs`
+    `enlarge_udp_buffers`, `tunnel/common.rs` `Bindable for UdpSocket`).
+    Every UDP socket created through `bind` asks for 2 MiB send and receive
+    buffers, halving the request down to 256 KiB when the system rejects it
+    and never shrinking a buffer. Why: with the Windows (64 KiB) and Linux
+    (208 KiB) defaults a video keyframe plus its FEC repairs overflows the
+    kernel queue whenever the receiving task is scheduled late, and the loss
+    looks like network loss. Linux clamps to `net.core.rmem_max` /
+    `wmem_max`. No wire or peer version change.
+
 The data plane (`DataPlaneTcpStream`/`DataPlaneTcpListener`,
 `CoreInstance::data_plane_tcp_connect/bind`) is used unchanged: it is
 upstream's in-process virtual TCP over the node's smoltcp stack.
