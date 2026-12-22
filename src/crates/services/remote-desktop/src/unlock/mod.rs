@@ -311,7 +311,7 @@ impl RemoteUnlockManager {
         }
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
     fn is_fixture(&self) -> bool {
         #[cfg(test)]
         return self.screen_override.is_some();
