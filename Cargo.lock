@@ -6071,6 +6071,7 @@ dependencies = [
  "uuid",
  "windows 0.61.3",
  "winsplit",
+ "zeroize",
  "zip 4.6.1",
 ]
 

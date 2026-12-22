@@ -135,10 +135,10 @@ an update.
 **View only** in **Controls & shortcuts** reconnects without keyboard, mouse,
 unlock, clipboard sync or file transfer. The toolbar shows **View only**. You can still toggle the
 performance overlay and reconnect from **Controls & shortcuts**.
-To allow automatic unlocking on supported computers, enable
-**Allow unlocking this device** in the computer's settings. Locking the
-computer again ends the session, including clipboard and file access.
-Reconnect in control mode to request a new authorized unlock.
+A computer accepts remote desktop only after you turn on **Allow remote desktop
+control** in its settings and enter its login password there. It can then unlock
+its screen when a control session starts. Reconnect in control mode to unlock a
+computer that was locked during a view-only session.
 
 If **Lock and disconnect** appears, finish pending transfers and confirm
 the remote computer's name before locking it. Close any other sessions

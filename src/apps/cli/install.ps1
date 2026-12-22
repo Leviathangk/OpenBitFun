@@ -256,7 +256,12 @@ else {
             }
         }
         Write-Host '[1/3] Building openbitfun...'
-        & cargo build -p openbitfun-cli --release --bin openbitfun
+        $packages = @('-p', 'openbitfun-cli', '--bin', 'openbitfun')
+        if ($env:OPENBITFUN_CLI_REMOTE_DESKTOP -eq '1') {
+            # Windows hosts a desktop only through this service.
+            $packages += @('-p', 'openbitfun-remote-desktop', '--bin', 'openbitfun-rd-service')
+        }
+        & cargo build --release @packages
         Assert-CommandSucceeded 'cargo build'
     }
     finally {
@@ -271,7 +276,17 @@ Assert-PluginHostResources $pluginHostSource
 
 Write-Host '[2/3] Installing executable...'
 $mediaDir = Split-Path -Parent $primarySource
-$mediaStager = if ($env:OPENBITFUN_CLI_REMOTE_DESKTOP -eq '1' -and ((Test-Path -LiteralPath (Join-Path $mediaDir 'openbitfun-rustdesk.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $mediaDir 'rustdesk\openbitfun-rustdesk.exe') -PathType Leaf))) { Join-Path $repoRoot 'scripts\cli\stage-remote-desktop.mjs' }
+$mediaStager = $null
+if ($env:OPENBITFUN_CLI_REMOTE_DESKTOP -eq '1') {
+    # The pinned release, or OPENBITFUN_RUSTDESK_BIN. A complete copy is reused.
+    if (-not (Test-Path -LiteralPath (Join-Path $mediaDir 'openbitfun-rustdesk.exe') -PathType Leaf)) {
+        $provision = @((Join-Path $repoRoot 'scripts\ci\install-remote-desktop.mjs'), '--dir', $mediaDir)
+        if ($env:CARGO_BUILD_TARGET) { $provision += @('--target', $env:CARGO_BUILD_TARGET) }
+        & node @provision
+        Assert-CommandSucceeded 'Provision the remote desktop sidecar'
+    }
+    $mediaStager = Join-Path $repoRoot 'scripts\cli\stage-remote-desktop.mjs'
+}
 Install-OpenBitFunCli $primarySource $pluginHostSource $BinDir $mediaStager
 Write-Host "Installed: $primaryInstalled"
 Write-Host "Installed plugin Host resources: $(Join-Path $BinDir 'resources\ext-host')"

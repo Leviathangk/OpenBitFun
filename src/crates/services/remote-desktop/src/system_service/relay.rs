@@ -1,0 +1,206 @@
+//! Carries the desktop host's JSON lines over one service connection.
+//!
+//! Client to service: the host's own input lines, then `close` for an orderly
+//! end. A lost connection has the same effect. Service to client: the host's
+//! output lines unchanged, plus `hostStderr` and `hostExit` events.
+
+use std::future::Future;
+use std::time::Duration;
+
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+
+/// Sent instead of closing the connection when the caller wants to know that
+/// the host has restored the display and released held keys.
+pub(crate) const CLOSE_LINE: &str = "close";
+/// Time a host has to clean up before it is ended.
+const GRACE: Duration = Duration::from_millis(1500);
+
+pub(super) struct HostStreams<I, O, E> {
+    pub stdin: I,
+    pub stdout: O,
+    pub stderr: E,
+}
+
+fn stderr_event(line: &str) -> String {
+    let line: String = line.trim().chars().take(400).collect();
+    serde_json::json!({ "type": "hostStderr", "line": line }).to_string()
+}
+
+#[cfg(target_os = "windows")]
+pub(super) fn exit_event(code: Option<u32>) -> String {
+    serde_json::json!({ "type": "hostExit", "code": code }).to_string()
+}
+
+pub(super) async fn send_line<W: AsyncWrite + Unpin>(
+    client: &mut W,
+    line: &str,
+) -> std::io::Result<()> {
+    client.write_all(format!("{line}\n").as_bytes()).await?;
+    client.flush().await
+}
+
+/// Returns when the host closed its output, or when the caller, the
+/// connection or `stop` ended the session and the grace period is over.
+/// The owner must then end the host process.
+pub(super) async fn run<R, W, I, O, E>(
+    mut requests: R,
+    client: &mut W,
+    host: HostStreams<I, O, E>,
+    stop: impl Future<Output = ()>,
+) where
+    R: AsyncBufRead + Unpin,
+    W: AsyncWrite + Unpin,
+    I: AsyncWrite + Unpin,
+    O: AsyncRead + Unpin,
+    E: AsyncRead + Unpin,
+{
+    let HostStreams {
+        mut stdin,
+        stdout,
+        stderr,
+    } = host;
+    // Owns stdin: finishing for any reason closes it, which ends the host.
+    let forward = async move {
+        while let Ok(line) = super::read_frame(&mut requests).await {
+            if line.trim() == CLOSE_LINE
+                || stdin.write_all(line.as_bytes()).await.is_err()
+                || stdin.flush().await.is_err()
+            {
+                break;
+            }
+        }
+    };
+    let output = async {
+        let mut stdout = BufReader::new(stdout).lines();
+        let mut stderr = BufReader::new(stderr).lines();
+        let (mut out_open, mut err_open, mut connected) = (true, true, true);
+        while out_open || err_open {
+            let line = tokio::select! {
+                line = stdout.next_line(), if out_open => match line {
+                    Ok(Some(line)) => line,
+                    _ => { out_open = false; continue; }
+                },
+                line = stderr.next_line(), if err_open => match line {
+                    Ok(Some(line)) => stderr_event(&line),
+                    _ => { err_open = false; continue; }
+                },
+            };
+            // Keep draining after a disconnect. A host blocked on a full pipe
+            // could not restore the display.
+            connected = connected && send_line(client, &line).await.is_ok();
+        }
+    };
+    tokio::pin!(output);
+    {
+        let ended = async {
+            tokio::select! {
+                () = forward => {}
+                () = stop => {}
+            }
+        };
+        tokio::select! {
+            () = &mut output => return,
+            () = ended => {}
+        }
+    }
+    let _ = tokio::time::timeout(GRACE, output).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{duplex, split, AsyncReadExt, DuplexStream};
+
+    struct Fixture {
+        caller: DuplexStream,
+        host_in: DuplexStream,
+        host_out: DuplexStream,
+        host_err: DuplexStream,
+        stop: tokio::sync::oneshot::Sender<()>,
+        relay: tokio::task::JoinHandle<()>,
+    }
+
+    fn start() -> Fixture {
+        let (caller, service) = duplex(4096);
+        let (stdin, host_in) = duplex(4096);
+        let (stdout, host_out) = duplex(4096);
+        let (stderr, host_err) = duplex(4096);
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let relay = tokio::spawn(async move {
+            let (reader, mut writer) = split(service);
+            let host = HostStreams {
+                stdin,
+                stdout,
+                stderr,
+            };
+            run(BufReader::new(reader), &mut writer, host, async {
+                let _ = stopped.await;
+            })
+            .await;
+        });
+        Fixture {
+            caller,
+            host_in,
+            host_out,
+            host_err,
+            stop,
+            relay,
+        }
+    }
+
+    #[tokio::test]
+    async fn lines_pass_through_and_close_waits_for_the_hosts_last_words() {
+        let mut f = start();
+        f.caller.write_all(b"{\"protocol\":2}\n").await.unwrap();
+        let mut host_in = BufReader::new(f.host_in).lines();
+        assert_eq!(
+            host_in.next_line().await.unwrap().unwrap(),
+            r#"{"protocol":2}"#
+        );
+        f.host_out
+            .write_all(b"{\"type\":\"ready\"}\n")
+            .await
+            .unwrap();
+        let (reader, mut writer) = split(f.caller);
+        let mut caller = BufReader::new(reader).lines();
+        assert_eq!(
+            caller.next_line().await.unwrap().unwrap(),
+            r#"{"type":"ready"}"#
+        );
+        f.host_err.write_all(b"warn \"x\"\n").await.unwrap();
+        assert_eq!(
+            caller.next_line().await.unwrap().unwrap(),
+            r#"{"line":"warn \"x\"","type":"hostStderr"}"#
+        );
+        writer.write_all(b"close\n").await.unwrap();
+        assert!(
+            host_in.next_line().await.unwrap().is_none(),
+            "stdin must close"
+        );
+        f.host_out.write_all(b"restored\n").await.unwrap();
+        assert_eq!(caller.next_line().await.unwrap().unwrap(), "restored");
+        drop((f.host_out, f.host_err));
+        f.relay.await.unwrap();
+        drop(f.stop);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn disconnect_and_revocation_close_the_host_within_the_grace_period() {
+        for revoke in [false, true] {
+            let mut f = start();
+            let caller = if revoke {
+                f.stop.send(()).unwrap();
+                Some(f.caller)
+            } else {
+                drop(f.caller);
+                None
+            };
+            let mut rest = Vec::new();
+            f.host_in.read_to_end(&mut rest).await.unwrap();
+            assert!(rest.is_empty());
+            // This host never exits by itself.
+            f.relay.await.unwrap();
+            drop((caller, f.host_out, f.host_err));
+        }
+    }
+}

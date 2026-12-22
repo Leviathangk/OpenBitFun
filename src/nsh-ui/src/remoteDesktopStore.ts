@@ -104,6 +104,8 @@ export interface RemoteDesktopUnlockStatus {
   hasPassword: boolean;
   supported: boolean;
   helperReady: boolean;
+  /** The installed Windows service still works, but is older than this app. */
+  updateAvailable: boolean;
   setupReason: string | null;
   username: string;
   platform: string;
@@ -242,7 +244,7 @@ export const remoteDesktopTouchMode = signal<RemoteDesktopTouchMode>("pointAndDr
 export const remoteDesktopNativeTouch = signal(false);
 export const remoteDesktopShowStats = signal(false);
 
-// Local-only host setting ("Allow unlocking this device") in Settings -> Account -> Devices.
+// Local-only host setting ("Allow remote desktop control") in Settings -> Account -> Devices.
 export const remoteDesktopUnlockStatus = signal<RemoteDesktopUnlockStatus | null>(null);
 export const remoteDesktopUnlockLoaded = signal(false);
 export const remoteDesktopUnlockSaving = signal(false);
@@ -527,6 +529,7 @@ function normalizeUnlockStatus(value: RemoteDesktopUnlockStatus): RemoteDesktopU
     hasPassword: value.hasPassword === true,
     supported: value.supported !== false,
     helperReady: value.helperReady === true,
+    updateAvailable: value.updateAvailable === true,
     setupReason: typeof value.setupReason === "string" ? value.setupReason : null,
     username: typeof value.username === "string" ? value.username : "",
     platform: typeof value.platform === "string" ? value.platform : platform.os,
@@ -555,7 +558,7 @@ export async function loadRemoteDesktopUnlockStatus(): Promise<void> {
   }
 }
 
-/** Updates local-only "Allow unlocking this device" settings (encrypts locally or wipes on disable). */
+/** Switches local-only "Allow remote desktop control" (encrypts the password locally or wipes it on disable). */
 export async function saveRemoteDesktopUnlock(input: {
   enabled: boolean;
   password?: string | null;
@@ -601,6 +604,8 @@ function inputUnavailable(error: unknown): boolean {
 export function formatRemoteDesktopError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? "");
   if (raw.includes("view_only_unsupported")) return tr("remoteDesktop.error.viewOnlyUnsupported");
+  if (raw.includes("remote_desktop_access_disabled")) return tr("remoteDesktop.error.accessDisabled");
+  if (raw.includes("remote_desktop_locked_view_only")) return tr("remoteDesktop.error.lockedViewOnly");
   if (raw.includes("remote_desktop_busy")) return tr("remoteDesktop.error.sessionsBusy");
   if (raw.includes("screen_share_consent")) return tr("devices.screenAccessPortal");
   if (

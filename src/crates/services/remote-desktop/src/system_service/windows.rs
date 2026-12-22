@@ -1,9 +1,10 @@
 //! Native Windows System Service (`OpenBitFunRemoteDesktopService`, `NT AUTHORITY\SYSTEM`).
 //!
-//! Installed via an explicit local UAC prompt. A request is accepted only
-//! from the logged-in console account for its own confirmed lock screen.
-//! The host verifies that the pipe owner is the service registered with SCM.
-//! No policy edits, caller-specified executable launches or UAC interaction.
+//! Installed via an explicit local UAC prompt, which also approves the account
+//! that may start the desktop host (see [`desktop`]). An unlock request is
+//! accepted only from the logged-in console account for its own confirmed lock
+//! screen. The client verifies that the pipe owner is the service registered
+//! with SCM. No policy edits or caller-specified executable launches.
 
 use std::ffi::c_void;
 use std::io::BufRead;
@@ -15,13 +16,13 @@ use std::time::Duration;
 
 use openbitfun_services_core::process_manager::{create_command, create_tokio_command};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
+use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, ServerOptions};
 use tokio::sync::Notify;
 use windows::core::{HSTRING, PCSTR, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, FreeLibrary, LocalFree, SetHandleInformation, ERROR_CALL_NOT_IMPLEMENTED,
-    ERROR_CANCELLED, ERROR_PIPE_BUSY, ERROR_SERVICE_ALREADY_RUNNING, HANDLE, HANDLE_FLAGS,
-    HANDLE_FLAG_INHERIT, HLOCAL, HWND, NO_ERROR, WAIT_OBJECT_0,
+    ERROR_CANCELLED, ERROR_PIPE_BUSY, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
+    HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HLOCAL, HWND, NO_ERROR, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -33,27 +34,26 @@ use windows::Win32::Security::{
 };
 use windows::Win32::Storage::FileSystem::{MoveFileExW, WriteFile, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::{
-    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
+    CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Pipes::{
     CreatePipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
     GetNamedPipeServerProcessId,
 };
-use windows::Win32::System::RemoteDesktop::{
-    WTSConnectSessionW, WTSGetActiveConsoleSessionId, WTSQueryUserToken,
-};
+use windows::Win32::System::RemoteDesktop::{WTSConnectSessionW, WTSQueryUserToken};
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
-    CreateServiceW, OpenSCManagerW, OpenServiceW, QueryServiceStatus, QueryServiceStatusEx,
-    RegisterServiceCtrlHandlerExW, SetServiceStatus, StartServiceCtrlDispatcherW, StartServiceW,
-    SC_ACTION, SC_ACTION_RESTART, SC_MANAGER_ALL_ACCESS, SC_MANAGER_CONNECT,
-    SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_PRESHUTDOWN, SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS,
-    SERVICE_AUTO_START, SERVICE_CONFIG_FAILURE_ACTIONS, SERVICE_CONTROL_INTERROGATE,
-    SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_STOP, SERVICE_ERROR_NORMAL,
-    SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START_PENDING,
-    SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE, SERVICE_STATUS_PROCESS,
-    SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW, SERVICE_WIN32_OWN_PROCESS,
+    CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
+    QueryServiceStatusEx, RegisterServiceCtrlHandlerExW, SetServiceStatus,
+    StartServiceCtrlDispatcherW, StartServiceW, SC_ACTION, SC_ACTION_RESTART,
+    SC_MANAGER_ALL_ACCESS, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_ACCEPT_PRESHUTDOWN,
+    SERVICE_ACCEPT_STOP, SERVICE_ALL_ACCESS, SERVICE_AUTO_START, SERVICE_CONFIG_FAILURE_ACTIONS,
+    SERVICE_CONTROL_INTERROGATE, SERVICE_CONTROL_PRESHUTDOWN, SERVICE_CONTROL_STOP,
+    SERVICE_ERROR_NORMAL, SERVICE_FAILURE_ACTIONSW, SERVICE_QUERY_STATUS, SERVICE_RUNNING,
+    SERVICE_START_PENDING, SERVICE_STATUS, SERVICE_STATUS_CURRENT_STATE, SERVICE_STATUS_HANDLE,
+    SERVICE_STATUS_PROCESS, SERVICE_STOPPED, SERVICE_STOP_PENDING, SERVICE_TABLE_ENTRYW,
+    SERVICE_WIN32_OWN_PROCESS,
 };
 use windows::Win32::System::Threading::{
     CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
@@ -66,12 +66,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VIRTUAL_KEY, VK_A, VK_BACK, VK_CONTROL, VK_RETURN, VK_SPACE,
 };
 use windows::Win32::UI::Shell::{
-    ShellExecuteExW, SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
+    FOLDERID_ProgramFiles, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT,
+    SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{find_service_binary, ServiceRequest, ServiceResponse, SERVICE_BINARY_BASENAME};
+
+pub(crate) mod desktop;
 
 const SERVICE_NAME: &str = "OpenBitFunRemoteDesktopService";
 const SERVICE_DISPLAY_NAME: &str = "OpenBitFun Remote Desktop Service";
@@ -84,7 +87,26 @@ static SERVICE_STATUS_HANDLE_RAW: AtomicIsize = AtomicIsize::new(0);
 static SERVICE_STOP_NOTIFY: OnceLock<Arc<Notify>> = OnceLock::new();
 static WINDOWS_INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Below Program Files, where only administrators can write at any level. The
+/// folder comes from the system, not from a variable the caller could set.
 fn installed_service_dir() -> PathBuf {
+    // SAFETY: the shell allocates the string. CoTaskMemFree owns it afterwards.
+    let base = unsafe {
+        SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None)
+            .ok()
+            .and_then(|path| {
+                let text = path.to_string().ok();
+                CoTaskMemFree(Some(path.0.cast()));
+                text
+            })
+    };
+    PathBuf::from(base.unwrap_or_else(|| r"C:\Program Files".into()))
+        .join("OpenBitFun Remote Desktop Service")
+}
+
+/// Releases up to 2.0.0 installed below ProgramData, where any user may own
+/// the parent directory.
+fn legacy_service_dir() -> PathBuf {
     let base = std::env::var("ProgramData").unwrap_or_else(|_| r"C:\ProgramData".to_string());
     PathBuf::from(base).join("OpenBitFun").join("service")
 }
@@ -94,6 +116,7 @@ fn installed_service_exe() -> PathBuf {
 }
 
 fn is_process_elevated() -> bool {
+    // SAFETY: the output matches the size passed for this class.
     unsafe {
         let mut token = HANDLE::default();
         if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).is_err() {
@@ -124,6 +147,19 @@ async fn send_request(
     expected_pid: Option<u32>,
     allowed: &(dyn Fn() -> bool + Sync),
 ) -> Result<ServiceResponse, String> {
+    exchange(req, timeout, expected_pid, allowed)
+        .await
+        .map(|(response, _)| response)
+}
+
+/// One request and its reply. The connection stays usable for operations that
+/// continue after the reply.
+async fn exchange(
+    req: &ServiceRequest,
+    timeout: Duration,
+    expected_pid: Option<u32>,
+    allowed: &(dyn Fn() -> bool + Sync),
+) -> Result<(ServiceResponse, BufReader<NamedPipeClient>), String> {
     let mut payload =
         Zeroizing::new(serde_json::to_vec(req).map_err(|_| "service_ipc_encode_failed")?);
     payload.push(b'\n');
@@ -156,6 +192,7 @@ async fn send_request(
             )
         })?;
         let mut pid = 0;
+        // SAFETY: `client` keeps the pipe handle open for the call.
         unsafe { GetNamedPipeServerProcessId(HANDLE(client.as_raw_handle()), &mut pid) }
             .map_err(|_| "cannot verify the remote desktop service")?;
         if pid == 0 || verified_service_pid() != Some(pid) || expected_pid.is_some_and(|p| p != pid)
@@ -177,7 +214,7 @@ async fn send_request(
         if matches!(req, ServiceRequest::Ping) && response.pid != Some(pid) {
             return Err("unexpected service identity".into());
         }
-        Ok(response)
+        Ok((response, reader))
     })
     .await
     .map_err(|_| format!("timed out communicating with {SERVICE_NAME}"))?
@@ -219,12 +256,13 @@ pub async fn ping_service() -> Result<ServiceResponse, String> {
 
 pub async fn ensure_installed(_username: &str) -> Result<(), String> {
     let _install_guard = WINDOWS_INSTALL_LOCK.lock().await;
-    if ping_service()
-        .await
-        .is_ok_and(|r| r.supports_unlock() && r.disconnected_session_unlock)
-    {
+    let ready = |r: ServiceResponse| r.supports_desktop() && r.disconnected_session_unlock;
+    if ping_service().await.is_ok_and(ready) && !desktop::host_outdated() {
         return Ok(());
     }
+    // The UAC prompt approves this account for the LocalSystem desktop host.
+    let account = desktop::current_user_sid()
+        .ok_or("unlock_windows_install_failed: this account could not be identified")?;
 
     let source_exe = find_service_binary().ok_or_else(|| {
         "unlock_windows_install_failed: openbitfun-rd-service.exe was not found next to OpenBitFun; rebuild or reinstall OpenBitFun"
@@ -245,8 +283,9 @@ pub async fn ensure_installed(_username: &str) -> Result<(), String> {
             source_exe.display()
         );
         let mut cmd = create_tokio_command(&source_exe);
-        cmd.arg("--install").arg("--log").arg(&log_path);
-        match tokio::time::timeout(Duration::from_secs(30), cmd.output()).await {
+        cmd.args(["--install", "--authorize", &account, "--log"])
+            .arg(&log_path);
+        match tokio::time::timeout(Duration::from_secs(90), cmd.output()).await {
             Ok(Ok(out)) if out.status.success() => Ok(()),
             Ok(Ok(out)) => {
                 let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -269,9 +308,11 @@ pub async fn ensure_installed(_username: &str) -> Result<(), String> {
         );
         let exe_for_uac = source_exe.clone();
         let log_for_uac = log_path.clone();
-        tokio::task::spawn_blocking(move || run_elevated_install(&exe_for_uac, &log_for_uac))
-            .await
-            .map_err(|e| format!("unlock_windows_install_failed: UAC worker failed ({e})"))?
+        tokio::task::spawn_blocking(move || {
+            run_elevated_install(&exe_for_uac, &account, &log_for_uac)
+        })
+        .await
+        .map_err(|e| format!("unlock_windows_install_failed: UAC worker failed ({e})"))?
     };
 
     let detail = std::fs::read_to_string(&log_path)
@@ -290,7 +331,7 @@ pub async fn ensure_installed(_username: &str) -> Result<(), String> {
     }
 
     for _ in 0..24 {
-        if ping_service().await.is_ok_and(|r| r.supports_unlock()) {
+        if ping_service().await.is_ok_and(ready) {
             return Ok(());
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
@@ -315,15 +356,17 @@ fn installation_error(error: &windows::core::Error) -> String {
 /// Calls Win32 `ShellExecuteExW` directly from our active GUI process (with COM STA initialized
 /// and `hwnd = GetForegroundWindow()`) so Windows always presents the UAC consent prompt cleanly
 /// in the foreground.
-fn run_elevated_install(service_exe: &Path, log_path: &Path) -> Result<(), String> {
+fn run_elevated_install(service_exe: &Path, account: &str, log_path: &Path) -> Result<(), String> {
     let verb = HSTRING::from("runas");
     let file = HSTRING::from(service_exe.as_os_str());
     let dir = service_exe.parent().map(|p| HSTRING::from(p.as_os_str()));
     let params = HSTRING::from(format!(
-        "--install --log \"{}\"",
+        "--install --authorize {account} --log \"{}\"",
         log_path.to_string_lossy().replace('"', "\\\"")
     ));
 
+    // SAFETY: every string referenced by `sei` lives until the call returns, and COM is
+    // released on the thread that initialized it.
     unsafe {
         let com_init = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         let hwnd: HWND = GetForegroundWindow();
@@ -418,17 +461,24 @@ pub(super) async fn unlock(
 }
 
 // ---------------------------------------------------------------------------
-// Service executable CLI (`--install`, `--service`, `--winlogon-worker`)
+// Service executable CLI (`--install`, `--service`, `--winlogon-worker`, `--revoke`, `--remove`)
 // ---------------------------------------------------------------------------
 
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     let mut log_path: Option<PathBuf> = None;
     let mut target_session: Option<u32> = None;
+    let mut account: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
         if args[i] == "--log" {
             if let Some(p) = args.get(i + 1) {
                 log_path = Some(PathBuf::from(p));
+                i += 2;
+                continue;
+            }
+        } else if args[i] == "--authorize" {
+            if let Some(sid) = args.get(i + 1) {
+                account = Some(sid);
                 i += 2;
                 continue;
             }
@@ -444,7 +494,15 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
 
     let mode = args.first().map(String::as_str).unwrap_or("--service");
     let res = match mode {
-        "--install" => install_windows_service(),
+        "--install" => install_windows_service(account),
+        // A per-user uninstall withdraws that user. It needs no administrator.
+        "--revoke" => tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| e.to_string())
+            .and_then(|runtime| runtime.block_on(desktop::revoke())),
+        // Uninstalling for all users, as administrator, takes the service along.
+        "--remove" => remove_windows_service(),
         "--service" => run_windows_service_dispatcher(),
         "--winlogon-worker" => run_winlogon_worker(target_session),
         other => Err(format!("unknown argument: {other}")),
@@ -458,7 +516,7 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
     res
 }
 
-fn install_windows_service() -> Result<(), String> {
+fn install_windows_service(account: Option<&str>) -> Result<(), String> {
     let current_exe = std::env::current_exe()
         .map_err(|e| format!("failed to locate current service executable: {e}"))?;
     let target_dir = installed_service_dir();
@@ -512,12 +570,18 @@ fn install_windows_service() -> Result<(), String> {
         // Re-apply explicit ACL on the final target path to ensure consistent ownership/ACEs.
         apply_service_exe_acl(&target_exe)?;
     }
+    desktop::install_host(&target_dir)?;
+    if let Some(sid) = account {
+        super::access::authorize(&target_dir, sid)
+            .map_err(|e| format!("failed to approve this account: {e}"))?;
+    }
 
     // Register or update the LocalSystem Windows Service and start it immediately.
     let bin_path = HSTRING::from(format!("\"{}\" --service", target_exe.to_string_lossy()));
     let svc_name = HSTRING::from(SERVICE_NAME);
     let display_name = HSTRING::from(SERVICE_DISPLAY_NAME);
 
+    // SAFETY: all strings outlive the calls and each SCM handle is closed on every path.
     unsafe {
         let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
             .map_err(|e| format!("OpenSCManagerW failed: {e}"))?;
@@ -623,7 +687,56 @@ fn install_windows_service() -> Result<(), String> {
         }
     }
 
+    // The registered service no longer refers to the previous location.
+    let legacy = legacy_service_dir();
+    let _ = std::fs::remove_file(legacy.join(SERVICE_BINARY_BASENAME));
+    super::cleanup_stale_service_files(&legacy, SERVICE_BINARY_BASENAME);
+    let _ = std::fs::remove_dir(&legacy);
+
     Ok(())
+}
+
+fn remove_windows_service() -> Result<(), String> {
+    if !is_process_elevated() {
+        return Err("removing the remote desktop service needs an administrator".into());
+    }
+    // Stopping the service also ends every desktop host it started.
+    stop_existing_service_if_running();
+    let svc_name = HSTRING::from(SERVICE_NAME);
+    // SAFETY: the name outlives the calls and each SCM handle is closed on every path.
+    let deleted = unsafe {
+        let scm = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS)
+            .map_err(|e| format!("OpenSCManagerW failed: {e}"))?;
+        let deleted = match OpenServiceW(scm, PCWSTR(svc_name.as_ptr()), SERVICE_ALL_ACCESS) {
+            Ok(svc) => {
+                let deleted = DeleteService(svc).map_err(|e| format!("DeleteService failed: {e}"));
+                let _ = CloseServiceHandle(svc);
+                deleted
+            }
+            Err(e) if e.code() == ERROR_SERVICE_DOES_NOT_EXIST.to_hresult() => Ok(()),
+            Err(e) => Err(format!("OpenServiceW failed: {e}")),
+        };
+        let _ = CloseServiceHandle(scm);
+        deleted
+    };
+    // The approvals go first: a leftover file must not approve anybody later.
+    let directory = installed_service_dir();
+    if let Err(e) = std::fs::remove_file(directory.join(super::access::FILE_NAME)) {
+        if e.kind() != std::io::ErrorKind::NotFound {
+            return Err(format!("failed to withdraw the approved accounts: {e}"));
+        }
+    }
+    if let Ok(entries) = std::fs::read_dir(&directory) {
+        for entry in entries.flatten() {
+            if std::fs::remove_file(entry.path()).is_err() {
+                schedule_delete_on_reboot(&entry.path());
+            }
+        }
+        if std::fs::remove_dir(&directory).is_err() {
+            schedule_delete_on_reboot(&directory);
+        }
+    }
+    deleted
 }
 
 fn apply_service_exe_acl(path: &Path) -> Result<(), String> {
@@ -650,6 +763,7 @@ fn apply_service_exe_acl(path: &Path) -> Result<(), String> {
 
 fn schedule_delete_on_reboot(path: &Path) {
     let wide = HSTRING::from(path.as_os_str());
+    // SAFETY: the path is NUL-terminated and outlives the call.
     unsafe {
         let _ = MoveFileExW(
             PCWSTR(wide.as_ptr()),
@@ -664,6 +778,7 @@ fn query_service_status_process(
 ) -> Option<SERVICE_STATUS_PROCESS> {
     let mut status = SERVICE_STATUS_PROCESS::default();
     let mut needed = 0u32;
+    // SAFETY: the slice covers exactly one aligned status structure.
     unsafe {
         let output = std::slice::from_raw_parts_mut(
             std::ptr::from_mut(&mut status).cast::<u8>(),
@@ -685,6 +800,7 @@ fn stop_existing_service_if_running() {
         if pid == 0 || pid == current_pid || pid == *pid_slot {
             return;
         }
+        // SAFETY: a replaced handle is closed once. The caller closes the last one.
         unsafe {
             if let Ok(handle) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
                 if let Some(prev) = proc_slot.replace(handle) {
@@ -695,6 +811,7 @@ fn stop_existing_service_if_running() {
         }
     };
 
+    // SAFETY: service and process handles are closed after their last use.
     unsafe {
         let Ok(scm) = OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_ALL_ACCESS) else {
             return;
@@ -752,6 +869,7 @@ fn run_windows_service_dispatcher() -> Result<(), String> {
             lpServiceProc: None,
         },
     ];
+    // SAFETY: the table is terminated by a null entry and outlives this blocking call.
     unsafe {
         StartServiceCtrlDispatcherW(table.as_ptr())
             .map_err(|e| format!("StartServiceCtrlDispatcherW failed: {e}"))
@@ -777,6 +895,7 @@ fn set_scm_status(state: SERVICE_STATUS_CURRENT_STATE, controls_accepted: u32, e
             0
         },
     };
+    // SAFETY: the handle comes from RegisterServiceCtrlHandlerExW and is never closed.
     unsafe {
         let _ = SetServiceStatus(handle, &status);
     }
@@ -803,6 +922,7 @@ unsafe extern "system" fn service_control_handler(
 
 unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
     let svc_name = HSTRING::from(SERVICE_NAME);
+    // SAFETY: the handler is a static function without context.
     let Ok(handle) = (unsafe {
         RegisterServiceCtrlHandlerExW(
             PCWSTR(svc_name.as_ptr()),
@@ -838,10 +958,15 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
 
     // Best-effort cleanup of any `.old.*` / `.new.*` binaries left behind by prior upgrades.
     super::cleanup_stale_service_files(&installed_service_dir(), SERVICE_BINARY_BASENAME);
+    super::cleanup_stale_service_files(
+        &installed_service_dir(),
+        &crate::binaries::rustdesk_binary_name(),
+    );
 
     rt.block_on(run_pipe_server(stop_notify));
-    // Tear down Tokio worker threads and pipe handles BEFORE reporting SERVICE_STOPPED to SCM.
-    drop(rt);
+    // Tear down pipe handles and desktop hosts BEFORE reporting SERVICE_STOPPED to SCM.
+    // Reads from a host end with its process. Do not wait for a stuck one.
+    rt.shutdown_timeout(Duration::from_secs(3));
 
     set_scm_status(SERVICE_STOPPED, 0, NO_ERROR.0);
 }
@@ -851,6 +976,7 @@ fn create_service_pipe_instance(
 ) -> Result<tokio::net::windows::named_pipe::NamedPipeServer, String> {
     let mut sd = PSECURITY_DESCRIPTOR::default();
     let sddl_wide = HSTRING::from(SERVICE_PIPE_SDDL);
+    // SAFETY: on success `sd` owns an allocation that is freed below.
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
             PCWSTR(sddl_wide.as_ptr()),
@@ -865,6 +991,7 @@ fn create_service_pipe_instance(
         lpSecurityDescriptor: sd.0,
         bInheritHandle: false.into(),
     };
+    // SAFETY: `sa` and its descriptor stay valid during the call.
     let pipe_res = unsafe {
         ServerOptions::new()
             .first_pipe_instance(first)
@@ -877,6 +1004,7 @@ fn create_service_pipe_instance(
                 &mut sa as *mut SECURITY_ATTRIBUTES as *mut c_void,
             )
     };
+    // SAFETY: the descriptor was allocated by the conversion above.
     unsafe {
         if !sd.0.is_null() {
             let _ = LocalFree(Some(HLOCAL(sd.0)));
@@ -942,6 +1070,7 @@ async fn run_pipe_server(stop_notify: Arc<Notify>) {
 fn login_id(token: HANDLE) -> Option<windows::Win32::Foundation::LUID> {
     let mut stats = TOKEN_STATISTICS::default();
     let mut bytes = 0;
+    // SAFETY: the output matches the size passed for this class.
     unsafe {
         GetTokenInformation(
             token,
@@ -959,6 +1088,7 @@ fn login_id(token: HANDLE) -> Option<windows::Win32::Foundation::LUID> {
 /// with another login. Compare the OS-assigned logon IDs, not supplied names.
 fn authenticated_console_client(pipe: HANDLE, username: &str) -> Option<u32> {
     let (mut session, mut pid) = (0, 0);
+    // SAFETY: `pipe` stays open for the call. Every handle opened here is closed here.
     unsafe {
         GetNamedPipeClientSessionId(pipe, &mut session).ok()?;
         GetNamedPipeClientProcessId(pipe, &mut pid).ok()?;
@@ -989,13 +1119,18 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
         return;
     };
 
+    let caller = desktop::Caller::of(HANDLE(reader.get_ref().as_raw_handle()));
     let response = match serde_json::from_str::<ServiceRequest>(line.trim()) {
+        Ok(ServiceRequest::HostDesktop) => return desktop::serve(reader, caller).await,
+        Ok(ServiceRequest::RevokeDesktop) => desktop::revoke_caller(caller),
         Ok(ServiceRequest::Ping) => ServiceResponse {
             ok: true,
             as_system: true,
             pid: Some(std::process::id()),
             session_bound_unlock: true,
             disconnected_session_unlock: true,
+            desktop_host: desktop::installed_host().is_file(),
+            desktop_authorized: caller.is_some_and(|caller| caller.is_authorized()),
             ..Default::default()
         },
         Ok(ServiceRequest::Unlock { username, password }) => {
@@ -1049,10 +1184,16 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
 }
 
 fn duplicate_system_token_for_console_session() -> Result<HANDLE, String> {
-    let session_id = unsafe { WTSGetActiveConsoleSessionId() };
+    let session_id = crate::unlock::windows::active_console();
     if session_id == u32::MAX {
         return Err("no active Windows console session".to_string());
     }
+    system_token_for_session(session_id)
+}
+
+/// This service's own LocalSystem token, moved into an interactive session.
+fn system_token_for_session(session_id: u32) -> Result<HANDLE, String> {
+    // SAFETY: the caller owns the returned token. Others are closed on every path.
     unsafe {
         let mut cur_token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_ALL_ACCESS, &mut cur_token)
@@ -1083,9 +1224,11 @@ fn duplicate_system_token_for_console_session() -> Result<HANDLE, String> {
 }
 
 fn invoke_send_sas_as_system() {
+    // SAFETY: SendSAS takes one BOOL and returns nothing. The library stays loaded
+    // during the call.
     unsafe {
         if let Ok(hmod) = LoadLibraryW(&HSTRING::from("sas.dll")) {
-            if let Some(proc) = GetProcAddress(hmod, PCSTR(b"SendSAS\0".as_ptr())) {
+            if let Some(proc) = GetProcAddress(hmod, PCSTR(c"SendSAS".as_ptr().cast())) {
                 let send_sas: unsafe extern "system" fn(i32) = std::mem::transmute(proc);
                 send_sas(0);
             }
@@ -1100,6 +1243,7 @@ fn try_wts_connect_session(
     password: &str,
 ) -> Result<(), windows::core::Error> {
     let mut pwd_wide: Vec<u16> = password.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: the password is NUL-terminated and outlives the call.
     let res = unsafe {
         WTSConnectSessionW(
             target_session_id,
@@ -1113,7 +1257,7 @@ fn try_wts_connect_session(
 }
 
 fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), String> {
-    let console_id = unsafe { WTSGetActiveConsoleSessionId() };
+    let console_id = crate::unlock::windows::active_console();
     if crate::unlock::windows::session_is_disconnected(target_session_id)
         && console_id != u32::MAX
         && target_session_id != console_id
@@ -1146,6 +1290,11 @@ fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), S
     let dup_token = duplicate_system_token_for_console_session()?;
     let self_exe = std::env::current_exe().unwrap_or_else(|_| installed_service_exe());
 
+    let inherit = desktop::INHERITED_HANDLES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // SAFETY: the command line, desktop name and startup information outlive process
+    // creation. Each handle is closed after its last use.
     unsafe {
         let sa = SECURITY_ATTRIBUTES {
             nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
@@ -1165,9 +1314,7 @@ fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), S
         payload.push(b'\n');
         let mut written = 0u32;
         let _ = WriteFile(h_write, Some(&payload), Some(&mut written), None);
-        for b in &mut payload {
-            *b = 0;
-        }
+        payload.zeroize();
         let _ = CloseHandle(h_write);
 
         let mut desktop_wide: Vec<u16> = "WinSta0\\Winlogon\0".encode_utf16().collect();
@@ -1204,6 +1351,7 @@ fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), S
         );
         let _ = CloseHandle(h_read);
         let _ = CloseHandle(dup_token);
+        drop(inherit);
 
         if let Err(e) = ok {
             return Err(format!("CreateProcessAsUserW(Winlogon) failed: {e}"));
@@ -1303,6 +1451,7 @@ fn send_ctrl_a() {
             },
         },
     ];
+    // SAFETY: the array and the element size describe the same structures.
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
@@ -1330,6 +1479,7 @@ fn send_vk(vk: VIRTUAL_KEY) {
             },
         },
     ];
+    // SAFETY: the array and the element size describe the same structures.
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
@@ -1358,6 +1508,7 @@ fn send_unicode_unit(unit: u16) {
             },
         },
     ];
+    // SAFETY: the array and the element size describe the same structures.
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }

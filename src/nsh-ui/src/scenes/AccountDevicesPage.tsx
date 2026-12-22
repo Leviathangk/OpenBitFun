@@ -1090,7 +1090,7 @@ function AllowControlRow() {
  * page only checks them. Each OS prompt requires its own button press. */
 function DesktopAccessRow() {
   const source = computed(() => localDesktopSettingsAvailable() && connectorStatus()?.remoteControlAllowed === true
-    ? backendConnection() : null);
+    && remoteDesktopUnlockStatus()?.enabled === true ? backendConnection() : null);
   const visible = () => source() !== null;
   const status = signal<DesktopSetupStatus | null>(null);
   const error = signal<string | null>(null);
@@ -1154,11 +1154,12 @@ function DesktopAccessRow() {
 }
 
 /**
- * Local-only "Allow unlocking this device" sub-option directly under "Allow other devices to
- * control this device". Defaults to OFF; turning it ON opens a single direct password dialog
- * stating clearly that the password is stored strictly encrypted on this device only.
+ * Local-only "Allow remote desktop control", directly under "Allow other devices to control
+ * this device". It is the only permission for remote desktop sessions, automatic unlock
+ * included. Defaults to OFF; turning it ON asks for this device's login password, which is
+ * stored encrypted on this device only.
  */
-function AllowUnlockRow() {
+function AllowRemoteDesktopRow() {
   const modalOpen = signal(false);
   const updatingPassword = signal(false);
   const passwordDraft = signal("");
@@ -1187,6 +1188,13 @@ function AllowUnlockRow() {
     setupReason() === "unlock_macos_service_required" || setupReason() === "unlock_windows_setup_required" ||
     (!setupReason() && (hostPlatform() === "macos" || hostPlatform() === "windows"))
   );
+  const needsServiceUpdate = () => unlockEnabled() && remoteControlEnabled() && !needsSetup() &&
+    remoteDesktopUnlockStatus()?.updateAvailable === true;
+  // The permission stays on while automatic unlock waits for a working password.
+  const needsPassword = () => unlockEnabled() && (
+    setupReason() === "unlock_reconfirmation_required" || setupReason() === "unlock_credential_unreadable" ||
+    setupReason() === "unlock_invalid_username"
+  );
   const hasSavedLogin = () => !unlockEnabled() && (
     remoteDesktopUnlockStatus()?.hasPassword || setupReason() === "unlock_credential_unreadable" ||
     setupReason() === "unlock_invalid_username"
@@ -1200,6 +1208,8 @@ function AllowUnlockRow() {
       const reason = setupReason();
       return reason ? formatRemoteDesktopError(reason) : tr("devices.remoteUnlockServiceMissingHint");
     }
+    if (needsPassword()) return formatRemoteDesktopError(setupReason());
+    if (needsServiceUpdate()) return tr("devices.remoteUnlockUpdateAvailable");
     return tr("devices.remoteUnlockAllowedHint");
   };
 
@@ -1259,7 +1269,7 @@ function AllowUnlockRow() {
   };
 
   const handleInstallService = () => {
-    if (!needsServiceInstall() || !localDesktopSettingsAvailable()) return;
+    if (!(needsServiceInstall() || needsServiceUpdate()) || !localDesktopSettingsAvailable()) return;
     void (async () => {
       try {
         const status = await saveRemoteDesktopUnlock({ enabled: true });
@@ -1269,7 +1279,9 @@ function AllowUnlockRow() {
           pushToast(description(), "info");
         }
       } catch (error) {
-        pushToast(formatRemoteDesktopError(error), "error");
+        // The service cannot be set up with a password this device can no longer read.
+        if (/unlock_(password_required|credential_unreadable)/.test(String(error))) openModal(true);
+        else pushToast(formatRemoteDesktopError(error), "error");
       }
     })();
   };
@@ -1313,10 +1325,10 @@ function AllowUnlockRow() {
               onPress={() => void loadRemoteDesktopUnlockStatus()}
             />
           </If>
-          <If when={needsServiceInstall()}>
+          <If when={needsServiceInstall() || needsServiceUpdate()}>
             <Button
               testID="remote-unlock-install-service"
-              label={tr("devices.remoteUnlockInstallService")}
+              label={tr(needsServiceUpdate() ? "devices.remoteUnlockUpdateService" : "devices.remoteUnlockInstallService")}
               variant="secondary"
               size="sm"
               loading={remoteDesktopUnlockSaving()}
@@ -1509,7 +1521,7 @@ function AccountDevicesSection() {
       </ConfigSection>
       <ConfigSection title={tr("settings.devicesPage.access")} accessibilityLabel="account-this-device-group" flush notice={<PageError owner="device" />}>
         <AllowControlRow />
-        <AllowUnlockRow />
+        <AllowRemoteDesktopRow />
         <DesktopAccessRow />
         <ConfigRow
           label={tr("settings.devicesPage.phone")}

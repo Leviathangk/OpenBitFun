@@ -2,15 +2,15 @@
 //! sidecar over stdin/stdout JSON and an OpenBitFun Link virtual TCP tunnel.
 //!
 //! Security & privacy invariants:
-//! - Enforces `remote_control_allowed` on every `open_session`, `control_session`, and
-//!   unlock/lock attempt.
-//! - Auto-unlocks a locked host ONLY when the host has locally opted in (`RemoteUnlockManager`)
-//!   and the session is interactive (`!view_only`). Passwords stay strictly local.
+//! - Enforces `remote_control_allowed` and the local "Allow remote desktop control" switch
+//!   (`RemoteUnlockManager`) on every `open_session`, `control_session`, and unlock/lock
+//!   attempt. Withdrawing either one ends open sessions, also from another process.
+//! - Auto-unlocks a locked host only for an interactive session (`!view_only`). Passwords stay
+//!   strictly local.
 //! - Never spawns public RustDesk rendezvous/relay traffic; all media, clipboard, input,
 //!   and file-transfer traffic rides over OpenBitFun Link's encrypted P2P tunnel.
 
-use std::collections::{HashMap, VecDeque};
-use std::process::Stdio;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,26 +20,29 @@ use openbitfun_product_domains::remote_desktop::{
     RemoteDesktopCodec, RemoteDesktopControlAction, RemoteDesktopControlRequest,
     RemoteDesktopControlResponse, RemoteDesktopDisplayInfo, RemoteDesktopHostSessionInfo,
     RemoteDesktopHostStatusResponse, RemoteDesktopLocalSetupStatus, RemoteDesktopOpenRequest,
-    RemoteDesktopOpenResponse, RemoteDesktopRouteTier, RemoteDesktopSetupAction,
-    RemoteDesktopStats, RemoteDesktopTransportMode,
+    RemoteDesktopOpenResponse, RemoteDesktopRouteTier, RemoteDesktopSetUnlockRequest,
+    RemoteDesktopSetupAction, RemoteDesktopStats, RemoteDesktopTransportMode,
+    RemoteDesktopUnlockStatusResponse,
 };
 use openbitfun_services_core::process_manager::create_tokio_command;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::process::{Child, ChildStderr, ChildStdin};
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::binaries::find_rustdesk_binary;
+use crate::host_process::{HostLines, HostProcess};
 use crate::ports::{route_tier_from_mesh, STREAM_SLOTS};
 use crate::tunnel::{HostViewerTcpTunnel, HostViewerUdpTunnel};
-use crate::unlock::RemoteUnlockManager;
+use crate::unlock::{RemoteUnlockManager, ACCESS_DISABLED};
 
 const SIDECAR_PROTOCOL: u8 = 2;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// How soon an open session notices that access was withdrawn elsewhere, for
+/// example with the CLI while the desktop app serves the session.
+const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 
 /// Supplies the active OpenBitFun Link runtime to the host manager.
 pub trait LinkProvider: Send + Sync {
@@ -177,96 +180,43 @@ struct ActiveHostSession {
     controller_device_id: Option<String>,
     view_only: bool,
     started_at_ms: u64,
-    child: Child,
-    stdin: Option<ChildStdin>,
+    process: HostProcess,
     tunnel: Option<HostTunnel>,
-    watcher: Option<JoinHandle<()>>,
+    watcher: JoinHandle<()>,
     telemetry: Arc<RwLock<SidecarTelemetry>>,
     displays: Arc<RwLock<(u32, Vec<RemoteDesktopDisplayInfo>)>>,
 }
 
 impl ActiveHostSession {
-    async fn shutdown(mut self) {
-        // Closing stdin signals `openbitfun-rustdesk` to restore any changed display
-        // resolution, release held keys, and exit cleanly.
-        drop(self.stdin.take());
-        if let Some(tunnel) = self.tunnel.take() {
+    async fn shutdown(self) {
+        if let Some(tunnel) = self.tunnel {
             tunnel.shutdown().await;
         }
-        if let Some(w) = self.watcher.take() {
-            w.abort();
-        }
-        let exited = tokio::time::timeout(Duration::from_millis(1500), self.child.wait()).await;
-        if exited.is_err() {
-            let _ = self.child.kill().await;
-            let _ = self.child.wait().await;
-        }
+        self.process.shutdown().await;
+        self.watcher.abort();
     }
 }
 
-/// Supervises incoming Remote Desktop sessions on the controlled host.
-pub struct RemoteDesktopHostManager {
-    sessions: Mutex<HashMap<String, ActiveHostSession>>,
+/// Session table shared with the tasks that watch individual sessions.
+#[derive(Default)]
+struct Sessions {
+    active: Mutex<HashMap<String, ActiveHostSession>>,
     status_cache: StdMutex<Vec<RemoteDesktopHostSessionInfo>>,
     indicator: StdMutex<Option<HostIndicatorCallback>>,
-    unlock: Arc<RemoteUnlockManager>,
-    permission_check: Arc<dyn Fn() -> bool + Send + Sync>,
+    /// Shared by every closing session, from its removal until its host ended.
+    closing: tokio::sync::RwLock<()>,
 }
 
-impl Default for RemoteDesktopHostManager {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl RemoteDesktopHostManager {
-    pub fn new() -> Self {
-        Self::with_permission_check(|| true)
-    }
-
-    pub fn with_permission_check(check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
-        Self {
-            sessions: Mutex::new(HashMap::new()),
-            status_cache: StdMutex::new(Vec::new()),
-            indicator: StdMutex::new(None),
-            unlock: Arc::new(RemoteUnlockManager::new()),
-            permission_check: Arc::new(check),
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn with_unlock(
-        unlock: Arc<RemoteUnlockManager>,
-        check: impl Fn() -> bool + Send + Sync + 'static,
-    ) -> Self {
-        Self {
-            sessions: Mutex::new(HashMap::new()),
-            status_cache: StdMutex::new(Vec::new()),
-            indicator: StdMutex::new(None),
-            unlock,
-            permission_check: Arc::new(check),
-        }
-    }
-
-    pub fn set_indicator_callback(&self, cb: HostIndicatorCallback) {
-        if let Ok(mut guard) = self.indicator.lock() {
-            *guard = Some(cb);
-        }
-    }
-
-    pub fn unlock_manager(&self) -> Arc<RemoteUnlockManager> {
-        Arc::clone(&self.unlock)
-    }
-
+impl Sessions {
     fn emit_indicator(&self, remote_control_allowed: bool) {
-        let status = self.host_status(remote_control_allowed);
+        let status = self.status(remote_control_allowed);
         let cb = self.indicator.lock().ok().and_then(|g| g.clone());
         if let Some(cb) = cb {
             cb(status);
         }
     }
 
-    fn update_status_cache(&self, sessions: &HashMap<String, ActiveHostSession>) {
+    fn update_status(&self, sessions: &HashMap<String, ActiveHostSession>) {
         let mut list: Vec<RemoteDesktopHostSessionInfo> = sessions
             .values()
             .map(|s| {
@@ -300,7 +250,7 @@ impl RemoteDesktopHostManager {
         }
     }
 
-    pub fn host_status(&self, remote_control_allowed: bool) -> RemoteDesktopHostStatusResponse {
+    fn status(&self, remote_control_allowed: bool) -> RemoteDesktopHostStatusResponse {
         let active_sessions = self
             .status_cache
             .lock()
@@ -310,6 +260,95 @@ impl RemoteDesktopHostManager {
             active_sessions,
             remote_control_allowed,
         }
+    }
+
+    async fn close(&self, session_id: &str, remote_control_allowed: bool) -> bool {
+        let _closing = self.closing.read().await;
+        let session = {
+            let mut guard = self.active.lock().await;
+            let session = guard.remove(session_id);
+            self.update_status(&guard);
+            session
+        };
+        let Some(session) = session else {
+            return false;
+        };
+        self.emit_indicator(remote_control_allowed);
+        session.shutdown().await;
+        true
+    }
+}
+
+/// Supervises incoming Remote Desktop sessions on the controlled host.
+pub struct RemoteDesktopHostManager {
+    sessions: Arc<Sessions>,
+    unlock: Arc<RemoteUnlockManager>,
+    permission_check: Arc<dyn Fn() -> bool + Send + Sync>,
+}
+
+impl Default for RemoteDesktopHostManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RemoteDesktopHostManager {
+    pub fn new() -> Self {
+        Self::with_permission_check(|| true)
+    }
+
+    pub fn with_permission_check(check: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        Self {
+            sessions: Arc::default(),
+            unlock: Arc::new(RemoteUnlockManager::new()),
+            permission_check: Arc::new(check),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_unlock(
+        unlock: Arc<RemoteUnlockManager>,
+        check: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            sessions: Arc::default(),
+            unlock,
+            permission_check: Arc::new(check),
+        }
+    }
+
+    pub fn set_indicator_callback(&self, cb: HostIndicatorCallback) {
+        if let Ok(mut guard) = self.sessions.indicator.lock() {
+            *guard = Some(cb);
+        }
+    }
+
+    pub fn unlock_manager(&self) -> Arc<RemoteUnlockManager> {
+        Arc::clone(&self.unlock)
+    }
+
+    /// Turns "Allow remote desktop control" on or off for this device. Turning it
+    /// off has ended every open session when this returns.
+    pub async fn set_access(
+        &self,
+        request: RemoteDesktopSetUnlockRequest,
+    ) -> Result<RemoteDesktopUnlockStatusResponse, String> {
+        let result = self.unlock.configure(request).await;
+        if !self.unlock.is_enabled() {
+            self.close_all((self.permission_check)()).await;
+        }
+        result
+    }
+
+    /// Both switches, evaluated again at every step that could outlast them.
+    fn permitted(&self, remote_control_allowed: bool) -> impl Fn() -> bool + Send + Sync + Clone {
+        let check = Arc::clone(&self.permission_check);
+        let unlock = Arc::clone(&self.unlock);
+        move || remote_control_allowed && check() && unlock.is_enabled()
+    }
+
+    pub fn host_status(&self, remote_control_allowed: bool) -> RemoteDesktopHostStatusResponse {
+        self.sessions.status(remote_control_allowed)
     }
 
     /// Passive capability inspection. Never triggers OS permission dialogs.
@@ -322,7 +361,7 @@ impl RemoteDesktopHostManager {
         let allow_unlock = self.unlock.can_unlock().await;
         let screen_locked = self.unlock.is_screen_locked();
         let supports_lock = self.unlock.supports_lock();
-        let active_sessions = self.sessions.lock().await.len() as u32;
+        let active_sessions = self.sessions.active.lock().await.len() as u32;
 
         if let Some(reason) = self.unlock.display_error() {
             return RemoteDesktopCapabilities {
@@ -354,7 +393,9 @@ impl RemoteDesktopHostManager {
                 } else {
                     codecs
                 };
-                let perm_reason = if !p.screen && !p.portal {
+                let perm_reason = if !self.unlock.is_enabled() {
+                    Some("remote_desktop_access_disabled".to_string())
+                } else if !p.screen && !p.portal {
                     Some("screen_recording_required".to_string())
                 } else if !p.input && !p.portal {
                     Some("input_permission_required".to_string())
@@ -427,28 +468,31 @@ impl RemoteDesktopHostManager {
             );
         }
 
-        // Auto-unlock the controlled host if it is currently screen-locked and the user
-        // opted in locally ("Allow unlocking this device"). View-only sessions never unlock.
-        let needs_unlock = self.unlock.preflight(request.config.view_only).await?;
-        let unlocked_automatically = if needs_unlock {
-            let check = Arc::clone(&self.permission_check);
-            self.unlock
-                .unlock_guarded(request.config.view_only, move || {
-                    remote_control_allowed && check()
-                })
-                .await?
+        // The local switch covers viewing as well. A locked host is unlocked for an
+        // interactive session. View-only sessions never unlock.
+        let permitted = self.permitted(remote_control_allowed);
+        let locked = self.unlock.preflight(request.config.view_only).await?;
+        let unlocked_automatically = if locked {
+            match self
+                .unlock
+                .unlock_guarded(request.config.view_only, permitted.clone())
+                .await
+            {
+                Ok(unlocked) => unlocked,
+                // The controller can still type the password at the lock screen.
+                Err(error) if permitted() && self.unlock.lock_screen_reachable() => {
+                    log::warn!("Opening the remote desktop at the lock screen: {error}");
+                    false
+                }
+                Err(error) => return Err(error),
+            }
         } else {
             false
         };
 
-        let bin = find_rustdesk_binary().ok_or_else(|| {
-            "rustdesk_not_installed: openbitfun-rustdesk sidecar is not installed on this device"
-                .to_string()
-        })?;
-
         // Reserve an unused Link virtual TCP slot.
         let virtual_port = {
-            let guard = self.sessions.lock().await;
+            let guard = self.sessions.active.lock().await;
             STREAM_SLOTS
                 .iter()
                 .copied()
@@ -459,30 +503,7 @@ impl RemoteDesktopHostManager {
         };
 
         let token = generate_session_token();
-        let mut cmd = create_tokio_command(&bin.executable);
-        cmd.arg("--host")
-            .current_dir(&bin.work_dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| {
-            log::error!(
-                "Failed to spawn openbitfun-rustdesk host ({}): {}",
-                bin.executable.display(),
-                e
-            );
-            format!("rustdesk_spawn_failed: {e}")
-        })?;
-
-        let mut stdin = child
-            .stdin
-            .take()
-            .ok_or_else(|| "rustdesk_spawn_failed: missing stdin".to_string())?;
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or_else(|| "rustdesk_spawn_failed: missing stdout".to_string())?;
-        let stderr_tail = spawn_stderr_collector(child.stderr.take());
+        let (mut process, mut lines) = HostProcess::start(&permitted).await?;
 
         let preferred_codec = match request.config.codec {
             RemoteDesktopCodec::Hevc => Some("auto".to_string()),
@@ -501,21 +522,15 @@ impl RemoteDesktopHostManager {
             swap_cmd_ctrl: request.config.swap_cmd_ctrl,
             host_viewer: request.host_viewer,
         };
-        let mut line = serde_json::to_string(&start_msg)
+        let line = serde_json::to_string(&start_msg)
             .map_err(|e| format!("rustdesk_protocol_error: {e}"))?;
-        line.push('\n');
-        stdin
-            .write_all(line.as_bytes())
-            .await
-            .map_err(|e| format!("rustdesk_stdin_failed: {e}"))?;
-        stdin
-            .flush()
-            .await
-            .map_err(|e| format!("rustdesk_stdin_failed: {e}"))?;
+        if let Err(error) = process.send(&line).await {
+            process.abandon().await;
+            return Err(error);
+        }
 
-        let mut reader = BufReader::new(stdout).lines();
         let ready = tokio::time::timeout(READY_TIMEOUT, async {
-            while let Ok(Some(raw)) = reader.next_line().await {
+            while let Some(raw) = lines.recv().await {
                 if let Ok(evt) = serde_json::from_str::<SidecarEvent>(&raw) {
                     match evt {
                         SidecarEvent::Ready {
@@ -559,18 +574,19 @@ impl RemoteDesktopHostManager {
         ) = match ready {
             Ok(Ok(v)) => v,
             Ok(Err(err)) | Err(err) => {
-                drop(stdin);
-                let _ = child.kill().await;
-                let status = child.wait().await.ok();
-                tokio::time::sleep(Duration::from_millis(50)).await;
-                let detail = format_stderr_tail(&stderr_tail);
+                let detail = process.abandon().await;
                 log::error!(
-                        "openbitfun-rustdesk host ({}) failed before ready: err={} status={:?} stderr={}",
-                        bin.executable.display(),
-                        err,
-                        status.map(|s| s.to_string()),
-                        if detail.is_empty() { "<empty>" } else { &detail }
-                    );
+                    "openbitfun-rustdesk host failed before ready: err={err} stderr={}",
+                    if detail.is_empty() {
+                        "<empty>"
+                    } else {
+                        &detail
+                    }
+                );
+                if cfg!(windows) && err == "rustdesk_protocol_mismatch" {
+                    // The protected copy belongs to an older version.
+                    return Err("unlock_windows_setup_required".into());
+                }
                 if detail.is_empty() {
                     return Err(err);
                 }
@@ -587,9 +603,7 @@ impl RemoteDesktopHostManager {
             match rustdesk_udp_local_port {
                 Some(p) => p,
                 None => {
-                    drop(stdin);
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
+                    process.abandon().await;
                     return Err(
                         "rustdesk_udp_unavailable: sidecar binary does not expose KCP UDP port; reinstall remote desktop runtime"
                             .to_string(),
@@ -614,9 +628,7 @@ impl RemoteDesktopHostManager {
             let tunnel = match tunnel_res {
                 Ok(t) => t,
                 Err(err) => {
-                    drop(stdin);
-                    let _ = child.kill().await;
-                    let _ = child.wait().await;
+                    process.abandon().await;
                     return Err(err);
                 }
             };
@@ -636,37 +648,6 @@ impl RemoteDesktopHostManager {
 
         let telemetry = Arc::new(RwLock::new(SidecarTelemetry::default()));
         let displays = Arc::new(RwLock::new((0u32, Vec::<RemoteDesktopDisplayInfo>::new())));
-        let telemetry_bg = Arc::clone(&telemetry);
-        let displays_bg = Arc::clone(&displays);
-        let watcher = tokio::spawn(async move {
-            while let Ok(Some(raw)) = reader.next_line().await {
-                if let Ok(evt) = serde_json::from_str::<SidecarEvent>(&raw) {
-                    match evt {
-                        SidecarEvent::Stats { stats } => {
-                            if let Ok(mut t) = telemetry_bg.write() {
-                                *t = stats;
-                            }
-                        }
-                        SidecarEvent::Layout { active, displays } => {
-                            if let Ok(mut d) = displays_bg.write() {
-                                *d = (
-                                    active,
-                                    displays
-                                        .into_iter()
-                                        .map(SidecarDisplay::into_domain)
-                                        .collect(),
-                                );
-                            }
-                        }
-                        SidecarEvent::Error { code } => {
-                            log::warn!("openbitfun-rustdesk host reported error: {code}");
-                        }
-                        _ => {}
-                    }
-                }
-            }
-        });
-
         let session_id = format!("rd-{}", Uuid::new_v4().simple());
         let started_at_ms = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -677,6 +658,17 @@ impl RemoteDesktopHostManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Remote Device".to_string());
 
+        // The watcher closes the session through this table. Holding the lock
+        // until it is listed keeps a host that dies at once from being missed.
+        let mut guard = self.sessions.active.lock().await;
+        let watcher = tokio::spawn(watch_session(
+            Arc::clone(&self.sessions),
+            session_id.clone(),
+            lines,
+            Arc::clone(&telemetry),
+            Arc::clone(&displays),
+            permitted.clone(),
+        ));
         let active_session = ActiveHostSession {
             session_id: session_id.clone(),
             virtual_port,
@@ -684,20 +676,22 @@ impl RemoteDesktopHostManager {
             controller_device_id: request.controller_device_id.clone(),
             view_only: request.config.view_only,
             started_at_ms,
-            child,
-            stdin: Some(stdin),
+            process,
             tunnel,
-            watcher: Some(watcher),
+            watcher,
             telemetry,
             displays,
         };
 
-        {
-            let mut guard = self.sessions.lock().await;
-            guard.insert(session_id.clone(), active_session);
-            self.update_status_cache(&guard);
+        guard.insert(session_id.clone(), active_session);
+        self.sessions.update_status(&guard);
+        drop(guard);
+        if !permitted() {
+            // Withdrawn while the host was starting.
+            self.sessions.close(&session_id, false).await;
+            return Err(ACCESS_DISABLED.into());
         }
-        self.emit_indicator(remote_control_allowed);
+        self.sessions.emit_indicator(remote_control_allowed);
 
         let codecs: Vec<RemoteDesktopCodec> = wire_codecs
             .iter()
@@ -787,11 +781,15 @@ impl RemoteDesktopHostManager {
         if !remote_control_allowed || !(self.permission_check)() {
             return Err("remote_control_disabled".to_string());
         }
+        let permitted = self.permitted(remote_control_allowed);
+        if !permitted() {
+            return Err(ACCESS_DISABLED.into());
+        }
 
         match request.control {
             RemoteDesktopControlAction::GetStats => {
                 let (telemetry, displays, controller_device_id) = {
-                    let guard = self.sessions.lock().await;
+                    let guard = self.sessions.active.lock().await;
                     let session = guard
                         .get(&request.session_id)
                         .ok_or_else(|| "remote_desktop_session_not_found".to_string())?;
@@ -860,7 +858,7 @@ impl RemoteDesktopHostManager {
             }
             RemoteDesktopControlAction::Unlock => {
                 let view_only = {
-                    let guard = self.sessions.lock().await;
+                    let guard = self.sessions.active.lock().await;
                     guard
                         .get(&request.session_id)
                         .ok_or_else(|| "remote_desktop_session_not_found".to_string())?
@@ -869,11 +867,7 @@ impl RemoteDesktopHostManager {
                 if view_only {
                     return Err("view_only_session".to_string());
                 }
-                let check = Arc::clone(&self.permission_check);
-                let unlocked = self
-                    .unlock
-                    .unlock_guarded(false, move || remote_control_allowed && check())
-                    .await?;
+                let unlocked = self.unlock.unlock_guarded(false, permitted).await?;
                 Ok(RemoteDesktopControlResponse {
                     ok: true,
                     notice: Some(if unlocked {
@@ -885,8 +879,9 @@ impl RemoteDesktopHostManager {
                 })
             }
             RemoteDesktopControlAction::LockAndDisconnect => {
+                let closing = self.sessions.closing.read().await;
                 let session = {
-                    let mut guard = self.sessions.lock().await;
+                    let mut guard = self.sessions.active.lock().await;
                     let removed = guard
                         .remove(&request.session_id)
                         .ok_or_else(|| "remote_desktop_session_not_found".to_string())?;
@@ -894,15 +889,13 @@ impl RemoteDesktopHostManager {
                         guard.insert(request.session_id.clone(), removed);
                         return Err("view_only_session".to_string());
                     }
-                    self.update_status_cache(&guard);
+                    self.sessions.update_status(&guard);
                     removed
                 };
-                self.emit_indicator(remote_control_allowed);
+                self.sessions.emit_indicator(remote_control_allowed);
                 session.shutdown().await;
-                let check = Arc::clone(&self.permission_check);
-                self.unlock
-                    .lock_current(move || remote_control_allowed && check())
-                    .await?;
+                drop(closing);
+                self.unlock.lock_current(permitted).await?;
                 Ok(RemoteDesktopControlResponse {
                     ok: true,
                     notice: Some("locked".to_string()),
@@ -926,35 +919,84 @@ impl RemoteDesktopHostManager {
         request: RemoteDesktopCloseRequest,
         remote_control_allowed: bool,
     ) -> RemoteDesktopCloseResponse {
-        let removed = {
-            let mut guard = self.sessions.lock().await;
-            let s = guard.remove(&request.session_id);
-            if s.is_some() {
-                self.update_status_cache(&guard);
-            }
-            s
-        };
-        if let Some(session) = removed {
-            self.emit_indicator(remote_control_allowed);
-            session.shutdown().await;
-            RemoteDesktopCloseResponse { closed: true }
-        } else {
-            RemoteDesktopCloseResponse { closed: false }
+        RemoteDesktopCloseResponse {
+            closed: self
+                .sessions
+                .close(&request.session_id, remote_control_allowed)
+                .await,
         }
     }
 
+    /// Ends every session, including those that another task is already closing.
     pub async fn close_all(&self, remote_control_allowed: bool) {
         let drained: Vec<ActiveHostSession> = {
-            let mut guard = self.sessions.lock().await;
+            let mut guard = self.sessions.active.lock().await;
             let list = guard.drain().map(|(_, v)| v).collect();
-            self.update_status_cache(&guard);
+            self.sessions.update_status(&guard);
             list
         };
-        self.emit_indicator(remote_control_allowed);
+        self.sessions.emit_indicator(remote_control_allowed);
         for session in drained {
             session.shutdown().await;
         }
+        drop(self.sessions.closing.write().await);
     }
+}
+
+/// Follows one session's telemetry and ends the session when its host is gone
+/// or when remote control or remote desktop access has been withdrawn.
+async fn watch_session(
+    sessions: Arc<Sessions>,
+    session_id: String,
+    mut lines: HostLines,
+    telemetry: Arc<RwLock<SidecarTelemetry>>,
+    displays: Arc<RwLock<(u32, Vec<RemoteDesktopDisplayInfo>)>>,
+    permitted: impl Fn() -> bool + Send + Sync + 'static,
+) {
+    let mut access = tokio::time::interval(ACCESS_CHECK_INTERVAL);
+    access.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let raw = tokio::select! {
+            line = lines.recv() => match line {
+                Some(line) => line,
+                None => break,
+            },
+            _ = access.tick() => {
+                if permitted() {
+                    continue;
+                }
+                log::info!("Remote desktop access was withdrawn; ending session {session_id}");
+                break;
+            }
+        };
+        match serde_json::from_str::<SidecarEvent>(&raw) {
+            Ok(SidecarEvent::Stats { stats }) => {
+                if let Ok(mut t) = telemetry.write() {
+                    *t = stats;
+                }
+            }
+            Ok(SidecarEvent::Layout {
+                active,
+                displays: list,
+            }) => {
+                if let Ok(mut d) = displays.write() {
+                    *d = (
+                        active,
+                        list.into_iter().map(SidecarDisplay::into_domain).collect(),
+                    );
+                }
+            }
+            Ok(SidecarEvent::Error { code }) => {
+                log::warn!("openbitfun-rustdesk host reported error: {code}");
+            }
+            _ => {}
+        }
+    }
+    // Closing a session aborts its watcher, which is this task.
+    let allowed = permitted();
+    tokio::spawn(async move { sessions.close(&session_id, allowed).await });
+    // Keep draining so the host is never blocked while it shuts down.
+    while lines.recv().await.is_some() {}
 }
 
 /// Local-only OS permission check/request invoked from Device Settings on this machine.
@@ -1055,41 +1097,6 @@ async fn run_sidecar_probe(
     Ok(parsed)
 }
 
-fn spawn_stderr_collector(stderr: Option<ChildStderr>) -> Arc<StdMutex<VecDeque<String>>> {
-    let tail: Arc<StdMutex<VecDeque<String>>> =
-        Arc::new(StdMutex::new(VecDeque::with_capacity(16)));
-    let Some(stderr) = stderr else {
-        return tail;
-    };
-    let tail_bg = Arc::clone(&tail);
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(stderr).lines();
-        while let Ok(Some(line)) = lines.next_line().await {
-            let trimmed = line.trim();
-            if trimmed.is_empty() {
-                continue;
-            }
-            let clipped: String = trimmed.chars().take(240).collect();
-            log::warn!("openbitfun-rustdesk host stderr: {clipped}");
-            if let Ok(mut buf) = tail_bg.lock() {
-                if buf.len() >= 12 {
-                    buf.pop_front();
-                }
-                buf.push_back(clipped);
-            }
-        }
-    });
-    tail
-}
-
-fn format_stderr_tail(tail: &Arc<StdMutex<VecDeque<String>>>) -> String {
-    let Ok(guard) = tail.lock() else {
-        return String::new();
-    };
-    let joined = guard.iter().cloned().collect::<Vec<_>>().join(" | ");
-    joined.chars().take(400).collect()
-}
-
 fn default_codecs(hevc: bool) -> Vec<RemoteDesktopCodec> {
     let mut list = Vec::with_capacity(6);
     if hevc {
@@ -1137,8 +1144,12 @@ mod tests {
     use crate::unlock::ScreenState;
     use std::sync::atomic::{AtomicBool, Ordering};
 
+    /// Held by tests that start a sidecar, because one of them replaces it.
+    static SIDECAR: Mutex<()> = Mutex::const_new(());
+
     #[tokio::test]
     async fn inspect_reports_rustdesk_engine_and_cross_platform_codecs() {
+        let _sidecar = SIDECAR.lock().await;
         let mgr = RemoteDesktopHostManager::new();
         let caps = mgr.inspect(true, false).await;
         if find_rustdesk_binary().is_some() {
@@ -1179,19 +1190,96 @@ mod tests {
             }
         }));
         let mgr = RemoteDesktopHostManager::with_unlock(Arc::new(unlock), || true);
+        let open = |view_only| {
+            let mut req = RemoteDesktopOpenRequest::default();
+            req.config.view_only = view_only;
+            mgr.open_session(req, true, None)
+        };
 
-        let err = mgr
-            .open_session(RemoteDesktopOpenRequest::default(), true, None)
-            .await
-            .unwrap_err();
-        assert!(err.starts_with("unlock_disabled"), "unexpected err: {err}");
-
-        let mut req = RemoteDesktopOpenRequest::default();
-        req.config.view_only = true;
-        let err_vo = mgr.open_session(req, true, None).await.unwrap_err();
+        // Off by default: neither viewing nor an unlocked screen is an exception.
+        for is_locked in [true, false] {
+            locked.store(is_locked, Ordering::Relaxed);
+            for view_only in [false, true] {
+                assert_eq!(open(view_only).await.unwrap_err(), ACCESS_DISABLED);
+            }
+        }
+        locked.store(true, Ordering::Relaxed);
+        std::fs::write(
+            tmp.path().join("device_identity.remote-unlock-enabled"),
+            "1",
+        )
+        .unwrap();
+        let err = open(true).await.unwrap_err();
         assert!(
-            err_vo.starts_with("unlock_disabled"),
-            "view_only must never unlock: {err_vo}"
+            err.starts_with("remote_desktop_locked_view_only"),
+            "view_only must never unlock: {err}"
         );
+        // Without a usable password only the Windows host can wait at the lock screen.
+        if cfg!(not(windows)) {
+            assert_eq!(
+                open(false).await.unwrap_err().split(':').next(),
+                Some("unlock_reconfirmation_required")
+            );
+        }
+    }
+
+    /// A real host process and the switch a second OpenBitFun process turns off.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn withdrawing_access_ends_an_open_session() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let marker = tmp.path().join("device_identity.remote-unlock-enabled");
+        let ended = tmp.path().join("ended");
+        let host = tmp.path().join("host.sh");
+        std::fs::write(
+            &host,
+            format!(
+                "#!/bin/sh\nread start\necho '{{\"type\":\"ready\",\"port\":1,\"rustdeskUdpPort\":2,\"protocol\":{SIDECAR_PROTOCOL},\"input\":true,\"hevc\":false}}'\ncat >/dev/null\ntouch '{}'\n",
+                ended.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&host, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let _sidecar = SIDECAR.lock().await;
+        std::env::set_var("OPENBITFUN_RUSTDESK_BIN", &host);
+
+        let mut unlock = RemoteUnlockManager::with_dir(tmp.path().to_path_buf());
+        unlock.screen_override = Some(Arc::new(|| ScreenState::Available));
+        let mgr = RemoteDesktopHostManager::with_unlock(Arc::new(unlock), || true);
+        for by_this_process in [false, true] {
+            std::fs::write(&marker, "1").unwrap();
+            let _ = std::fs::remove_file(&ended);
+            let opened = mgr
+                .open_session(RemoteDesktopOpenRequest::default(), true, None)
+                .await
+                .unwrap();
+            assert_eq!(mgr.host_status(true).active_sessions.len(), 1);
+            if by_this_process {
+                let request = RemoteDesktopSetUnlockRequest::default();
+                assert!(!mgr.set_access(request).await.unwrap().enabled);
+            } else {
+                std::fs::remove_file(&marker).unwrap();
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    while !mgr.host_status(true).active_sessions.is_empty() || !ended.exists() {
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                })
+                .await
+                .unwrap();
+            }
+            assert!(mgr.host_status(true).active_sessions.is_empty());
+            assert!(ended.exists(), "the host must see its input close");
+            let control = RemoteDesktopControlRequest {
+                session_id: opened.session_id,
+                control: RemoteDesktopControlAction::GetStats,
+            };
+            assert_eq!(
+                mgr.control_session(control, true, None).await.unwrap_err(),
+                ACCESS_DISABLED
+            );
+        }
+        std::env::remove_var("OPENBITFUN_RUSTDESK_BIN");
     }
 }

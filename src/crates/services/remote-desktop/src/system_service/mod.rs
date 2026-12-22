@@ -1,7 +1,12 @@
 //! Native system-level Remote Desktop service (`openbitfun-rd-service`).
 //!
-//! The privileged helper is limited to the local, verified, locked console.
-//! Capture and input remain in the requesting interactive user session.
+//! The privileged helper unlocks the local, verified, locked console. On Windows
+//! it also starts the remote desktop host as LocalSystem inside the requesting
+//! user's own session, because a user-level process cannot reach administrator
+//! windows, UAC prompts or the lock screen. Only the copy of the host stored in
+//! the protected service directory is started, only for accounts an
+//! administrator approved there, and never with a caller-supplied path.
+//! macOS capture and input remain in the interactive user's process.
 //! Older IPC shapes are tolerated, but a helper must explicitly advertise
 //! session-bound unlock before a saved credential is transmitted.
 //! Linux uses non-privileged logind D-Bus and Linux-PAM without this helper.
@@ -10,8 +15,15 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+#[cfg(any(target_os = "windows", test))]
+mod access;
+#[cfg(any(target_os = "windows", test))]
+mod relay;
+
 #[cfg(target_os = "windows")]
 pub mod windows;
+#[cfg(target_os = "windows")]
+pub(crate) use relay::CLOSE_LINE;
 #[cfg(target_os = "windows")]
 use windows as platform;
 
@@ -70,6 +82,11 @@ pub enum ServiceRequest {
         uid: u32,
         accessibility_trusted: bool,
     },
+    /// Windows: start the protected host in the caller's session. The reply is
+    /// followed by the host's own JSON lines on the same connection.
+    HostDesktop,
+    /// Windows: withdraw the calling account's approval and end its hosts.
+    RevokeDesktop,
 }
 
 // The client owns an additional copy until the IPC future is released.
@@ -105,6 +122,10 @@ pub struct ServiceResponse {
     pub accessibility_trusted: bool,
     pub session_bound_unlock: bool,
     pub disconnected_session_unlock: bool,
+    /// The service holds its own protected copy of the remote desktop host.
+    pub desktop_host: bool,
+    /// The calling account was approved to use that host.
+    pub desktop_authorized: bool,
 }
 
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
@@ -114,6 +135,11 @@ impl ServiceResponse {
             && self.as_system
             && self.session_bound_unlock
             && self.pid.is_some_and(|pid| pid > 0)
+    }
+
+    #[cfg(any(target_os = "windows", test))]
+    pub(crate) fn supports_desktop(&self) -> bool {
+        self.supports_unlock() && self.desktop_host && self.desktop_authorized
     }
 }
 
@@ -334,9 +360,15 @@ fn bundled_service_binary(executable: &Path) -> Option<PathBuf> {
     } else {
         dir
     };
-    let helper = dir.join(SERVICE_BINARY_BASENAME);
+    // The desktop app keeps the helper next to itself, the CLI in its media unit.
+    [
+        dir.to_path_buf(),
+        dir.join(crate::binaries::RUSTDESK_UNIT_DIR),
+    ]
+    .map(|dir| dir.join(SERVICE_BINARY_BASENAME))
+    .into_iter()
     // Unlike development media assets, this helper can request elevation.
-    crate::binaries::packaged_executable(&helper, false).then_some(helper)
+    .find(|helper| crate::binaries::packaged_executable(helper, false))
 }
 
 #[cfg(test)]
@@ -365,7 +397,13 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        assert_eq!(bundled_service_binary(&exe), Some(helper));
+        let unit = dir.join(crate::binaries::RUSTDESK_UNIT_DIR);
+        std::fs::create_dir_all(&unit).unwrap();
+        let cli_helper = unit.join(SERVICE_BINARY_BASENAME);
+        std::fs::copy(&helper, &cli_helper).unwrap();
+        assert_eq!(bundled_service_binary(&exe), Some(helper.clone()));
+        std::fs::remove_file(&helper).unwrap();
+        assert_eq!(bundled_service_binary(&exe), Some(cli_helper));
     }
 
     #[test]
@@ -394,8 +432,16 @@ mod tests {
         assert!(!old.supports_unlock());
         old.session_bound_unlock = true;
         assert!(old.supports_unlock());
+        assert!(
+            !old.supports_desktop(),
+            "a service from before desktop hosting must be updated first"
+        );
+        old.desktop_host = true;
+        assert!(!old.supports_desktop(), "the account was never approved");
+        old.desktop_authorized = true;
+        assert!(old.supports_desktop());
         old.as_system = false;
-        assert!(!old.supports_unlock());
+        assert!(!old.supports_unlock() && !old.supports_desktop());
     }
 
     #[tokio::test]

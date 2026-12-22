@@ -212,19 +212,20 @@ pub async fn remote_desktop_local_setup(
     openbitfun_remote_desktop::local_setup(allowed, request.action).await
 }
 
-/// Returns non-sensitive local "Allow unlocking this device" status (`ControllerLocal`).
+/// Returns the non-sensitive local "Allow remote desktop control" status (`ControllerLocal`).
 // @backend-command
 pub async fn remote_desktop_unlock_status() -> Result<RemoteDesktopUnlockStatusResponse, String> {
     Ok(host_manager().unlock_manager().status().await)
 }
 
-/// Enables or disables local "Allow unlocking this device" (`ControllerLocal`).
-/// Password is validated locally, encrypted strictly on this device, and wiped immediately on disable.
+/// Turns local "Allow remote desktop control" on or off (`ControllerLocal`).
+/// Turning it on needs this device's login password, which is checked and
+/// encrypted on this device only. Turning it off ends open sessions and wipes it.
 // @backend-command
 pub async fn remote_desktop_set_unlock(
     request: RemoteDesktopSetUnlockRequest,
 ) -> Result<RemoteDesktopUnlockStatusResponse, String> {
-    host_manager().unlock_manager().configure(request).await
+    host_manager().set_access(request).await
 }
 
 /// Opens a RustDesk Remote Desktop session on the target device and binds a local

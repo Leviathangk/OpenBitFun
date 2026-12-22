@@ -20,6 +20,7 @@ mod agent;
 mod chat_state;
 mod config;
 mod daemon;
+mod desktop_access;
 mod diagnostics;
 mod dispatch;
 mod fleet_host;
@@ -889,11 +890,30 @@ enum DaemonAction {
 
 #[derive(Subcommand, Clone, Copy)]
 enum RemoteControlAction {
+    /// Show or switch whether your other devices may open this desktop (off by default)
+    ///
+    /// Turning it on asks for this device's login password, which stays
+    /// encrypted on this device and unlocks its screen for a remote desktop
+    /// session. The switch is shared with the desktop app on this machine.
+    Desktop {
+        #[command(subcommand)]
+        action: Option<DesktopAccessAction>,
+    },
     /// Show whether remote control is on and what this device's host is doing
     Status,
     /// Allow your other devices to control this one
     On,
     /// Stop serving remote control on this device
+    Off,
+}
+
+#[derive(Subcommand, Clone, Copy)]
+enum DesktopAccessAction {
+    /// Show whether remote desktop control is on
+    Status,
+    /// Allow remote desktop control after entering this device's password
+    On,
+    /// Refuse remote desktop control, end open sessions and delete the saved password
     Off,
 }
 
@@ -1797,7 +1817,14 @@ async fn run_cli() -> Result<()> {
         }
 
         Some(Commands::RemoteControl { action }) => {
-            root_handlers::handle_remote_control(action.unwrap_or(RemoteControlAction::Status))?;
+            match action.unwrap_or(RemoteControlAction::Status) {
+                RemoteControlAction::Desktop { action } => {
+                    desktop_access::run(action.unwrap_or(DesktopAccessAction::Status)).await?;
+                }
+                RemoteControlAction::Status => root_handlers::handle_remote_control(None)?,
+                RemoteControlAction::On => root_handlers::handle_remote_control(Some(true))?,
+                RemoteControlAction::Off => root_handlers::handle_remote_control(Some(false))?,
+            }
         }
 
         Some(Commands::Daemon { action }) => match action {

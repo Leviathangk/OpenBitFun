@@ -29,6 +29,7 @@ host = [
     "windows/Win32_Storage_FileSystem",
     "windows/Win32_System_Com",
     "windows/Win32_System_IO",
+    "windows/Win32_System_JobObjects",
     "windows/Win32_System_LibraryLoader",
     "windows/Win32_System_Pipes",
     "windows/Win32_System_Registry",
@@ -81,7 +82,7 @@ windows = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util", "time"] }
 
 [lints]
 workspace = true

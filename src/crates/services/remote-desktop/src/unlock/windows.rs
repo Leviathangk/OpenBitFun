@@ -26,6 +26,12 @@ pub(super) fn is_supported() -> bool {
     true
 }
 
+/// Session attached to the physical screen, or `u32::MAX` while it changes.
+pub(crate) fn active_console() -> u32 {
+    // SAFETY: a query without arguments.
+    unsafe { WTSGetActiveConsoleSessionId() }
+}
+
 fn session_info(id: u32) -> Option<WTSINFOEX_LEVEL1_W> {
     // SAFETY: validate the level and returned byte count before copying the
     // fixed-size WTS record. WTSFreeMemory owns the returned allocation.
@@ -38,7 +44,7 @@ fn session_info(id: u32) -> Option<WTSINFOEX_LEVEL1_W> {
         }
         let value = if bytes as usize >= std::mem::size_of::<WTSINFOEXW>() {
             let info = &*buf.0.cast::<WTSINFOEXW>();
-            (info.Level == 1).then(|| info.Data.WTSInfoExLevel1)
+            (info.Level == 1).then_some(info.Data.WTSInfoExLevel1)
         } else {
             None
         };
@@ -59,6 +65,8 @@ pub(super) fn current_username() -> String {
 }
 
 fn default_desktop() -> bool {
+    // SAFETY: the buffer and its byte length match. The desktop handle is
+    // closed before the name is used.
     unsafe {
         let Ok(desktop) = OpenInputDesktop(DESKTOP_CONTROL_FLAGS(0), false, DESKTOP_READOBJECTS)
         else {
@@ -187,6 +195,8 @@ fn classify(
 }
 
 /// UAC and access-denied on the input desktop do not establish a session lock.
+/// A UAC prompt in an unlocked session is reported as such: the LocalSystem
+/// desktop host can show and answer it, but it never receives a credential.
 /// An unlocked active RDP session may stream its own default desktop; it
 /// cannot authorize a request for a different physical console.
 pub(super) fn screen_state() -> ScreenState {
@@ -194,7 +204,7 @@ pub(super) fn screen_state() -> ScreenState {
         log::warn!("Windows interactive session unavailable: WTSSessionInfoEx query returned none");
         return ScreenState::Unavailable;
     };
-    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let console = active_console();
     let console_info =
         (info.SessionState == WTSDisconnected && console != u32::MAX && console != info.SessionId)
             .then(|| session_info(console))
@@ -216,6 +226,14 @@ pub(super) fn screen_state() -> ScreenState {
             s.0 && !s.1
         },
     );
+    if state == ScreenState::Unavailable
+        && default_desk == Some(false)
+        && ui_state
+            .unwrap_or_else(|| session_lock_ui_state(info.SessionId))
+            .1
+    {
+        return ScreenState::Consent;
+    }
     if state == ScreenState::Unavailable {
         let other_user = info.SessionState == WTSDisconnected
             && console_owned_by_other_user(
@@ -240,7 +258,7 @@ pub(super) fn screen_state() -> ScreenState {
 }
 
 pub(crate) fn locked_console_for(id: u32, username: &str) -> bool {
-    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let console = active_console();
     if id == 0 || id == u32::MAX || console == u32::MAX || username.is_empty() {
         return false;
     }
@@ -262,7 +280,7 @@ pub(crate) fn locked_console_for(id: u32, username: &str) -> bool {
 }
 
 pub(crate) fn current_console_locked() -> bool {
-    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let console = active_console();
     session_info(WTS_CURRENT_SESSION).is_some_and(|s| {
         let console_info =
             (s.SessionState == WTSDisconnected && console != u32::MAX && console != s.SessionId)
@@ -289,7 +307,7 @@ pub(crate) fn current_session_is_disconnected() -> bool {
 /// Verifies inside `--winlogon-worker` (running on the active console's `WinSta0\Winlogon`)
 /// that `target_id` is still an eligible locked/disconnected session on this exact console.
 pub(crate) fn target_session_locked_on_current_console(target_id: u32) -> bool {
-    let console = unsafe { WTSGetActiveConsoleSessionId() };
+    let console = active_console();
     if target_id == 0 || console == u32::MAX {
         return false;
     }
@@ -393,7 +411,7 @@ fn current_target() -> Option<(ConsoleLogin, ScreenState)> {
     let session = session_info(WTS_CURRENT_SESSION)?;
     lock_target(
         &session,
-        unsafe { WTSGetActiveConsoleSessionId() },
+        active_console(),
         owns_window_station,
         default_desktop,
     )
@@ -412,6 +430,7 @@ pub(super) async fn lock_current(allowed: &(dyn Fn() -> bool + Send + Sync)) -> 
     }
     // A successful return only means Windows accepted the asynchronous
     // request. UAC and temporary loss of desktop access are not evidence.
+    // SAFETY: a request without arguments.
     let accepted = unsafe { LockWorkStation() }.is_ok();
     for _ in 0..24 {
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -443,12 +462,26 @@ pub(super) fn verify_local_password(username: &str, password: &str) -> Result<()
 pub(super) async fn setup_reason() -> Option<String> {
     if system_service::windows::ping_service()
         .await
-        .is_ok_and(|s| s.supports_unlock())
+        .is_ok_and(|s| s.supports_desktop())
     {
         None
     } else {
         Some("unlock_windows_setup_required".into())
     }
+}
+
+/// An installed desktop host older than the packaged one keeps working. It is
+/// replaced only when the user asks for it, because that needs a UAC prompt.
+pub(super) async fn update_available() -> bool {
+    tokio::task::spawn_blocking(system_service::windows::desktop::host_outdated)
+        .await
+        .unwrap_or(false)
+}
+
+/// Ends this account's desktop hosts and withdraws its approval, so no other
+/// program of the user can ask the service for one while access is off.
+pub(super) async fn revoke_access() -> Result<(), String> {
+    system_service::windows::desktop::revoke().await
 }
 
 /// Installs and starts `OpenBitFunRemoteDesktopService` (`LocalSystem`) via one-time native Win32

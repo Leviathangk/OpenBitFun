@@ -152,8 +152,8 @@ pub struct RemoteDesktopCapabilities {
     pub supports_file_transfer: bool,
     /// An explicit lock of the host's current interactive login, confirmed by the OS.
     pub supports_lock_and_disconnect: bool,
-    /// `true` when the user opted in to "Allow unlocking this device" with a locally stored
-    /// login password on this host.
+    /// `true` when this host can unlock its screen with the login password stored for
+    /// "Allow remote desktop control".
     pub allow_unlock_device: bool,
     /// `true` when the host OS currently reports an active lock screen / secure desktop.
     pub screen_locked: bool,
@@ -320,7 +320,7 @@ pub enum RemoteDesktopControlAction {
     /// Queries live Link route tier and session telemetry.
     GetStats,
     /// Unlocks the controlled host using its locally stored device password (only when the
-    /// host has opted in to "Allow unlocking this device").
+    /// host has turned on "Allow remote desktop control").
     Unlock,
     /// One explicit controller action. An ordinary close never requests a lock.
     LockAndDisconnect,
@@ -660,19 +660,26 @@ impl std::fmt::Debug for RemoteDesktopLocalViewerOpenResponse {
 
 /// Response from `remote_desktop_unlock_status` (`ControllerLocal`).
 ///
+/// The command and field names predate the switch they now report: "Allow
+/// remote desktop control" of this device, which includes automatic unlock.
 /// Never exposes the stored password — only non-sensitive readiness flags.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteDesktopUnlockStatusResponse {
-    /// Whether "Allow unlocking this device" is enabled (defaults to `false`).
+    /// Whether other devices may open this desktop at all (defaults to `false`).
     pub enabled: bool,
     /// Whether an encrypted local device password is currently stored on this machine.
     pub has_password: bool,
     /// Whether this OS supports remote lock-screen unlocking.
     pub supported: bool,
     /// Whether the OS unlock prerequisite is ready (e.g., macOS Screen Sharing or Windows unlock helper).
+    /// Windows hosts no session without it.
     pub helper_ready: bool,
-    /// Machine-readable reason when `supported == false` or `helper_ready == false`.
+    /// The installed Windows service runs an older desktop host than this version ships. It
+    /// keeps working until the user confirms the update.
+    pub update_available: bool,
+    /// Machine-readable reason when `supported == false`, `helper_ready == false` or automatic
+    /// unlock is paused.
     pub setup_reason: Option<String>,
     /// Local OS username that will be unlocked.
     pub username: String,

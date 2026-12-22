@@ -220,8 +220,14 @@ Local Network**. A blocked LAN path may require a relay.
 
 ### Host permissions and unlock
 
-On the host, open **Devices → Remote desktop access** after enabling remote
-control. Choose **Check again** to check screen capture and input permissions.
+Remote desktop is off until you turn on **Allow remote desktop control** under
+**Devices** on the host. Turning it on asks for the login password of the
+current OS account. It then covers everything a session does: viewing, control
+and unlocking the screen. The password is encrypted and stays on the host.
+Turning the switch off ends open sessions and deletes the password.
+
+Then check **System screen and input permissions** in the same place. Choose
+**Check again** to check screen capture and input permissions.
 On macOS, **Request recording** and **Request input** each request one
 permission. If macOS has already asked, open **System Settings → Privacy &
 Security** and check **Screen & System Audio Recording** and **Accessibility**
@@ -237,21 +243,27 @@ For local source builds, run `pnpm run remote-desktop:install` to stage the
 prebuilt `openbitfun-rustdesk` sidecar and native desktop client into
 `~/.openbitfun/remote-desktop/rustdesk`.
 
-Automatic unlock is off by default. Enable **Allow unlocking this device**
-locally on the host with the current OS account. The encrypted credential
-stays there. Turning off unlock removes that credential. If prompted,
-update the unlock service on the host and confirm the system authorization.
-An incompatible service will not receive a credential.
+Unlocking and, on Windows, the desktop itself use a small system service. If
+prompted, install or update it on the host and confirm the system
+authorization. An incompatible service will not receive a credential.
 
-- Windows unlock is limited to a signed-in local console session. Windows
-  validates the password or PIN at unlock time.
-- macOS also requires Accessibility permission for `openbitfun-rd-service`.
-- Linux requires PAM, systemd-logind and a lock screen that supports
+- Windows needs the service for every session and asks for administrator
+  approval once per account. Administrator windows, UAC prompts and the lock
+  screen can then be controlled remotely. While the switch is on, other programs
+  of the same Windows account can reach the service as well. The account needs a
+  password. Windows validates the password or PIN at the first unlock. If it is
+  rejected, automatic unlock pauses and you can type it on the lock screen.
+- macOS requires the service only for unlocking, plus Accessibility permission
+  for `openbitfun-rd-service`.
+- Linux unlocking requires PAM, systemd-logind and a lock screen that supports
   system unlock for the active local graphical session.
 
-Locking again, switching users or revoking control ends the session and its
-clipboard and file access. Reconnect after restoring access. An ordinary
-network interruption can reconnect within the same session.
+After upgrading from a version without this switch, turn it on once on each
+host. Hosts that already allowed automatic unlock stay on. On Windows, confirm
+the service update there. Uninstalling for the current user withdraws that
+account at the service. Uninstalling for all users removes the service.
+
+An ordinary network interruption can reconnect within the same session.
 
 When a Windows or Linux host offers **Lock and disconnect**, finish any
 transfers, select the command in the viewer and confirm the computer name.

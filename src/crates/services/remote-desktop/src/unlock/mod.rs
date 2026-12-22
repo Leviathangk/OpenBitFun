@@ -1,12 +1,19 @@
-//! Host-local encrypted device unlock manager ("允许解锁设备").
+//! Host-local remote desktop access ("允许被远程桌面控制").
+//!
+//! One local switch decides whether other devices can open this desktop. It
+//! covers viewing, input, automatic unlock and, on Windows, the LocalSystem
+//! host that reaches administrator windows, UAC prompts and the lock screen.
+//! The file names below predate this scope and stay unchanged for upgrades.
 //!
 //! Security & privacy invariants:
-//! - Disabled (`false`) by default; enabled only by an explicit local user action on THIS device.
+//! - Off by default. Turning it on is an explicit action on THIS device and requires the
+//!   password of the signed-in OS account.
 //! - The device password is encrypted locally via `openbitfun_services_core::credential_vault`
 //!   (AES-256-GCM, `0600` key + vault files in the local OpenBitFun home directory).
 //! - The native UI submits the password in-process. The host never sends the
 //!   saved password to a controller, logs it or returns it in a status reply.
 //!   Disabling deletes both the opt-in marker and encrypted vault entry.
+//! - A password the OS rejected pauses automatic unlock only. It is not replayed.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -74,6 +81,10 @@ mod platform {
 
 const VAULT_ENTRY: &str = "local_unlock_credential";
 const ENABLED_MARKER_FILE: &str = "device_identity.remote-unlock-enabled";
+const PAUSED_MARKER_FILE: &str = "device_identity.remote-unlock-paused";
+
+/// The trailing code is what controllers from before this switch understand.
+pub(crate) const ACCESS_DISABLED: &str = "remote_desktop_access_disabled: unlock_disabled";
 
 /// Only a confirmed lock of this account can be an unlock target. An inactive
 /// session, an unknown desktop or a UAC prompt must never receive a credential.
@@ -81,13 +92,16 @@ const ENABLED_MARKER_FILE: &str = "device_identity.remote-unlock-enabled";
 pub(crate) enum ScreenState {
     Available,
     Locked,
+    /// The user's own session shows a UAC prompt. Windows only.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    Consent,
     Unavailable,
 }
 
 impl ScreenState {
     fn needs_unlock(self) -> Result<bool, String> {
         match self {
-            Self::Available => Ok(false),
+            Self::Available | Self::Consent => Ok(false),
             Self::Locked => Ok(true),
             Self::Unavailable => {
                 Err("unlock_not_confirmed: interactive session unavailable".into())
@@ -237,13 +251,27 @@ impl RemoteUnlockManager {
         Ok(self.storage()?.dir.join(ENABLED_MARKER_FILE))
     }
 
-    /// Returns `true` when the user opted in locally on this device (default: `false`).
+    fn paused_path(&self) -> Result<PathBuf, String> {
+        Ok(self.storage()?.dir.join(PAUSED_MARKER_FILE))
+    }
+
+    /// Returns `true` when the user allowed remote desktop locally on this device
+    /// (default: `false`). Read from disk because a CLI and a desktop host share it.
     pub fn is_enabled(&self) -> bool {
-        let Ok(marker) = self.marker_path() else {
-            return false;
-        };
-        std::fs::symlink_metadata(&marker).is_ok_and(|m| m.is_file() && m.len() == 1)
-            && std::fs::read(&marker).is_ok_and(|bytes| bytes == b"1")
+        self.marker_path().is_ok_and(|path| marker_set(&path))
+    }
+
+    /// The OS rejected the saved password. Anything at that path counts, so a
+    /// damaged marker cannot resume replaying it.
+    fn is_paused(&self) -> bool {
+        self.paused_path()
+            .map_or(true, |path| std::fs::symlink_metadata(path).is_ok())
+    }
+
+    /// Whether an open session can wait at the lock screen for the controller
+    /// to type. Only the Windows host reaches that screen.
+    pub(crate) fn lock_screen_reachable(&self) -> bool {
+        cfg!(target_os = "windows")
     }
 
     fn current_username(&self) -> String {
@@ -264,6 +292,33 @@ impl RemoteUnlockManager {
         platform::setup_reason().await
     }
 
+    async fn update_available(&self) -> bool {
+        #[cfg(target_os = "windows")]
+        let available = !self.is_fixture() && platform::update_available().await;
+        #[cfg(not(target_os = "windows"))]
+        let available = false;
+        available
+    }
+
+    /// Best effort: the local marker is already gone, so this application no
+    /// longer opens sessions whatever the service answers.
+    async fn revoke_access(&self) {
+        #[cfg(target_os = "windows")]
+        if !self.is_fixture() {
+            if let Err(error) = platform::revoke_access().await {
+                log::warn!("The remote desktop service kept this account's approval: {error}");
+            }
+        }
+    }
+
+    #[cfg(target_os = "windows")]
+    fn is_fixture(&self) -> bool {
+        #[cfg(test)]
+        return self.screen_override.is_some();
+        #[cfg(not(test))]
+        false
+    }
+
     fn screen_state(&self) -> ScreenState {
         #[cfg(test)]
         if let Some(state) = &self.screen_override {
@@ -275,17 +330,18 @@ impl RemoteUnlockManager {
     /// Refresh the Linux logind snapshot once for concurrent controllers.
     /// File and clipboard requests only consult the bounded, cached snapshot.
     pub(crate) async fn refresh(&self) {
-        #[cfg(test)]
-        if self.screen_override.is_some() {
-            return;
-        }
         #[cfg(target_os = "linux")]
-        linux::refresh().await;
+        if !self.is_fixture() {
+            linux::refresh().await;
+        }
     }
 
     /// Returns `true` when the OS currently reports an active lock screen / secure desktop.
     pub fn is_screen_locked(&self) -> bool {
-        self.screen_state() != ScreenState::Available
+        matches!(
+            self.screen_state(),
+            ScreenState::Locked | ScreenState::Unavailable
+        )
     }
 
     /// Availability for the current interactive login. Refresh the Linux
@@ -316,7 +372,9 @@ impl RemoteUnlockManager {
                 require_lock_session(&allowed)?;
                 return match state {
                     ScreenState::Locked => Ok(()),
-                    ScreenState::Available => Err("lock_not_confirmed".into()),
+                    ScreenState::Available | ScreenState::Consent => {
+                        Err("lock_not_confirmed".into())
+                    }
                     ScreenState::Unavailable => Err("lock_unsupported".into()),
                 };
             }
@@ -360,16 +418,19 @@ impl RemoteUnlockManager {
     }
 
     pub(crate) async fn can_unlock(&self) -> bool {
-        if !self.is_enabled() {
+        if !self.is_enabled() || self.is_paused() {
             return false;
         }
         let status = self.status().await;
-        status.enabled && status.helper_ready
+        status.has_password && status.helper_ready
     }
 
-    /// Refuse a protected, view-only or non-consenting host before creating
-    /// media endpoints. Return whether this open actually targeted a lock.
+    /// Refuse a host without access, a display or a usable session before
+    /// creating media endpoints. Return whether its screen is locked.
     pub(crate) async fn preflight(&self, view_only: bool) -> Result<bool, String> {
+        if !self.is_enabled() {
+            return Err(ACCESS_DISABLED.into());
+        }
         if let Some(code) = self.display_error() {
             return Err(code.into());
         }
@@ -377,10 +438,8 @@ impl RemoteUnlockManager {
         if !self.screen_state().needs_unlock()? {
             return Ok(false);
         }
-        if view_only || !self.is_enabled() {
-            return Err(
-                "unlock_disabled: automatic unlock is unavailable for this connection".into(),
-            );
+        if view_only {
+            return Err("remote_desktop_locked_view_only: unlock_disabled".into());
         }
         Ok(true)
     }
@@ -401,15 +460,29 @@ impl RemoteUnlockManager {
             Ok(Some(cred)) if check_password(&cred.password).is_err() => {
                 (false, Some("unlock_credential_unreadable".into()))
             }
+            // A record without consent comes from a release that turned the
+            // whole option off when the OS rejected the password.
             Ok(Some(_)) if !enabled => (true, Some("unlock_reconfirmation_required".into())),
-            Ok(Some(_)) => (true, helper_reason),
-            Ok(None) => (false, helper_reason),
+            Ok(Some(_)) if self.is_paused() => {
+                (true, Some("unlock_reconfirmation_required".into()))
+            }
+            Ok(None) if enabled => (false, Some("unlock_reconfirmation_required".into())),
+            Ok(Some(_)) => (true, None),
+            Ok(None) => (false, None),
+        };
+        // Without its service a Windows host cannot open any session, which
+        // matters more than how it would be unlocked.
+        let setup_reason = if cfg!(target_os = "windows") && enabled {
+            helper_reason.or(setup_reason)
+        } else {
+            setup_reason.or(helper_reason)
         };
         RemoteDesktopUnlockStatusResponse {
-            enabled: enabled && has_password,
+            enabled,
             has_password,
             supported: platform::is_supported(),
             helper_ready,
+            update_available: enabled && helper_ready && self.update_available().await,
             setup_reason,
             username,
             platform: std::env::consts::OS.to_string(),
@@ -417,11 +490,13 @@ impl RemoteUnlockManager {
         }
     }
 
-    /// Enables or disables "Allow unlocking this device".
+    /// Turns "Allow remote desktop control" on or off for this device.
     ///
     /// - Disabling immediately wipes both the opt-in marker and encrypted password.
-    /// - Enabling verifies the password locally, ensures the OS unlock prerequisite is ready,
-    ///   encrypts the credential strictly on this machine, and creates the opt-in marker.
+    /// - Enabling verifies the password locally, prepares the OS service, encrypts the
+    ///   credential strictly on this machine, and creates the opt-in marker.
+    /// - Windows cannot host without its service. Elsewhere the service only unlocks the
+    ///   screen, so access is granted and the status tells what automatic unlock still needs.
     pub async fn configure(
         &self,
         request: RemoteDesktopSetUnlockRequest,
@@ -450,19 +525,25 @@ impl RemoteUnlockManager {
             check_account(name, &username)?;
         }
 
-        let password = match request.password.filter(|p| !p.is_empty()) {
-            Some(p) => p,
-            None => match self.load_credential().await? {
-                Some(mut c) if check_account(&c.username, &username).is_ok() => {
-                    std::mem::take(&mut c.password)
-                }
-                _ => {
-                    return Err(
-                        "unlock_password_required: please enter this device's login password"
-                            .to_string(),
-                    );
-                }
-            },
+        let typed = request.password.filter(|p| !p.is_empty());
+        let retyped = typed.is_some();
+        // Repairing an access that is already on may use the saved login.
+        // Turning it on always asks for the password.
+        let saved = match typed {
+            None if self.is_enabled() => self.load_credential().await?,
+            _ => None,
+        };
+        let password = match (typed, saved) {
+            (Some(p), _) => p,
+            (None, Some(mut c)) if check_account(&c.username, &username).is_ok() => {
+                std::mem::take(&mut c.password)
+            }
+            _ => {
+                return Err(
+                    "unlock_password_required: please enter this device's login password"
+                        .to_string(),
+                );
+            }
         };
         let credential = StoredUnlockCredential { username, password };
         if credential.username.is_empty() {
@@ -494,25 +575,50 @@ impl RemoteUnlockManager {
 
         // 2. A disable while the OS prompt is open always wins.
         self.require_revision(revision)?;
-        platform::ensure_helper_ready(&credential.username).await?;
+        let helper = platform::ensure_helper_ready(&credential.username).await;
+        let granted = match helper {
+            Err(error) if cfg!(target_os = "windows") => Err(error),
+            Err(error) => {
+                log::warn!("Remote desktop access has no automatic unlock yet: {error}");
+                self.grant(revision, &credential, retyped).await
+            }
+            Ok(()) => self.grant(revision, &credential, retyped).await,
+        };
+        if let Err(error) = granted {
+            if !self.is_enabled() {
+                self.revoke_access().await;
+            }
+            return Err(error);
+        }
+        log::info!(
+            "Local remote desktop access enabled (credential encrypted on this device only)"
+        );
+        Ok(self.status().await)
+    }
+
+    /// 3. Encrypt and persist strictly locally on this device.
+    async fn grant(
+        &self,
+        revision: u64,
+        credential: &StoredUnlockCredential,
+        retyped: bool,
+    ) -> Result<(), String> {
         self.refresh().await;
         if self.is_screen_locked() {
             return Err("unlock_not_confirmed".into());
         }
-
-        // 3. Encrypt and persist strictly locally on this device.
         let _commit = self.commit.lock().await;
         let _attempt = self.exclusive_attempt()?;
         self.require_revision(revision)?;
-        self.store_credential(&credential).await?;
+        self.store_credential(credential).await?;
         self.require_revision(revision)?;
+        if retyped {
+            remove_marker(&self.paused_path()?)
+                .map_err(|e| format!("failed to resume automatic unlock: {e}"))?;
+        }
         self.write_marker()?;
         self.revision.fetch_add(1, Ordering::AcqRel);
-        drop(_attempt);
-        drop(_commit);
-
-        log::info!("Local remote device unlock enabled (credential encrypted on this device only)");
-        Ok(self.status().await)
+        Ok(())
     }
 
     fn exclusive_attempt(&self) -> Result<std::fs::File, String> {
@@ -541,15 +647,16 @@ impl RemoteUnlockManager {
         if self.revision.load(Ordering::Acquire) == expected {
             Ok(())
         } else {
-            Err("unlock_disabled: unlock settings changed".into())
+            Err(ACCESS_DISABLED.into())
         }
     }
 
-    /// Immediately disables remote unlock and deletes the encrypted password from disk.
+    /// Immediately ends remote desktop access and deletes the encrypted password from disk.
     pub async fn disable_and_wipe(&self) -> Result<(), String> {
         self.revision.fetch_add(1, Ordering::AcqRel);
         let _commit = self.commit.lock().await;
-        let marker = std::fs::remove_file(self.marker_path()?);
+        let marker = remove_marker(&self.marker_path()?);
+        self.revoke_access().await;
         // Even when the marker is malformed or unwritable, attempt credential
         // removal independently. Either failure still reaches the local user.
         self.storage()?
@@ -557,17 +664,15 @@ impl RemoteUnlockManager {
             .remove(VAULT_ENTRY)
             .await
             .map_err(|e| format!("failed to wipe stored unlock credential: {e}"))?;
-        if let Err(err) = marker {
-            if err.kind() != std::io::ErrorKind::NotFound {
-                return Err(format!("failed to clear remote unlock marker: {err}"));
-            }
-        }
-        log::info!("Local remote device unlock disabled and credential wiped");
+        marker.map_err(|err| format!("failed to clear remote unlock marker: {err}"))?;
+        remove_marker(&self.paused_path()?)
+            .map_err(|err| format!("failed to clear remote unlock marker: {err}"))?;
+        log::info!("Local remote desktop access disabled and credential wiped");
         Ok(())
     }
 
     /// Unlocks this host if it is currently locked and both `remote_control_allowed` and
-    /// local "Allow unlocking this device" are enabled.
+    /// local "Allow remote desktop control" are enabled.
     ///
     /// Returns `Ok(true)` if an unlock was performed, `Ok(false)` if the screen was already unlocked.
     pub async fn unlock_if_locked(&self, remote_control_allowed: bool) -> Result<bool, String> {
@@ -594,20 +699,24 @@ impl RemoteUnlockManager {
         if !self.preflight(view_only).await? {
             return Ok(false);
         }
+        if self.is_paused() {
+            return Err("unlock_reconfirmation_required".into());
+        }
         let _attempt = self.exclusive_attempt()?;
         let cred = self
             .load_credential()
             .await
             .map_err(|e| format!("unlock_credential_unreadable: {e}"))?
             .ok_or_else(|| {
-                "unlock_disabled: no local device password is stored on this device".to_string()
+                "unlock_reconfirmation_required: no login password is stored on this device"
+                    .to_string()
             })?;
         check_account(&cred.username, &self.current_username())?;
         check_password(&cred.password)?;
         let authorized =
             || allowed() && self.require_revision(revision).is_ok() && self.is_enabled();
         if !authorized() {
-            return Err("unlock_disabled".into());
+            return Err(ACCESS_DISABLED.into());
         }
         if !self.screen_state().needs_unlock()? {
             return Ok(false);
@@ -627,9 +736,10 @@ impl RemoteUnlockManager {
         Ok(true)
     }
 
-    /// A stale password must not be replayed by transport retries. Suspend the
-    /// opt-in after a negative OS response while retaining the encrypted vault
-    /// for explicit local reconfiguration. A transient IPC failure is distinct.
+    /// A stale password must not be replayed by transport retries. Pause
+    /// automatic unlock after a negative OS response while retaining the
+    /// encrypted vault and the user's permission for remote desktop itself.
+    /// A transient IPC failure is distinct.
     async fn suspend_rejected_credential(&self, revision: u64, error: &str) -> Result<(), String> {
         if !error.starts_with("unlock_invalid_password")
             && !error.starts_with("unlock_still_locked")
@@ -638,7 +748,7 @@ impl RemoteUnlockManager {
         }
         let _commit = self.commit.lock().await;
         if self.require_revision(revision).is_ok() && self.is_enabled() {
-            std::fs::remove_file(self.marker_path()?)
+            write_private_marker(&self.paused_path()?)
                 .map_err(|_| "unlock_auth_failed: could not suspend the rejected credential")?;
             self.revision.fetch_add(1, Ordering::AcqRel);
         }
@@ -680,6 +790,18 @@ impl RemoteUnlockManager {
                 .map_err(|e| format!("failed to create unlock config dir: {e}"))?;
         }
         write_private_marker(&marker)
+    }
+}
+
+fn marker_set(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == 1)
+        && std::fs::read(path).is_ok_and(|bytes| bytes == b"1")
+}
+
+fn remove_marker(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -820,9 +942,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mgr = RemoteUnlockManager::with_dir(dir.path().into());
         assert_eq!(mgr.screen_state(), ScreenState::Available);
+        assert_eq!(mgr.preflight(false).await.unwrap_err(), ACCESS_DISABLED);
+        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
+        mgr.write_marker().unwrap();
         assert!(!mgr.preflight(false).await.unwrap());
         assert!(!mgr.preflight(true).await.unwrap());
-        assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 
     #[tokio::test]
@@ -897,7 +1021,7 @@ mod tests {
             .unlock_guarded(true, || true)
             .await
             .unwrap_err()
-            .starts_with("unlock_disabled"));
+            .starts_with("remote_desktop_locked_view_only"));
         assert!(mgr
             .unlock_now(false)
             .await
@@ -915,7 +1039,7 @@ mod tests {
             mgr.unlock_guarded(false, || count.fetch_add(1, Ordering::SeqCst) == 0)
                 .await
                 .unwrap_err(),
-            "unlock_disabled"
+            ACCESS_DISABLED
         );
         assert_eq!(count.load(Ordering::SeqCst), 2);
         let revision = mgr.revision.load(Ordering::Acquire);
@@ -953,22 +1077,84 @@ mod tests {
         mgr.suspend_rejected_credential(0, "unlock_invalid_password")
             .await
             .unwrap();
-        assert!(!mgr.is_enabled());
+        assert!(
+            mgr.is_enabled(),
+            "a changed password does not withdraw the user's permission"
+        );
         assert!(mgr.load_credential().await.unwrap().is_some());
+        assert!(!mgr.can_unlock().await);
         let paused = mgr.status().await;
-        assert!(paused.has_password && !paused.enabled);
+        assert!(paused.has_password && paused.enabled);
         assert_eq!(
             paused.setup_reason.as_deref(),
             Some("unlock_reconfirmation_required")
         );
-        mgr.write_marker().unwrap();
-        mgr.suspend_rejected_credential(0, "unlock_still_locked")
+        // The rejected password is not tried again, however often a controller asks.
+        let mut locked = RemoteUnlockManager::with_dir(dir.path().into());
+        locked.screen_override = Some(std::sync::Arc::new(|| ScreenState::Locked));
+        assert_eq!(
+            locked.unlock_now(true).await.unwrap_err(),
+            "unlock_reconfirmation_required"
+        );
+        // Confirming the password again resumes it. A stale result then has no effect.
+        let revision = mgr.revision.load(Ordering::Acquire);
+        let credential = mgr.load_credential().await.unwrap().unwrap();
+        mgr.grant(revision, &credential, false).await.unwrap();
+        assert!(
+            mgr.is_paused(),
+            "a repair must not reuse a rejected password"
+        );
+        let revision = mgr.revision.load(Ordering::Acquire);
+        mgr.grant(revision, &credential, true).await.unwrap();
+        assert!(mgr.can_unlock().await);
+        mgr.suspend_rejected_credential(revision, "unlock_still_locked")
             .await
             .unwrap();
-        assert!(
-            mgr.is_enabled(),
-            "a stale completion must not cancel a later opt-in"
-        );
+        assert!(!mgr.is_paused());
+        mgr.disable_and_wipe().await.unwrap();
+        assert!(!dir.path().join(PAUSED_MARKER_FILE).exists());
+    }
+
+    #[tokio::test]
+    async fn turning_access_on_never_reuses_a_password_saved_earlier() {
+        let dir = tempfile::tempdir().unwrap();
+        let mgr = interactive_session(dir.path());
+        mgr.store_credential(&StoredUnlockCredential {
+            username: mgr.current_username(),
+            password: "fixture".into(),
+        })
+        .await
+        .unwrap();
+        let request = || RemoteDesktopSetUnlockRequest {
+            enabled: true,
+            ..Default::default()
+        };
+        let error = mgr.configure(request()).await.unwrap_err();
+        assert!(error.starts_with("unlock_password_required"), "{error}");
+        mgr.write_marker().unwrap();
+        let error = mgr.configure(request()).await.unwrap_err();
+        assert!(error.starts_with("fixture refused"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn access_is_required_even_for_an_unlocked_screen_or_viewing() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut mgr = interactive_session(dir.path());
+        for view_only in [false, true] {
+            assert_eq!(mgr.preflight(view_only).await.unwrap_err(), ACCESS_DISABLED);
+        }
+        mgr.write_marker().unwrap();
+        for view_only in [false, true] {
+            assert!(!mgr.preflight(view_only).await.unwrap());
+        }
+        // A UAC prompt can be shown and answered. It is not a lock.
+        mgr.screen_override = Some(std::sync::Arc::new(|| ScreenState::Consent));
+        assert!(!mgr.preflight(false).await.unwrap());
+        assert!(!mgr.is_screen_locked());
+        assert!(!mgr.unlock_now(true).await.unwrap());
+        mgr.screen_override = Some(std::sync::Arc::new(|| ScreenState::Locked));
+        assert!(mgr.preflight(false).await.unwrap());
+        assert!(mgr.preflight(true).await.is_err());
     }
 
     #[tokio::test]
@@ -976,6 +1162,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut mgr = RemoteUnlockManager::with_dir(dir.path().into());
         mgr.screen_override = Some(std::sync::Arc::new(|| ScreenState::Unavailable));
+        mgr.write_marker().unwrap();
         assert!(mgr
             .unlock_now(true)
             .await
@@ -991,7 +1178,7 @@ mod tests {
                 .unlock_now(true)
                 .await
                 .unwrap_err()
-                .starts_with("unlock_disabled"));
+                .starts_with("remote_desktop_access_disabled"));
         }
         for malformed in ["", "one\ntwo", "one\rtwo", "left\0right"] {
             assert!(check_password(malformed).is_err());
@@ -1041,7 +1228,7 @@ mod tests {
             .await
             .unwrap();
         let status = upgraded.status().await;
-        assert!(!status.enabled);
+        assert!(status.enabled && !status.has_password);
         assert_eq!(
             status.setup_reason.as_deref(),
             Some("unlock_credential_unreadable")

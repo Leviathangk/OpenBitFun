@@ -303,7 +303,15 @@ jobs:
         env:
           RUSTFLAGS: -C target-feature=+crt-static
           OPENBITFUN_RELEASE_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY }}
-        run: cargo build --locked --release --target ${{ matrix.platform.target }} -p openbitfun-cli
+        run: cargo build --locked --release --target ${{ matrix.platform.target }} -p openbitfun-cli --bin openbitfun -p openbitfun-remote-desktop --bin openbitfun-rd-service
+
+      # The packaging and installer scripts pick it up from the release directory.
+      - name: Provision the remote desktop sidecar
+        shell: bash
+        run: |
+          node scripts/ci/install-remote-desktop.mjs \
+            --target "${{ matrix.platform.target }}" \
+            --dir "target/${{ matrix.platform.target }}/release"
 
       # Reuse the just-built release binary instead of letting install.sh/ps1
       # invoke `cargo build` without OPENBITFUN_RELEASE_PUBKEY.

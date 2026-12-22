@@ -129,6 +129,7 @@ $stageMedia = $env:OPENBITFUN_INSTALL_TEST_STAGER
 $media = Join-Path $destination 'resources/openbitfun-rustdesk'
 $bin = Join-Path $fixture $env:MEDIA_BIN
 [IO.File]::WriteAllText($bin, 'media')
+if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) { [IO.File]::WriteAllText((Join-Path $fixture 'openbitfun-rd-service.exe'), 'service') }
 [IO.File]::WriteAllText((Join-Path $fixture 'LICENCE'), 'AGPL-3.0')
 [IO.File]::WriteAllText((Join-Path $fixture 'NOTICES.txt'), 'bobleer/rustdesk')
 Install-OpenBitFunCli $source $hostSource $destination $stageMedia

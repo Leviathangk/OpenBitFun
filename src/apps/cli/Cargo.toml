@@ -83,6 +83,7 @@ clap = { workspace = true }
 # TUI framework (Terminal User Interface)
 ratatui = { workspace = true }
 crossterm = { workspace = true }
+zeroize = { workspace = true, features = ["alloc"] }
 
 # Config and serialization
 dirs = { workspace = true }

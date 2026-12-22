@@ -658,6 +658,11 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     ]) {
       expect(formatRemoteDesktopError(new Error(code))).not.toContain(code);
     }
+    // Hosts append the older code for controllers that only know that one.
+    const messages = ["", "remote_desktop_access_disabled: ", "remote_desktop_locked_view_only: "]
+      .map(prefix => formatRemoteDesktopError(new Error(prefix + "unlock_disabled")));
+    expect(new Set(messages).size).toBe(3);
+    expect(messages.join()).not.toContain("_");
     const installErr = formatRemoteDesktopError(
       new Error("unlock_windows_install_failed: StartServiceW failed (code 5)"),
     );
@@ -920,6 +925,13 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", {
       width: 960, height: 760, platform: "macos",
     });
+    // System permissions matter only once this device may be controlled.
+    await app.waitFor("remote-unlock-allowed");
+    expect(app.layout("id:remote-setup-check")).toBeNull();
+    await app.press("remote-unlock-allowed");
+    await app.waitFor("remote-unlock-password-modal");
+    await app.type("remote-unlock-password-input", "my-mac-password");
+    await app.press("remote-unlock-submit");
     await app.waitFor("id:remote-setup-recording");
     expect(app.layout("id:remote-setup-input")).toBeNull();
     await app.press("id:remote-setup-check");
@@ -933,7 +945,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     expect(app.layout("remote-unlock-password-modal")).toBeNull();
   });
 
-  test("places Allow unlocking this device directly under Allow control and prompts for local-only password on enable", async () => {
+  test("places Allow remote desktop control directly under Allow control and prompts for local-only password on enable", async () => {
     const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", {
       width: 960,
       height: 760,
@@ -943,7 +955,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     await app.waitFor("remote-unlock-allowed");
 
     const allowControlBox = app.layout("text:Allow other devices to control this device");
-    const allowUnlockBox = app.layout("text:Allow unlocking this device");
+    const allowUnlockBox = app.layout("text:Allow remote desktop control");
     expect(allowControlBox).not.toBeNull();
     expect(allowUnlockBox).not.toBeNull();
     expect(allowUnlockBox!.y).toBeGreaterThan(allowControlBox!.y);
@@ -960,7 +972,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     await app.waitFor("id:remote-unlock-refresh");
     expect(app.layout("id:remote-unlock-install-service")).toBeNull();
     await app.press("id:remote-unlock-refresh");
-    await app.waitFor("text:Unable to check automatic unlock on this device. Refresh to try again.");
+    await app.waitFor("text:Unable to check remote desktop control on this device. Refresh to try again.");
     expect(app.layout("remote-unlock-allowed")).toBeNull();
     expect(app.layout("remote-unlock-password-modal")).toBeNull();
     await app.press("id:remote-unlock-refresh");
@@ -969,6 +981,33 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
 
     await app.press("remote-unlock-allowed");
     await app.waitUntil(() => app.layout("id:remote-unlock-change-password") === null);
+    expect(app.layout("id:remote-setup-check")).toBeNull();
+  });
+
+  test("keeps the permission on while automatic unlock waits for a working password", async () => {
+    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", { width: 960, height: 760, platform: "linux" });
+    const paused = "text:Automatic unlock is paused. Enter the password again in this device’s settings to resume it.";
+    await app.waitFor(paused);
+    expect(app.layout("id:remote-unlock-clear-login")).toBeNull();
+    expect(app.layout("id:remote-unlock-install-service")).toBeNull();
+    await app.waitFor("id:remote-setup-check");
+    await app.press("id:remote-unlock-change-password");
+    await app.waitFor("remote-unlock-password-modal");
+    await app.type("remote-unlock-password-input", "current-password");
+    await app.press("remote-unlock-submit");
+    await app.waitUntil(() => app.layout(paused) === null);
+    await app.waitFor("id:remote-unlock-change-password");
+  });
+
+  test("sets up and updates the Windows service without asking for the password again", async () => {
+    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", { width: 960, height: 760, platform: "windows" });
+    await app.waitFor("text:Set up service");
+    await app.press("id:remote-unlock-install-service");
+    await app.waitFor("text:Update service");
+    expect(app.layout("remote-unlock-password-modal")).toBeNull();
+    await app.press("id:remote-unlock-install-service");
+    await app.waitUntil(() => app.layout("id:remote-unlock-install-service") === null);
+    await app.waitFor("id:remote-unlock-change-password");
   });
 
   test("awaits prior close teardown before reopening so host Link ports never collide", async () => {

@@ -3,7 +3,7 @@
 import { spawnSync } from 'node:child_process';
 import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { RUSTDESK_NOTICES, rustdeskBinaryName, verifyMediaPackage } from '../remote-desktop-package.mjs';
+import { RUSTDESK_NOTICES, rustdeskBinaryName, verifyMediaPackage, WINDOWS_SERVICE } from '../remote-desktop-package.mjs';
 
 const [source, output, verification, release] = process.argv.slice(2);
 const windows = process.platform === 'win32';
@@ -13,11 +13,21 @@ if (!source || !output) {
   throw new Error('Expected a source directory (or --verify) and a staging directory');
 }
 
+// Accept either a directory that directly contains `openbitfun-rustdesk`, or one
+// with a `rustdesk` directory (a provisioned release directory). The Windows
+// service is a Cargo output, so it is in the release directory itself.
+function sourceFile(directory, file) {
+  const nested = join(directory, 'rustdesk');
+  const media = !existsSync(join(directory, binary)) && existsSync(join(nested, binary)) ? nested : directory;
+  return join(file === WINDOWS_SERVICE ? directory : media, file);
+}
+const files = [binary, ...RUSTDESK_NOTICES, ...(windows ? [WINDOWS_SERVICE] : [])];
+
 if (source === '--verify') {
   verifyMediaPackage(output, { cli: true, windows, requireRustdesk: true });
   if (verification === '--source') {
-    for (const file of [binary, ...RUSTDESK_NOTICES]) {
-      if (!readFileSync(join(release, file)).equals(readFileSync(join(output, file)))) {
+    for (const file of files) {
+      if (!readFileSync(sourceFile(release, file)).equals(readFileSync(join(output, file)))) {
         throw new Error('Installed Remote Desktop file differs from its source: ' + file);
       }
     }
@@ -43,22 +53,11 @@ if (source === '--verify') {
   process.exit(0);
 }
 
-// Resolve source directory: either `<source>` directly contains `openbitfun-rustdesk`,
-// or `<source>/rustdesk` does (e.g. `~/.openbitfun/remote-desktop`).
-const resolvedSource = existsSync(join(source, binary))
-  ? source
-  : existsSync(join(source, 'rustdesk', binary))
-    ? join(source, 'rustdesk')
-    : source;
-
 mkdirSync(output, { recursive: true });
-copyFileSync(join(resolvedSource, binary), join(output, binary));
+for (const file of files) copyFileSync(sourceFile(source, file), join(output, file));
 if (!windows) chmodSync(join(output, binary), 0o755);
-for (const notice of RUSTDESK_NOTICES) {
-  copyFileSync(join(resolvedSource, notice), join(output, notice));
-}
 if (!windows) {
-  const libSrc = join(resolvedSource, 'lib');
+  const libSrc = sourceFile(source, 'lib');
   if (lstatSync(libSrc, { throwIfNoEntry: false })?.isDirectory()) {
     const libDst = join(output, 'lib');
     mkdirSync(libDst, { recursive: true });

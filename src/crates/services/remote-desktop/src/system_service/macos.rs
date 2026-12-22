@@ -129,7 +129,7 @@ pub async fn ensure_installed(username: &str) -> Result<(), String> {
             .to_string()
     })?;
 
-    let uid = unsafe { libc::geteuid() };
+    let uid = unlock::macos::effective_uid();
     let install_cmd = format!(
         "'{}' --install --user '{}' --uid '{}'",
         shell_escape(&source_exe.to_string_lossy()),
@@ -406,7 +406,7 @@ struct ConnectedAgent {
 }
 
 fn run_macos_daemon(owner: u32) -> Result<(), String> {
-    if unsafe { libc::geteuid() } != 0 || owner == 0 {
+    if unlock::macos::effective_uid() != 0 || owner == 0 {
         return Err("invalid macOS helper owner".into());
     }
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -440,6 +440,7 @@ fn run_macos_daemon(owner: u32) -> Result<(), String> {
 fn verify_peer_uid(stream: &UnixStream) -> Option<u32> {
     let mut euid: libc::uid_t = 0;
     let mut egid: libc::gid_t = 0;
+    // SAFETY: the stream keeps its descriptor open and both outputs are valid.
     let rc = unsafe { libc::getpeereid(stream.as_raw_fd(), &mut euid, &mut egid) };
     if rc == 0 {
         Some(euid)
@@ -649,6 +650,19 @@ async fn handle_daemon_connection(
             };
             let _ = write_json_line(&mut write_half, &resp).await;
         }
+        // This daemon never starts processes for a caller.
+        ServiceRequest::HostDesktop | ServiceRequest::RevokeDesktop => {
+            let _ = write_json_line(
+                &mut write_half,
+                &ServiceResponse {
+                    ok: false,
+                    error: Some("unsupported_service_operation".to_string()),
+                    as_system: true,
+                    ..Default::default()
+                },
+            )
+            .await;
+        }
         ServiceRequest::SpawnSunshine { .. } | ServiceRequest::StopSunshine => {
             let _ = write_json_line(
                 &mut write_half,
@@ -706,22 +720,24 @@ fn run_macos_agent() -> Result<(), String> {
 
     rt.block_on(async move {
         loop {
-            match UnixStream::connect(SOCKET_PATH).await {
-                Ok(stream) => {
-                    let _ = run_agent_session(stream).await;
-                }
-                Err(_) => {}
+            if let Ok(stream) = UnixStream::connect(SOCKET_PATH).await {
+                let _ = run_agent_session(stream).await;
             }
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
     })
 }
 
+fn accessibility_trusted_now() -> bool {
+    // SAFETY: a passive query without arguments. It never prompts.
+    unsafe { AXIsProcessTrusted() }
+}
+
 async fn run_agent_session(stream: UnixStream) -> Result<(), String> {
     trusted_daemon(&stream).ok_or("unverified macOS daemon")?;
     let (read_half, mut write_half) = stream.into_split();
-    let uid = unsafe { libc::geteuid() };
-    let accessibility_trusted = unsafe { AXIsProcessTrusted() };
+    let uid = unlock::macos::effective_uid();
+    let accessibility_trusted = accessibility_trusted_now();
     write_json_line(
         &mut write_half,
         &ServiceRequest::AgentHello {
@@ -752,7 +768,7 @@ async fn run_agent_session(stream: UnixStream) -> Result<(), String> {
                     _ = tokio::time::sleep(Duration::from_secs(2)) => {
                         // Refresh the daemon's status after TCC changes without
                         // requiring an app restart or invoking an OS prompt.
-                        if unsafe { AXIsProcessTrusted() } != accessibility_trusted {
+                        if accessibility_trusted_now() != accessibility_trusted {
                             return Ok(());
                         }
                     }
@@ -769,13 +785,13 @@ async fn run_agent_session(stream: UnixStream) -> Result<(), String> {
             let resp = match res {
                 Ok(()) => ServiceResponse {
                     ok: true,
-                    accessibility_trusted: unsafe { AXIsProcessTrusted() },
+                    accessibility_trusted: accessibility_trusted_now(),
                     ..Default::default()
                 },
                 Err(err) => ServiceResponse {
                     ok: false,
                     error: Some(err),
-                    accessibility_trusted: unsafe { AXIsProcessTrusted() },
+                    accessibility_trusted: accessibility_trusted_now(),
                     ..Default::default()
                 },
             };
@@ -789,10 +805,10 @@ async fn run_agent_session(stream: UnixStream) -> Result<(), String> {
 fn type_password_via_cgevent(password: &str) -> Result<(), String> {
     unlock::check_password(password)?;
     let check = || {
-        if !unsafe { AXIsProcessTrusted() } {
+        if !accessibility_trusted_now() {
             return Err("unlock_macos_accessibility_required".to_string());
         }
-        if console_owner() != Some(unsafe { libc::geteuid() })
+        if console_owner() != Some(unlock::macos::effective_uid())
             || unlock::macos::screen_state() != ScreenState::Locked
         {
             return Err("unlock_not_confirmed".into());
@@ -1003,7 +1019,7 @@ mod tests {
 
     #[tokio::test]
     async fn ping_reports_agent_disconnect_and_accessibility_without_authentication() {
-        let uid = unsafe { libc::geteuid() };
+        let uid = unlock::macos::effective_uid();
         if uid == 0 {
             // The daemon refuses root as an interactive console owner.
             return;
@@ -1046,7 +1062,7 @@ mod tests {
 
     #[tokio::test]
     async fn wrong_owner_and_untrusted_process_cannot_register_an_agent() {
-        let uid = unsafe { libc::geteuid() };
+        let uid = unlock::macos::effective_uid();
         let agent = Arc::new(Mutex::new(None));
         for owner in [uid, uid.saturating_add(1)] {
             let (mut client, server) = UnixStream::pair().unwrap();

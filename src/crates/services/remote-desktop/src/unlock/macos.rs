@@ -54,8 +54,22 @@ pub(super) fn is_supported() -> bool {
 
 use super::ScreenState;
 
+pub(crate) fn effective_uid() -> libc::uid_t {
+    // SAFETY: always succeeds and takes no arguments.
+    unsafe { libc::geteuid() }
+}
+
+/// # Safety
+/// `object` must be a Core Foundation object this code retained, or null.
+unsafe fn release(object: *const c_void) {
+    if !object.is_null() {
+        // SAFETY: guaranteed by the caller.
+        unsafe { CFRelease(object) };
+    }
+}
+
 pub(super) fn current_username() -> String {
-    super::username_for_uid(unsafe { libc::geteuid() }).unwrap_or_default()
+    super::username_for_uid(effective_uid()).unwrap_or_default()
 }
 
 fn session_state(on_console: Option<bool>, locked: bool) -> ScreenState {
@@ -68,6 +82,7 @@ fn session_state(on_console: Option<bool>, locked: bool) -> ScreenState {
 
 /// A switched-out Aqua session is neither visible nor an unlock target.
 pub(crate) fn screen_state() -> ScreenState {
+    // SAFETY: a query without arguments. The result may be null.
     let raw = unsafe { CGSessionCopyCurrentDictionary() };
     if raw.is_null() {
         return ScreenState::Unavailable;
@@ -102,17 +117,18 @@ pub(super) fn verify_local_password(username: &str, password: &str) -> Result<()
 
     for node_type in [OD_NODE_TYPE_AUTHENTICATION, OD_NODE_TYPE_LOCAL_NODES] {
         let mut node_err: CFErrorRef = ptr::null_mut();
+        // SAFETY: a returned node or error is retained and released below.
         let node = unsafe {
             ODNodeCreateWithNodeType(ptr::null(), kODSessionDefault, node_type, &mut node_err)
         };
-        if !node_err.is_null() {
-            unsafe { CFRelease(node_err as *const c_void) };
-        }
+        // SAFETY: the call above set it to a retained error or left it null.
+        unsafe { release(node_err as *const c_void) };
         if node.is_null() {
             continue;
         }
 
         let mut rec_err: CFErrorRef = ptr::null_mut();
+        // SAFETY: `node` is not null, and the user name outlives the call.
         let record = unsafe {
             ODNodeCopyRecord(
                 node,
@@ -122,25 +138,26 @@ pub(super) fn verify_local_password(username: &str, password: &str) -> Result<()
                 &mut rec_err,
             )
         };
-        if !rec_err.is_null() {
-            unsafe { CFRelease(rec_err as *const c_void) };
-        }
+        // SAFETY: the call above set it to a retained error or left it null.
+        unsafe { release(rec_err as *const c_void) };
         if record.is_null() {
-            unsafe { CFRelease(node) };
+            // SAFETY: created above and not used again.
+            unsafe { release(node) };
             continue;
         }
 
         // Retry lookup on another node only if the record is missing. A second
         // authentication attempt can increment the account lockout counter.
         let mut auth_err: CFErrorRef = ptr::null_mut();
+        // SAFETY: `record` is not null, and the password outlives the call.
         let ok =
             unsafe { ODRecordVerifyPassword(record, cf_pass.as_concrete_TypeRef(), &mut auth_err) };
-        if !auth_err.is_null() {
-            unsafe { CFRelease(auth_err as *const c_void) };
-        }
+        // SAFETY: the call above set it to a retained error or left it null.
+        unsafe { release(auth_err as *const c_void) };
+        // SAFETY: both were created above and are not used again.
         unsafe {
-            CFRelease(record);
-            CFRelease(node);
+            release(record);
+            release(node);
         }
         return password_result(ok);
     }

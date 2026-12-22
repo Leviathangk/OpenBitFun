@@ -6629,8 +6629,8 @@
           "id": "remote-desktop",
           "titleZh": "同账号低延迟远程桌面",
           "titleEn": "Low-latency Remote Desktop over OpenBitFun Link",
-          "descriptionZh": "在桌面或手机端的设备菜单打开远程桌面，通过 OpenBitFun Link 连接同账号设备。支持仅查看、键鼠控制、剪贴板同步和文件传输，功能随两端能力提供。在被控端检查屏幕与输入权限，可随时关闭控制。自动解锁需在本机单独启用。",
-          "descriptionEn": "Open Remote Desktop from a device menu on desktop or mobile to reach another device on your account over OpenBitFun Link. View-only sessions, keyboard and mouse input, clipboard sync, and file transfers depend on the capabilities of both devices. Check screen and input access on the host. You can turn off access there at any time. Automatic unlocking requires a separate local opt-in.",
+          "descriptionZh": "在桌面或手机端的设备菜单打开远程桌面，通过 OpenBitFun Link 连接同账号设备。支持仅查看、键鼠控制、剪贴板同步和文件传输，功能随两端能力提供。被控端默认关闭：需在它的设备设置中开启「允许被远程桌面控制」并输入电脑密码，之后锁屏时也能自动解锁。可随时在被控端关闭。",
+          "descriptionEn": "Open Remote Desktop from a device menu on desktop or mobile to reach another device on your account over OpenBitFun Link. View-only sessions, keyboard and mouse input, clipboard sync, and file transfers depend on the capabilities of both devices. Hosts are off by default: turn on “Allow remote desktop control” in the device settings there and enter the computer’s password. This also unlocks its screen for a session. You can turn it off there at any time.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",

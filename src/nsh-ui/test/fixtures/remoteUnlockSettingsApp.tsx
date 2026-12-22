@@ -1,4 +1,4 @@
-// Headless harness verifying the local "Allow unlocking this device" row & password modal
+// Headless harness verifying the local "Allow remote desktop control" row & password modal
 // directly beneath "Allow other devices to control this device" in AccountDevicesPage.
 import { mount, platform, Scroll, View } from "nsh";
 import type { BackendConnection } from "../../src/backendConnection";
@@ -9,9 +9,12 @@ import { compactLayout, layout, palette } from "../../src/theme";
 import { ToastHost } from "../../src/ui/overlays";
 
 // Windows models an enabled setting carried forward with a pre-upgrade
-// helper. Linux models a rejected credential awaiting local confirmation.
-let unlockEnabled = platform.os === "windows";
-let hasPassword = unlockEnabled || platform.os === "linux";
+// helper. Linux models access that is on while the OS rejected the password.
+let unlockEnabled = platform.os === "windows" || platform.os === "linux";
+let hasPassword = unlockEnabled;
+let paused = platform.os === "linux";
+// Windows also reports an older service once after the first setup.
+let updates = platform.os === "windows" ? 2 : 0;
 let installed = false;
 let failRefresh = false;
 let captureAllowed = false;
@@ -61,7 +64,8 @@ const fakeConn: BackendConnection = {
         enabled: unlockEnabled,
         hasPassword,
         supported: true,
-        helperReady: installed,
+        helperReady: installed || paused,
+        updateAvailable: installed && updates > 0,
         setupReason: installed ? null : platform.os === "windows"
           ? "unlock_windows_setup_required"
           : platform.os === "linux" ? "unlock_reconfirmation_required" : "unlock_macos_service_required",
@@ -81,6 +85,8 @@ const fakeConn: BackendConnection = {
         // must only read status and never invoke an installer a second time.
         if (platform.os === "macos" && installed && !req.password) throw new Error("unexpected reinstall");
         failRefresh = platform.os === "macos";
+        if (req.password) paused = false;
+        updates = Math.max(0, updates - 1);
         installed = true;
         unlockEnabled = true;
         hasPassword = true;
@@ -90,6 +96,7 @@ const fakeConn: BackendConnection = {
         hasPassword,
         supported: true,
         helperReady: !failRefresh,
+        updateAvailable: updates > 0,
         setupReason: failRefresh ? "unlock_macos_accessibility_required" : null,
         username: "alice",
         platform: platform.os,
