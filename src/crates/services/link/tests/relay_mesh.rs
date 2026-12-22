@@ -113,6 +113,35 @@ async fn wait_for_peer(node: &LinkNode, device: &str, within: Duration) -> bool 
     false
 }
 
+/// Waits until `from` knows `to` under the address `to` holds and nobody else holds it.
+/// Two devices joining at the same moment can pick one DHCP address; the next allocation
+/// round moves them apart, and a stream opened before that reaches the wrong node.
+async fn wait_for_unique_address(
+    from: &LinkNode,
+    to: &LinkNode,
+    to_device: &str,
+    within: Duration,
+) -> bool {
+    let deadline = Instant::now() + within;
+    while Instant::now() < deadline {
+        let own = to.refresh_status().await.virtual_ip;
+        let status = from.refresh_status().await;
+        if let Some(own) = own {
+            let holders: Vec<&str> = status
+                .peers
+                .iter()
+                .filter(|peer| peer.virtual_ip == own)
+                .map(|peer| peer.hostname.as_str())
+                .collect();
+            if holders == [to_device] && status.virtual_ip.as_ref() != Some(&own) {
+                return true;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+    false
+}
+
 async fn echo_round_trip(from: &LinkNode, to: &LinkNode, to_device: &str) -> Duration {
     let mut listener = to
         .bind(
@@ -445,6 +474,12 @@ async fn devices_meet_through_a_gated_relay_and_exchange_streams() {
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
     assert_eq!(route, Some(MeshRoute::DirectLan), "{:?}", c.status());
+    // `c` and `d` joined together, and `d` dials next.
+    assert!(
+        wait_for_unique_address(&d, &c, "dev-c", Duration::from_secs(40)).await,
+        "dev-d never saw dev-c at an address of its own: {:?}",
+        d.status()
+    );
     let direct = echo_round_trip(&d, &c, "dev-c").await;
     eprintln!("direct 1 MiB + 1 byte echo: {direct:?}");
 

@@ -15,7 +15,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openbitfun_link::{
-    Link, LinkStream, LinkUdpSocket, MESH_SUNSHINE_PORT_FIRST, MESH_SUNSHINE_PORT_LAST,
+    enlarge_udp_buffers, Link, LinkStream, LinkUdpSocket, MESH_SUNSHINE_PORT_FIRST,
+    MESH_SUNSHINE_PORT_LAST,
 };
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::watch;
@@ -168,6 +169,7 @@ impl ViewerUdpTunnel {
                 .await
                 .map_err(|_| "viewer_bind_failed")?,
         );
+        enlarge_udp_buffers(&local_udp);
         let local_port = local_udp
             .local_addr()
             .map_err(|_| "viewer_bind_failed")?

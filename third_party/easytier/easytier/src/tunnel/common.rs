@@ -67,6 +67,8 @@ impl Bindable for UdpSocket {
     const PROTOCOL: Option<socket2::Protocol> = Some(socket2::Protocol::UDP);
 
     fn finalize(socket: socket2::Socket) -> Result<Self, TunnelError> {
+        // OpenBitFun: default kernel buffers drop video bursts.
+        crate::openbitfun::enlarge_socket_buffers(&socket);
         Ok(UdpSocket::from_std(socket.into())?)
     }
 }
