@@ -576,27 +576,33 @@ mod tests {
     #[ignore = "locks and unlocks the screen; requires an isolated Windows VM with the service installed and OPENBITFUN_RD_TEST_PASSWORD"]
     async fn stored_password_unlocks_the_real_lock_screen() {
         let password = std::env::var("OPENBITFUN_RD_TEST_PASSWORD").unwrap();
-        let dir = tempfile::tempdir().unwrap();
-        let mgr = super::super::RemoteUnlockManager::with_dir(dir.path().into());
-        let allow = |password: &str| RemoteDesktopSetUnlockRequest {
-            enabled: true,
-            password: Some(password.into()),
-            username: None,
+        // The switch can only be changed on an unlocked screen.
+        let prepare = |password: String| async move {
+            let dir = tempfile::tempdir().unwrap();
+            let mgr = super::super::RemoteUnlockManager::with_dir(dir.path().into());
+            mgr.configure(RemoteDesktopSetUnlockRequest {
+                enabled: true,
+                password: Some(password),
+                username: None,
+            })
+            .await
+            .unwrap();
+            (dir, mgr)
         };
+        let (_wrong_dir, wrong) = prepare("not-the-password".into()).await;
+        let (_dir, mgr) = prepare(password).await;
 
-        mgr.configure(allow("not-the-password")).await.unwrap();
         lock_current(&|| true).await.unwrap();
-        let rejected = mgr.unlock_if_locked(true).await.unwrap_err();
+        let rejected = wrong.unlock_if_locked(true).await.unwrap_err();
         assert!(rejected.starts_with("unlock_still_locked"), "{rejected}");
         assert_eq!(screen_state(), ScreenState::Locked);
         // The permission stays. Only the rejected password is no longer replayed.
-        assert!(mgr.is_enabled());
+        assert!(wrong.is_enabled());
         assert_eq!(
-            mgr.unlock_if_locked(true).await.unwrap_err(),
+            wrong.unlock_if_locked(true).await.unwrap_err(),
             "unlock_reconfirmation_required"
         );
 
-        mgr.configure(allow(&password)).await.unwrap();
         assert!(mgr.unlock_if_locked(true).await.unwrap());
         assert_eq!(screen_state(), ScreenState::Available);
         assert!(!mgr.unlock_if_locked(true).await.unwrap());
