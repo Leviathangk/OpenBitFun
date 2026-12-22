@@ -60,6 +60,7 @@ pub(super) fn is_supported() -> bool {
 }
 
 pub(super) fn current_username() -> String {
+    // SAFETY: always succeeds and takes no arguments.
     super::username_for_uid(unsafe { libc::geteuid() }).unwrap_or_default()
 }
 
@@ -160,6 +161,7 @@ async fn query(bus: &Connection) -> Option<Session> {
         .await
         .ok()?;
     let values: HashMap<String, OwnedValue> = message.body().deserialize().ok()?;
+    // SAFETY: always succeeds and takes no arguments.
     let uid = unsafe { libc::geteuid() };
     // Match the media helper's X11 selection, including an empty Wayland variable.
     let has_x11 = configured("DISPLAY") && !configured("WAYLAND_DISPLAY");

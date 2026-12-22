@@ -209,6 +209,16 @@ impl Default for RemoteUnlockManager {
     }
 }
 
+/// Held for one unlock attempt. Released explicitly: a child process that is just
+/// starting can briefly share the open file, and closing it here would not suffice.
+struct AttemptLock(std::fs::File);
+
+impl Drop for AttemptLock {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
 impl RemoteUnlockManager {
     pub fn new() -> Self {
         Self::with_home(resolve_unlock_home_dir(
@@ -621,7 +631,7 @@ impl RemoteUnlockManager {
         Ok(())
     }
 
-    fn exclusive_attempt(&self) -> Result<std::fs::File, String> {
+    fn exclusive_attempt(&self) -> Result<AttemptLock, String> {
         // CLI and desktop hosts can share the same vault. The advisory lock
         // prevents a second process from replaying the same OS challenge.
         let dir = &self.storage()?.dir;
@@ -640,7 +650,7 @@ impl RemoteUnlockManager {
             .map_err(|_| "unlock_not_confirmed: unlock coordination unavailable")?;
         fs2::FileExt::try_lock_exclusive(&lock)
             .map_err(|_| "unlock_not_confirmed: unlock already in progress")?;
-        Ok(lock)
+        Ok(AttemptLock(lock))
     }
 
     fn require_revision(&self, expected: u64) -> Result<(), String> {
