@@ -2,7 +2,8 @@
 //!
 //! Client to service: the host's own input lines, then `close` for an orderly
 //! end. A lost connection has the same effect. Service to client: the host's
-//! output lines unchanged, plus `hostStderr` and `hostExit` events.
+//! output lines unchanged, plus `hostStderr` and `hostExit` events. The host's
+//! own [`SECURE_ATTENTION_LINE`] is for the service and is not passed on.
 
 use std::future::Future;
 use std::time::Duration;
@@ -12,6 +13,8 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWrite
 /// Sent instead of closing the connection when the caller wants to know that
 /// the host has restored the display and released held keys.
 pub(crate) const CLOSE_LINE: &str = "close";
+/// The host asks for Ctrl+Alt+Delete, which Windows accepts only from a service.
+pub(super) const SECURE_ATTENTION_LINE: &str = r#"{"type":"secureAttention"}"#;
 /// Time a host has to clean up before it is ended.
 const GRACE: Duration = Duration::from_millis(1500);
 
@@ -47,6 +50,7 @@ pub(super) async fn run<R, W, I, O, E>(
     client: &mut W,
     host: HostStreams<I, O, E>,
     stop: impl Future<Output = ()>,
+    secure_attention: impl Fn(),
 ) where
     R: AsyncBufRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -77,6 +81,10 @@ pub(super) async fn run<R, W, I, O, E>(
         while out_open || err_open {
             let line = tokio::select! {
                 line = stdout.next_line(), if out_open => match line {
+                    Ok(Some(line)) if line == SECURE_ATTENTION_LINE => {
+                        secure_attention();
+                        continue;
+                    }
                     Ok(Some(line)) => line,
                     _ => { out_open = false; continue; }
                 },
@@ -117,6 +125,7 @@ mod tests {
         host_out: DuplexStream,
         host_err: DuplexStream,
         stop: tokio::sync::oneshot::Sender<()>,
+        attention: tokio::sync::mpsc::UnboundedReceiver<()>,
         relay: tokio::task::JoinHandle<()>,
     }
 
@@ -126,6 +135,7 @@ mod tests {
         let (stdout, host_out) = duplex(4096);
         let (stderr, host_err) = duplex(4096);
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let (requested, attention) = tokio::sync::mpsc::unbounded_channel();
         let relay = tokio::spawn(async move {
             let (reader, mut writer) = split(service);
             let host = HostStreams {
@@ -133,8 +143,11 @@ mod tests {
                 stdout,
                 stderr,
             };
-            run(BufReader::new(reader), &mut writer, host, async {
+            let stop = async {
                 let _ = stopped.await;
+            };
+            run(BufReader::new(reader), &mut writer, host, stop, || {
+                requested.send(()).unwrap();
             })
             .await;
         });
@@ -144,8 +157,33 @@ mod tests {
             host_out,
             host_err,
             stop,
+            attention,
             relay,
         }
+    }
+
+    #[tokio::test]
+    async fn only_the_host_can_ask_for_secure_attention_and_the_caller_never_sees_it() {
+        let mut f = start();
+        let line = format!("{SECURE_ATTENTION_LINE}\n");
+        // From the caller it is ordinary input for the host.
+        f.caller.write_all(line.as_bytes()).await.unwrap();
+        let mut host_in = BufReader::new(f.host_in).lines();
+        assert_eq!(
+            host_in.next_line().await.unwrap().unwrap(),
+            SECURE_ATTENTION_LINE
+        );
+        assert!(f.attention.try_recv().is_err());
+
+        f.host_out.write_all(line.as_bytes()).await.unwrap();
+        f.host_out.write_all(b"next\n").await.unwrap();
+        let mut caller = BufReader::new(f.caller).lines();
+        assert_eq!(caller.next_line().await.unwrap().unwrap(), "next");
+        assert!(f.attention.try_recv().is_ok());
+        assert!(f.attention.try_recv().is_err());
+        drop((caller, f.host_out, f.host_err));
+        f.relay.await.unwrap();
+        drop(f.stop);
     }
 
     #[tokio::test]

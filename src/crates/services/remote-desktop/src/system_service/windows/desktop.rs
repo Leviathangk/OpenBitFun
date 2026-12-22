@@ -387,6 +387,7 @@ fn admit(caller: Option<Caller>) -> Result<(HostSlot, HostChild), String> {
 /// Service side of one `HostDesktop` connection.
 pub(super) async fn serve(connection: BufReader<NamedPipeServer>, caller: Option<Caller>) {
     let (requests, mut client) = split(connection);
+    let session = caller.as_ref().map(|caller| caller.session);
     let admitted = admit(caller);
     let response = match &admitted {
         Ok(_) => ServiceResponse {
@@ -408,7 +409,20 @@ pub(super) async fn serve(connection: BufReader<NamedPipeServer>, caller: Option
             stdout: tokio::fs::File::from_std(child.stdout),
             stderr: tokio::fs::File::from_std(child.stderr),
         };
-        relay::run(&mut requests, &mut client, host, slot.stop.notified()).await;
+        let secure_attention = || {
+            // The request always reaches the console, whoever is signed in there.
+            if session == Some(crate::unlock::windows::active_console()) {
+                tokio::task::spawn_blocking(super::invoke_send_sas_as_system);
+            }
+        };
+        relay::run(
+            &mut requests,
+            &mut client,
+            host,
+            slot.stop.notified(),
+            secure_attention,
+        )
+        .await;
         let code = finish(child.process, child.job).await;
         let _ = relay::send_line(&mut client, &relay::exit_event(code)).await;
     }

@@ -1290,6 +1290,9 @@ impl Drop for SasPermission {
 }
 
 fn invoke_send_sas_as_system() {
+    // Overlapping requests would restore the policy under each other.
+    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let _permission = SasPermission::acquire();
     // SAFETY: SendSAS takes one BOOL and returns nothing. The library stays loaded
     // during the call.
