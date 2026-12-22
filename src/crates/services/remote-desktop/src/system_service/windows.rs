@@ -4,7 +4,8 @@
 //! that may start the desktop host (see [`desktop`]). An unlock request is
 //! accepted only from the logged-in console account for its own confirmed lock
 //! screen. The client verifies that the pipe owner is the service registered
-//! with SCM. No policy edits or caller-specified executable launches.
+//! with SCM. It launches no caller-specified executable and changes no policy
+//! beyond the moment described at [`SasPermission`].
 
 use std::ffi::c_void;
 use std::io::BufRead;
@@ -18,11 +19,12 @@ use openbitfun_services_core::process_manager::{create_command, create_tokio_com
 use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, ServerOptions};
 use tokio::sync::Notify;
-use windows::core::{HSTRING, PCSTR, PCWSTR, PWSTR};
+use windows::core::{w, HSTRING, PCSTR, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
     CloseHandle, FreeLibrary, LocalFree, SetHandleInformation, ERROR_CALL_NOT_IMPLEMENTED,
-    ERROR_CANCELLED, ERROR_PIPE_BUSY, ERROR_SERVICE_ALREADY_RUNNING, ERROR_SERVICE_DOES_NOT_EXIST,
-    HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HLOCAL, HWND, NO_ERROR, WAIT_OBJECT_0,
+    ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SERVICE_ALREADY_RUNNING,
+    ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HLOCAL, HWND,
+    NO_ERROR, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -40,6 +42,9 @@ use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Pipes::{
     CreatePipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
     GetNamedPipeServerProcessId,
+};
+use windows::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_DWORD, RRF_RT_ANY,
 };
 use windows::Win32::System::RemoteDesktop::{WTSConnectSessionW, WTSQueryUserToken};
 use windows::Win32::System::Services::{
@@ -1223,7 +1228,69 @@ fn system_token_for_session(session_id: u32) -> Result<HANDLE, String> {
     }
 }
 
+const SAS_POLICY_KEY: PCWSTR = w!(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System");
+const SAS_POLICY_VALUE: PCWSTR = w!("SoftwareSASGeneration");
+
+/// Lets this service simulate Ctrl+Alt+Delete while it is held.
+///
+/// Windows silently ignores the request from a service unless this policy allows
+/// it, and most computers never set it. Those that require the keys before
+/// sign-in could then not be unlocked. A value chosen by an administrator is
+/// respected, even when it forbids the request.
+struct SasPermission {
+    restore: bool,
+}
+
+impl SasPermission {
+    fn acquire() -> Self {
+        // SAFETY: the names are static and no output buffer is requested.
+        let configured = unsafe {
+            RegGetValueW(
+                HKEY_LOCAL_MACHINE,
+                SAS_POLICY_KEY,
+                SAS_POLICY_VALUE,
+                RRF_RT_ANY,
+                None,
+                None,
+                None,
+            )
+        };
+        if configured != ERROR_FILE_NOT_FOUND {
+            return Self { restore: false };
+        }
+        let services = 1u32;
+        // SAFETY: the data pointer and length describe `services`.
+        let set = unsafe {
+            RegSetKeyValueW(
+                HKEY_LOCAL_MACHINE,
+                SAS_POLICY_KEY,
+                SAS_POLICY_VALUE,
+                REG_DWORD.0,
+                Some(std::ptr::from_ref(&services).cast()),
+                size_of::<u32>() as u32,
+            )
+        };
+        Self {
+            restore: set == NO_ERROR,
+        }
+    }
+}
+
+impl Drop for SasPermission {
+    fn drop(&mut self) {
+        if self.restore {
+            // SAFETY: the names are static.
+            let removed =
+                unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, SAS_POLICY_KEY, SAS_POLICY_VALUE) };
+            if removed != NO_ERROR {
+                log::warn!("Could not restore the Ctrl+Alt+Delete policy: {removed:?}");
+            }
+        }
+    }
+}
+
 fn invoke_send_sas_as_system() {
+    let _permission = SasPermission::acquire();
     // SAFETY: SendSAS takes one BOOL and returns nothing. The library stays loaded
     // during the call.
     unsafe {
@@ -1235,6 +1302,8 @@ fn invoke_send_sas_as_system() {
             let _ = FreeLibrary(hmod);
         }
     }
+    // Winlogon answers asynchronously. Keep the permission until it has.
+    std::thread::sleep(Duration::from_millis(500));
 }
 
 fn try_wts_connect_session(
@@ -1285,7 +1354,6 @@ fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), S
     }
 
     invoke_send_sas_as_system();
-    std::thread::sleep(Duration::from_millis(500));
 
     let dup_token = duplicate_system_token_for_console_session()?;
     let self_exe = std::env::current_exe().unwrap_or_else(|_| installed_service_exe());
