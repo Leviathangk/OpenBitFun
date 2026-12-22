@@ -11,6 +11,7 @@
 //!   and file-transfer traffic rides over OpenBitFun Link's encrypted P2P tunnel.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,7 +29,7 @@ use openbitfun_services_core::process_manager::create_tokio_command;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
-use tokio::task::JoinHandle;
+use tokio::task::AbortHandle;
 use uuid::Uuid;
 
 use crate::binaries::find_rustdesk_binary;
@@ -171,6 +172,14 @@ impl HostTunnel {
             Self::Udp(u) => u.shutdown().await,
         }
     }
+
+    /// Resolves when a Web Viewer's last connection has stayed away too long.
+    fn viewer_closed(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
+        match self {
+            Self::Tcp(t) => Some(t.closed()),
+            Self::Udp(_) => None,
+        }
+    }
 }
 
 struct ActiveHostSession {
@@ -178,11 +187,13 @@ struct ActiveHostSession {
     virtual_port: u16,
     controller_name: String,
     controller_device_id: Option<String>,
+    controller_peer_id: Option<u32>,
     view_only: bool,
     started_at_ms: u64,
     process: HostProcess,
     tunnel: Option<HostTunnel>,
-    watcher: JoinHandle<()>,
+    /// Set by [`Sessions::track`].
+    watcher: Option<AbortHandle>,
     telemetry: Arc<RwLock<SidecarTelemetry>>,
     displays: Arc<RwLock<(u32, Vec<RemoteDesktopDisplayInfo>)>>,
 }
@@ -193,7 +204,9 @@ impl ActiveHostSession {
             tunnel.shutdown().await;
         }
         self.process.shutdown().await;
-        self.watcher.abort();
+        if let Some(watcher) = self.watcher {
+            watcher.abort();
+        }
     }
 }
 
@@ -276,6 +289,70 @@ impl Sessions {
         self.emit_indicator(remote_control_allowed);
         session.shutdown().await;
         true
+    }
+
+    /// Lists a session and starts the task that ends it on its own.
+    async fn track(
+        self: &Arc<Self>,
+        mut session: ActiveHostSession,
+        lines: HostLines,
+        permitted: impl Fn() -> bool + Send + Sync + 'static,
+    ) {
+        // The watcher closes the session through this table. Holding the lock
+        // until it is listed keeps a host that dies at once from being missed.
+        let mut guard = self.active.lock().await;
+        let id = session.session_id.clone();
+        let watcher = tokio::spawn(watch_session(
+            Arc::clone(self),
+            id.clone(),
+            lines,
+            session.tunnel.as_ref().and_then(HostTunnel::viewer_closed),
+            Arc::clone(&session.telemetry),
+            Arc::clone(&session.displays),
+            permitted,
+        ));
+        session.watcher = Some(watcher.abort_handle());
+        guard.insert(id, session);
+        self.update_status(&guard);
+    }
+
+    // A force-quit phone leaves TCP established until Link's timeout. A new
+    // controller node cannot own those old sockets. With no unambiguous node
+    // change, only replace a viewer that already lost its last stream.
+    async fn retire_abandoned(&self, controller: &str, peer_id: Option<u32>, allowed: bool) {
+        let _closing = self.closing.read().await;
+        let removed = {
+            let mut guard = self.active.lock().await;
+            let removed: Vec<_> = guard
+                .extract_if(|_, session| {
+                    if session.controller_device_id.as_deref() != Some(controller) {
+                        return false;
+                    }
+                    let Some(HostTunnel::Tcp(tunnel)) = &session.tunnel else {
+                        return false;
+                    };
+                    let restarted = session
+                        .controller_peer_id
+                        .zip(peer_id)
+                        .is_some_and(|(old, new)| old != new);
+                    restarted || tunnel.retire_if_detached()
+                })
+                .map(|(_, session)| session)
+                .collect();
+            if removed.is_empty() {
+                return;
+            }
+            self.update_status(&guard);
+            removed
+        };
+        self.emit_indicator(allowed);
+        log::info!(
+            "Reclaiming abandoned remote desktop viewers before reopen: count={}",
+            removed.len()
+        );
+        for session in removed {
+            session.shutdown().await;
+        }
     }
 }
 
@@ -490,6 +567,25 @@ impl RemoteDesktopHostManager {
             false
         };
 
+        let link = link_provider.and_then(|p| p.link());
+        let mut controller_peer_id = None;
+        if request.host_viewer {
+            if let (Some(link), Some(controller)) = (
+                link.as_ref(),
+                request
+                    .controller_device_id
+                    .as_deref()
+                    .filter(|id| !id.trim().is_empty()),
+            ) {
+                if let Some(node) = link.node() {
+                    controller_peer_id = node.controller_peer_id(controller).await;
+                }
+                self.sessions
+                    .retire_abandoned(controller, controller_peer_id, remote_control_allowed)
+                    .await;
+            }
+        }
+
         // Reserve an unused Link virtual TCP slot.
         let virtual_port = {
             let guard = self.sessions.active.lock().await;
@@ -612,7 +708,6 @@ impl RemoteDesktopHostManager {
             }
         };
 
-        let link = link_provider.and_then(|p| p.link());
         let (tunnel, exposed_port, route_tier) = if let Some(link) = link {
             let tunnel_res = if request.host_viewer {
                 HostViewerTcpTunnel::start(Arc::clone(&link), virtual_port, local_target_port)
@@ -658,34 +753,24 @@ impl RemoteDesktopHostManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "Remote Device".to_string());
 
-        // The watcher closes the session through this table. Holding the lock
-        // until it is listed keeps a host that dies at once from being missed.
-        let mut guard = self.sessions.active.lock().await;
-        let watcher = tokio::spawn(watch_session(
-            Arc::clone(&self.sessions),
-            session_id.clone(),
-            lines,
-            Arc::clone(&telemetry),
-            Arc::clone(&displays),
-            permitted.clone(),
-        ));
         let active_session = ActiveHostSession {
             session_id: session_id.clone(),
             virtual_port,
             controller_name,
             controller_device_id: request.controller_device_id.clone(),
+            controller_peer_id,
             view_only: request.config.view_only,
             started_at_ms,
             process,
             tunnel,
-            watcher,
+            watcher: None,
             telemetry,
             displays,
         };
 
-        guard.insert(session_id.clone(), active_session);
-        self.sessions.update_status(&guard);
-        drop(guard);
+        self.sessions
+            .track(active_session, lines, permitted.clone())
+            .await;
         if !permitted() {
             // Withdrawn while the host was starting.
             self.sessions.close(&session_id, false).await;
@@ -944,29 +1029,39 @@ impl RemoteDesktopHostManager {
 }
 
 /// Follows one session's telemetry and ends the session when its host is gone
-/// or when remote control or remote desktop access has been withdrawn.
+/// or the viewer stays away, or when remote control or remote desktop access has
+/// been withdrawn.
 async fn watch_session(
     sessions: Arc<Sessions>,
     session_id: String,
     mut lines: HostLines,
+    viewer_closed: Option<impl Future<Output = ()>>,
     telemetry: Arc<RwLock<SidecarTelemetry>>,
     displays: Arc<RwLock<(u32, Vec<RemoteDesktopDisplayInfo>)>>,
     permitted: impl Fn() -> bool + Send + Sync + 'static,
 ) {
     let mut access = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     access.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-    loop {
+    // A force-quit controller cannot send remote_desktop_close.
+    let viewer_closed = async {
+        match viewer_closed {
+            Some(closed) => closed.await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(viewer_closed);
+    let reason = loop {
         let raw = tokio::select! {
             line = lines.recv() => match line {
                 Some(line) => line,
-                None => break,
+                None => break "sidecar_exited",
             },
+            _ = &mut viewer_closed => break "viewer_disconnected",
             _ = access.tick() => {
                 if permitted() {
                     continue;
                 }
-                log::info!("Remote desktop access was withdrawn; ending session {session_id}");
-                break;
+                break "access_withdrawn";
             }
         };
         match serde_json::from_str::<SidecarEvent>(&raw) {
@@ -991,10 +1086,14 @@ async fn watch_session(
             }
             _ => {}
         }
-    }
+    };
     // Closing a session aborts its watcher, which is this task.
     let allowed = permitted();
-    tokio::spawn(async move { sessions.close(&session_id, allowed).await });
+    tokio::spawn(async move {
+        if sessions.close(&session_id, allowed).await {
+            log::info!("Ended remote desktop session {session_id}: reason={reason}");
+        }
+    });
     // Keep draining so the host is never blocked while it shuts down.
     while lines.recv().await.is_some() {}
 }
@@ -1281,5 +1380,144 @@ mod tests {
             );
         }
         std::env::remove_var("OPENBITFUN_RUSTDESK_BIN");
+    }
+
+    #[cfg(unix)]
+    mod lifecycle {
+        use super::*;
+        use tokio::net::{TcpListener, TcpStream};
+        use tokio::time::{sleep, timeout};
+
+        // Real forwarding and a child that exits on input or stdin EOF, without starting capture.
+        async fn fixture(
+            sessions: &Arc<Sessions>,
+            id: &str,
+            grace: Duration,
+        ) -> (std::net::SocketAddr, TcpListener) {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let address = listener.local_addr().unwrap();
+            let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let tunnel =
+                HostViewerTcpTunnel::loopback(listener, server.local_addr().unwrap().port(), grace);
+            let mut command = create_tokio_command("sh");
+            command.args(["-c", "read _"]);
+            let (process, lines) = HostProcess::spawn(command).unwrap();
+            let session = ActiveHostSession {
+                session_id: id.to_string(),
+                virtual_port: address.port(),
+                controller_name: "phone".into(),
+                controller_device_id: Some("phone-1".into()),
+                controller_peer_id: Some(7),
+                view_only: true,
+                started_at_ms: 0,
+                process,
+                tunnel: Some(HostTunnel::Tcp(tunnel)),
+                watcher: None,
+                telemetry: Arc::default(),
+                displays: Arc::default(),
+            };
+            sessions.track(session, lines, || true).await;
+            (address, server)
+        }
+
+        async fn wait_empty(sessions: &Sessions) {
+            timeout(Duration::from_secs(3), async {
+                while !sessions.status(true).active_sessions.is_empty() {
+                    sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("host still lists an abandoned viewer");
+        }
+
+        #[tokio::test]
+        async fn abandoned_start_and_child_exit_release_the_session() {
+            let sessions = Arc::new(Sessions::default());
+            let (addr, _server) = fixture(&sessions, "pending", Duration::from_millis(100)).await;
+            sessions.retire_abandoned("phone-1", None, true).await;
+            assert_eq!(sessions.status(true).active_sessions.len(), 1);
+            wait_empty(&sessions).await;
+            assert!(TcpStream::connect(addr).await.is_err());
+            let _second = fixture(&sessions, "exited", Duration::from_secs(60)).await;
+            sessions
+                .active
+                .lock()
+                .await
+                .get_mut("exited")
+                .unwrap()
+                .process
+                .send("exit")
+                .await
+                .unwrap();
+            wait_empty(&sessions).await;
+            assert!(!sessions.close("exited", true).await);
+        }
+
+        #[tokio::test]
+        async fn only_last_disconnect_starts_expiry_and_reconnect_cancels_it() {
+            timeout(Duration::from_secs(4), async {
+                let sessions = Arc::new(Sessions::default());
+                let grace = Duration::from_millis(150);
+                let (addr, server) = fixture(&sessions, "rd", grace).await;
+                let stream = TcpStream::connect(addr).await.unwrap();
+                let viewer = server.accept().await.unwrap();
+                let asset = TcpStream::connect(addr).await.unwrap();
+                drop(server.accept().await.unwrap());
+                drop(asset);
+                sleep(grace * 2).await;
+                sessions.retire_abandoned("phone-1", None, true).await;
+                assert_eq!(sessions.status(true).active_sessions.len(), 1);
+                drop((stream, viewer));
+                sleep(Duration::from_millis(30)).await;
+                let retry = TcpStream::connect(addr).await.unwrap();
+                let second = server.accept().await.unwrap();
+                sleep(grace * 2).await;
+                assert_eq!(sessions.status(true).active_sessions.len(), 1);
+                drop((retry, second));
+                wait_empty(&sessions).await;
+                assert!(TcpStream::connect(addr).await.is_err());
+            })
+            .await
+            .unwrap();
+        }
+
+        #[tokio::test]
+        async fn restart_replaces_half_open_tcp_only_after_a_confirmed_peer_change() {
+            let sessions = Arc::new(Sessions::default());
+            let (addr, server) = fixture(&sessions, "rd", Duration::from_secs(60)).await;
+            let _stream = TcpStream::connect(addr).await.unwrap();
+            let _viewer = timeout(Duration::from_secs(2), server.accept())
+                .await
+                .unwrap()
+                .unwrap();
+            sessions.retire_abandoned("phone-2", Some(8), true).await;
+            sessions.retire_abandoned("phone-1", None, true).await;
+            sessions.retire_abandoned("phone-1", Some(7), true).await;
+            assert_eq!(sessions.status(true).active_sessions.len(), 1);
+            // No EOF from either side of the old stream.
+            sessions.retire_abandoned("phone-1", Some(8), true).await;
+            assert!(sessions.status(true).active_sessions.is_empty());
+            assert!(TcpStream::connect(addr).await.is_err());
+        }
+
+        #[tokio::test]
+        async fn reopen_only_replaces_a_detached_viewer_from_the_same_device() {
+            let sessions = Arc::new(Sessions::default());
+            let (addr, server) = fixture(&sessions, "rd", Duration::from_secs(60)).await;
+            let stream = TcpStream::connect(addr).await.unwrap();
+            drop(
+                timeout(Duration::from_secs(2), server.accept())
+                    .await
+                    .unwrap()
+                    .unwrap(),
+            );
+            drop(stream);
+            sleep(Duration::from_millis(50)).await;
+            sessions.retire_abandoned("phone-2", None, true).await;
+            assert_eq!(sessions.status(true).active_sessions.len(), 1);
+            sessions.retire_abandoned("phone-1", None, true).await;
+            assert!(sessions.status(true).active_sessions.is_empty());
+            assert!(TcpStream::connect(addr).await.is_err());
+        }
     }
 }

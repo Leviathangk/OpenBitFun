@@ -40,27 +40,31 @@ impl HostProcess {
     pub(crate) async fn start(
         _allowed: &(dyn Fn() -> bool + Sync),
     ) -> Result<(Self, HostLines), String> {
-        use std::process::Stdio;
-
         let bin = crate::binaries::find_rustdesk_binary().ok_or_else(|| {
             "rustdesk_not_installed: openbitfun-rustdesk sidecar is not installed on this device"
                 .to_string()
         })?;
         let mut cmd =
             openbitfun_services_core::process_manager::create_tokio_command(&bin.executable);
-        cmd.arg("--host")
-            .current_dir(&bin.work_dir)
+        cmd.arg("--host").current_dir(&bin.work_dir);
+        Self::spawn(cmd).inspect_err(|e| {
+            log::error!(
+                "Failed to spawn openbitfun-rustdesk host ({}): {e}",
+                bin.executable.display()
+            );
+        })
+    }
+
+    #[cfg(not(windows))]
+    pub(crate) fn spawn(mut cmd: tokio::process::Command) -> Result<(Self, HostLines), String> {
+        use std::process::Stdio;
+
+        let mut child = cmd
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| {
-            log::error!(
-                "Failed to spawn openbitfun-rustdesk host ({}): {}",
-                bin.executable.display(),
-                e
-            );
-            format!("rustdesk_spawn_failed: {e}")
-        })?;
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("rustdesk_spawn_failed: {e}"))?;
         let (Some(input), Some(stdout), Some(stderr)) =
             (child.stdin.take(), child.stdout.take(), child.stderr.take())
         else {

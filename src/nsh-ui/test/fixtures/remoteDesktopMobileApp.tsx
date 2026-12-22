@@ -96,6 +96,12 @@ installRemoteDesktopClipboardAdapter({
 function RemoteDesktopMobileHarness() {
   void openRemoteDesktop("0123456789abcdef0123456789abcdef", "Studio Mac", { viewOnly }).then(() => {
     // Headless NSH has no media decoder. Deliver the viewer's first-frame event.
+    if (host.params.dock === true) {
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54001", type: "keyboardDock" }));
+    }
+    if (typeof host.params.anchor === "number") {
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54001", type: "keyboardAnchor", y: host.params.anchor }));
+    }
     if (host.params.launcher === true) {
       receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54001", type: "keyboardLauncher", visible: true }));
     }
