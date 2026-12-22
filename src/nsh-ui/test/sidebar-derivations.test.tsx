@@ -10,6 +10,7 @@ import { expect, test } from "nsh/test";
 import type { BackendConnection, BackendEvent } from "../src/backendConnection";
 import { installBackendConnection } from "../src/bridge";
 import {
+  workspaceSort,
   fleetSessionOwner,
   fleetSessionRow as indexedFleetSessionRow,
   refreshFleetNavigator,
@@ -17,6 +18,7 @@ import {
   startFleetStore,
 } from "../src/fleetStore";
 import type { FleetHelloAnswer, FleetNavigator } from "../src/fleetTypes";
+import { deviceMenuItems } from "../src/deviceActions";
 import { deviceTree } from "../src/deviceTree";
 import { reuseRows } from "../src/rowReuse";
 import {
@@ -216,6 +218,33 @@ test("the shell layout is written once it holds still, with the last value", asy
   await flushShellLayout();
   expect(await stored()).toBe(navWidth());
   expect(navWidth()).toBe(300);
+});
+
+test("workspace menu sends the selected order and restores it with the sidebar layout", async () => {
+  const requests: Record<string, unknown>[] = [];
+  const record = { id: "ws-1", name: "repo", rootPath: "/repo" };
+  const entry = scriptedEntry(null, (command, request) => {
+    if (command !== "get_workspace_navigator") return null;
+    requests.push(request);
+    return { opened: [record], recent: [], selectedId: record.id, selection: "kept" };
+  });
+  installBackendConnection(entry);
+  await entry.ready();
+  await loadShellLayout();
+  workspaces.set([record]);
+  activeWorkspaceKey.set({ deviceId: "", workspaceId: record.id });
+  const menu = () => deviceMenuItems(deviceTree()[0]!);
+  menu().find(item => item.id === "workspace-sort-nameDesc")!.onSelect!();
+  await tick(10);
+  expect(requests.at(-1)).toEqual({ selectedId: record.id, workspaceSort: "nameDesc" });
+  persistShellLayout();
+  await flushShellLayout();
+  workspaceSort.set("recent");
+  await loadShellLayout();
+  expect(menu().find(item => item.id === "workspace-sort-nameDesc")!.active).toBe(true);
+  menu().find(item => item.id === "workspace-sort-recent")!.onSelect!();
+  persistShellLayout();
+  await flushShellLayout();
 });
 
 test("on a single host a session's status change rebuilds only that session's row", async () => {

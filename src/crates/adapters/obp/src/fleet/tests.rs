@@ -1032,6 +1032,59 @@ async fn legacy_index_cache_round_trip() {
 }
 
 #[tokio::test]
+async fn navigator_sort_is_per_request_and_preserves_assistants() {
+    let fleet = fleet();
+    let mut assistant = workspace("p", "Personal");
+    assistant.kind = FleetWorkspaceKind::Assistant;
+    fleet.local.put_workspace(assistant);
+    // ws-a (alpha) has no creation timestamp, like a legacy owner.
+    for (id, name, opened, accessed) in [
+        ("b", "Bravo", 20, 10),
+        ("c", "charlie", 10, 30),
+        ("d", "Delta", 30, 20),
+    ] {
+        let mut row = workspace(id, name);
+        row.opened_at_ms = Some(opened);
+        row.last_accessed_ms = accessed;
+        fleet.local.put_workspace(row);
+    }
+    fleet.sync.refresh_local().await.unwrap();
+    for (request, expected) in [
+        (
+            json!({"workspaceSort":"nameAsc"}),
+            ["p", "ws-a", "b", "c", "d"],
+        ),
+        (
+            json!({"workspaceSort":"nameDesc"}),
+            ["p", "d", "c", "b", "ws-a"],
+        ),
+        (
+            json!({"workspaceSort":"createdAsc"}),
+            ["p", "c", "b", "d", "ws-a"],
+        ),
+        (
+            json!({"workspaceSort":"createdDesc"}),
+            ["p", "d", "b", "c", "ws-a"],
+        ),
+        (json!({}), ["p", "c", "d", "b", "ws-a"]),
+    ] {
+        let result = fleet
+            .router
+            .handle("fleet_navigator", json!({"request": request}))
+            .await
+            .unwrap()
+            .unwrap();
+        let view: FleetNavigator = serde_json::from_value(result).unwrap();
+        let ids: Vec<_> = device(&view, "dev-a")
+            .workspaces
+            .iter()
+            .map(|w| w.workspace_id.as_str())
+            .collect();
+        assert_eq!(ids, expected, "{request}");
+    }
+}
+
+#[tokio::test]
 async fn router_serves_navigator_prompts_and_digest() {
     let fleet = fleet();
     with_peer(&fleet, "dev-b", "B", &[("ws-1", "s1")]).await;

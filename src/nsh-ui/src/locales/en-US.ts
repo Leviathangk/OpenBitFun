@@ -5497,6 +5497,12 @@ export const enUSMessages = {
   "settings.field.browserUnavailable": "Not installed on this device",
   "settings.desktopControl.device": "Device · {{name}}",
   // wave23-E: the sidebar device tree, and copy used while Super Agent is gated off.
+  "tree.sort.title": "Sort workspaces",
+  "tree.sort.recent": "Recently opened",
+  "tree.sort.nameAsc": "Name (A–Z)",
+  "tree.sort.nameDesc": "Name (Z–A)",
+  "tree.sort.createdAsc": "Created (oldest first)",
+  "tree.sort.createdDesc": "Created (newest first)",
   "tree.workspaces": "Workspaces",
   "tree.deviceActions": "Device actions",
   "tree.peerUpdate.start": "Update {{device}} to {{version}}",

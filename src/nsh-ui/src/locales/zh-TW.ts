@@ -5496,6 +5496,12 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "settings.field.browserUnavailable": "此裝置未安裝",
   "settings.desktopControl.device": "操作裝置 · {{name}}",
   // wave23-E: the sidebar device tree, and copy used while Super Agent is gated off.
+  "tree.sort.title": "工作區排序",
+  "tree.sort.recent": "最近開啟",
+  "tree.sort.nameAsc": "名稱（A → Z）",
+  "tree.sort.nameDesc": "名稱（Z → A）",
+  "tree.sort.createdAsc": "建立時間（最早優先）",
+  "tree.sort.createdDesc": "建立時間（最新優先）",
   "tree.workspaces": "工作區",
   "tree.deviceActions": "裝置操作",
   "tree.peerUpdate.start": "將 {{device}} 更新至 {{version}}",

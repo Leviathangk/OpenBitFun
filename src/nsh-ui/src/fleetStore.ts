@@ -43,6 +43,10 @@ import {
   type WorkspaceKey,
 } from "./fleetTypes";
 
+export const workspaceSortOptions = ["recent", "nameAsc", "nameDesc", "createdAsc", "createdDesc"] as const;
+export type WorkspaceSort = typeof workspaceSortOptions[number];
+export const workspaceSort = signal<WorkspaceSort>("recent");
+
 /** The latest whole navigator view (backend order and totals), or `null` before the first read. */
 export const fleetNavigator = signal<FleetNavigator | null>(null);
 /** The latest prompt tray, or `null` before the first read. */
@@ -335,10 +339,14 @@ function noteEntryFromNavigator(view: FleetNavigator): void {
 async function readNavigator(full: boolean): Promise<void> {
   const connection = backendConnection();
   const current = fleetNavigator();
+  const sort = untracked(workspaceSort);
   const since = !full && current ? current.revision : undefined;
   const reply = await invokeCommand<FleetNavigator>(
     "fleet_navigator",
-    since === undefined ? {} : { sinceRevision: since },
+    {
+      ...(since === undefined ? {} : { sinceRevision: since }),
+      ...(sort === "recent" ? {} : { workspaceSort: sort }),
+    },
   );
   if (connection !== backendConnection()) return;
   if (!reply || !Array.isArray(reply.devices)) throw new Error("fleet_navigator answered without devices");

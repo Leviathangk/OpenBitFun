@@ -833,6 +833,7 @@ pub fn workspace_summary_with_primary(
             info,
         ),
         is_host_current: current_id == Some(info.id.as_str()),
+        opened_at_ms: Some(info.opened_at.timestamp_millis()),
         last_accessed_ms: info.last_accessed.timestamp_millis().max(0) as u64,
         is_primary_assistant: info.workspace_kind == WorkspaceKind::Assistant
             && primary_assistant_id == Some(info.id.as_str()),

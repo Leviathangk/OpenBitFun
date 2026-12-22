@@ -46,6 +46,7 @@ import {
   reconcileLiveSessionTitle,
   refreshFleetNavigator,
   startFleetStore,
+  workspaceSort, workspaceSortOptions, type WorkspaceSort,
 } from "./fleetStore";
 import type { FleetNavigator, FleetSession, FleetWorkspace, WorkspaceKey } from "./fleetTypes";
 import {
@@ -527,6 +528,8 @@ export async function loadShellLayout(): Promise<void> {
       if (doc.auxPaneSide === "left" || doc.auxPaneSide === "right" || doc.auxPaneSide === "bottom") {
         auxPaneSide.set(doc.auxPaneSide);
       }
+      const sort = workspaceSortOptions.find(value => value === doc.workspaceSort);
+      if (sort) setWorkspaceSort(sort);
       if (doc.sessionGrouping === "grouped" || doc.sessionGrouping === "flat") {
         sessionGrouping.set(doc.sessionGrouping);
       }
@@ -571,6 +574,7 @@ export function persistShellLayout(): void {
     auxPaneHeight: auxPaneHeight(),
     auxPaneSide: auxPaneSide(),
     sessionGrouping: sessionGrouping(),
+    workspaceSort: workspaceSort(),
     collapsedWorkspaces: collapsedWorkspaces(),
   };
   const displayMode = auxPaneDisplayMode();
@@ -1429,6 +1433,14 @@ export const workspacesLoaded = signal(false);
  */
 export const workspaceNavigatorOutdated = signal(false);
 
+export function setWorkspaceSort(sort: WorkspaceSort): void {
+  if (workspaceSort() === sort) return;
+  workspaceSort.set(sort);
+  // A preference change does not advance the fleet revision.
+  if (fleetActive()) void refreshFleetNavigator({ full: true });
+  else void loadWorkspaces();
+}
+
 /**
  * Reads the host's workspace navigator. The host deduplicates the opened and
  * recent lists and decides the selection: this surface's own while it is still
@@ -1447,7 +1459,11 @@ export async function loadWorkspaces(options?: { autoOpenRecent?: boolean }): Pr
     try {
       let view;
       try {
-        view = await getWorkspaceNavigator(activeWorkspaceId());
+        const sort = workspaceSort();
+        view = await getWorkspaceNavigator(activeWorkspaceId(), sort);
+        // Layout restoration can change the order during startup. Keep the
+        // initial reopen decision even when there are no rows to reorder.
+        if (sort !== workspaceSort() && !(options?.autoOpenRecent && view?.reopenCandidateId)) return;
       } catch (error) {
         if (!isMissingCommand(error, "get_workspace_navigator")) throw error;
         workspaceNavigatorOutdated.set(true);

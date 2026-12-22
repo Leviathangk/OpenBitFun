@@ -157,8 +157,11 @@ export interface WorkspaceNavigatorView {
   reopenCandidateId?: string;
 }
 
-export const getWorkspaceNavigator = (selectedId: string | null) =>
-  invokeCommand<WorkspaceNavigatorView>("get_workspace_navigator", selectedId ? { selectedId } : {});
+export const getWorkspaceNavigator = (selectedId: string | null, workspaceSort: import("./fleetStore").WorkspaceSort) =>
+  invokeCommand<WorkspaceNavigatorView>("get_workspace_navigator", {
+    ...(selectedId ? { selectedId } : {}),
+    ...(workspaceSort === "recent" ? {} : { workspaceSort }),
+  });
 
 export const openWorkspace = (rootPath: string, route?: InvokeCommandOptions) =>
   invokeCommand<WorkspaceRecord>("open_workspace", { path: rootPath }, route);

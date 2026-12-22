@@ -6,6 +6,7 @@
 
 import { expect, test } from "nsh/test";
 import type { BackendConnection, BackendEvent } from "../src/backendConnection";
+import { setWorkspaceSort } from "../src/state";
 import { installBackendConnection } from "../src/bridge";
 import {
   fleetDevices,
@@ -77,6 +78,26 @@ function view(revision: number, devices: FleetNavigator["devices"], full = true,
 function navigatorReads(entry: ScriptedEntry) {
   return entry.requests.filter(item => item.command === "fleet_navigator").map(item => item.request);
 }
+
+test("changing workspace order requests a full view and keeps the order on deltas", async () => {
+  const entry = scriptedEntry(ENTRY, command =>
+    command === "fleet_navigator" ? view(1, [device("dev-a", "Studio", [])]) : null);
+  installBackendConnection(entry);
+  await entry.ready();
+  resetFleetStore();
+  await refreshFleetNavigator({ full: true });
+  entry.requests.length = 0;
+  setWorkspaceSort("createdDesc");
+  await tick();
+  await refreshFleetNavigator();
+  setWorkspaceSort("recent");
+  await tick();
+  expect(navigatorReads(entry)).toEqual([
+    { workspaceSort: "createdDesc" },
+    { sinceRevision: 1, workspaceSort: "createdDesc" },
+    {},
+  ]);
+});
 
 test("deltas replace changed devices in place and keep the backend's order and totals", async () => {
   // Answers by `sinceRevision`, the way the entry's projection does.

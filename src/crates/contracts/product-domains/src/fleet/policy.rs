@@ -126,6 +126,31 @@ pub fn compare_workspaces_with_activity(
     compare_workspaces_with_activity_rank(a, 0, a_latest, b, 0, b_latest)
 }
 
+impl WorkspaceSort {
+    /// Refine the default navigator order without moving pinned assistants.
+    /// Equal keys retain their default order, including rows from older owners.
+    pub fn apply<T>(self, rows: &mut [T], fields: impl Fn(&T) -> (bool, &str, Option<i64>)) {
+        if self == Self::Recent {
+            return;
+        }
+        let start = rows.iter().take_while(|row| fields(row).0).count();
+        rows[start..].sort_by(|a, b| {
+            let (_, name_a, created_a) = fields(a);
+            let (_, name_b, created_b) = fields(b);
+            match self {
+                Self::NameAsc => name_a.to_lowercase().cmp(&name_b.to_lowercase()),
+                Self::NameDesc => name_b.to_lowercase().cmp(&name_a.to_lowercase()),
+                Self::CreatedAsc => created_a
+                    .is_none()
+                    .cmp(&created_b.is_none())
+                    .then(created_a.cmp(&created_b)),
+                Self::CreatedDesc => created_b.cmp(&created_a),
+                Self::Recent => Ordering::Equal,
+            }
+        });
+    }
+}
+
 fn compare_workspaces(a: &FleetWorkspace, b: &FleetWorkspace) -> Ordering {
     let summary = |workspace: &FleetWorkspace| {
         let mut active_rank = 0u8;

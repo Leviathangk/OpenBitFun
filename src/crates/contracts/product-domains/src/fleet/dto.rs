@@ -381,6 +381,9 @@ pub struct FleetWorkspace {
         deserialize_with = "null_default"
     )]
     pub last_accessed_ms: u64,
+    /// First opening of the workspace record. Older owners omit this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opened_at_ms: Option<i64>,
     /// Whether this assistant workspace holds the device's primary assistant role.
     #[serde(
         default,
@@ -516,9 +519,21 @@ pub struct FleetTotals {
     pub unread: u32,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WorkspaceSort {
+    #[default]
+    Recent,
+    NameAsc,
+    NameDesc,
+    CreatedAsc,
+    CreatedDesc,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FleetNavigatorRequest {
+    pub workspace_sort: WorkspaceSort,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub since_revision: Option<u64>,
 }
@@ -965,6 +980,7 @@ mod tests {
                     directory_unavailable: false,
                     is_host_current: true,
                     last_accessed_ms: 0,
+                    opened_at_ms: None,
                     is_primary_assistant: false,
                     icon_glyph: Some("code".into()),
                     assistant_avatar: None,
