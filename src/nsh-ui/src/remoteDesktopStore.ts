@@ -11,7 +11,7 @@
 import { cleanup, Clipboard, computed, effect, lifecycle, platform, signal, untracked } from "nsh";
 import {
   backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeIncomingDesktop,
-  invokeLocalUnlock, invokeLocalViewer, listenEvent, localDesktopSettingsAvailable,
+  invokeLocalUnlock, invokeLocalViewer, listenEvent, localDesktopSettingsAvailable, type InvokeCommandOptions,
 } from "./bridge";
 import { controllerPort, type ControllerTcpTunnel } from "./controller/controllerPort";
 import { controllerAccount } from "./controller/controllerStore";
@@ -162,11 +162,13 @@ interface ControlResponse {
 
 export interface RemoteDesktopWebViewBridge {
   sendViewerCommand(command: ViewerCommand): void;
+  prepareKeyboardDock?(): void;
 }
 
 export type ViewerCommand =
   | { type: "touch"; mode: RemoteDesktopTouchMode }
   | { type: "keyboard"; visible?: boolean }
+  | { type: "keyboardText"; text: string }
   | { type: "keyboardInset"; bottom: number }
   | {
       type: "hardwareKey";
@@ -206,6 +208,8 @@ export const remoteDesktopDisplays = signal<RemoteDesktopDisplayInfo[]>([]);
 export const remoteDesktopActiveDisplay = signal<string | null>(null);
 export const remoteDesktopViewOnly = signal(false);
 export const remoteDesktopViewerKeyboardVisible = signal(false);
+export const remoteDesktopKeyboardDockAvailable = signal(false);
+export const remoteDesktopKeyboardAnchor = signal(0.5);
 export const remoteDesktopAudio = signal(true);
 export const remoteDesktopReconnecting = signal(false);
 export const remoteDesktopPlatform = signal("");
@@ -302,11 +306,9 @@ export function installRemoteDesktopWebViewBridge(bridge: RemoteDesktopWebViewBr
 
 export const remoteDesktopHostSessions = signal<RemoteDesktopHostSessionInfo[]>([]);
 
-function desktopRoute(deviceId: string, requireFleet: boolean) {
-  return {
-    targetDeviceId: deviceId,
-    ...(requireFleet ? { requireFleet: true } : {}),
-  };
+// The command and the Link tunnel must reach the same device, even after entry failover.
+function desktopRoute(deviceId: string, requireFleet: boolean): InvokeCommandOptions {
+  return { target: deviceId, requireFleet, requireTarget: true };
 }
 
 function resolutionDimensions(res: RemoteDesktopResolution): [number, number] {
@@ -753,6 +755,7 @@ export function receiveRemoteDesktopViewerEvent(data: string): void {
   let event: {
     port: string;
     type: string;
+    y?: number;
     code?: string;
     codec?: RemoteDesktopCodec;
     codecs?: RemoteDesktopCodec[];
@@ -779,7 +782,21 @@ export function receiveRemoteDesktopViewerEvent(data: string): void {
   ) {
     return;
   }
+  // RustDesk creates the mobile controls in a module, sometimes after WebView
+  // load. Probe only the current tunnel once its own controls report readiness.
+  if (activeMobileTunnel && !remoteDesktopViewOnly() && !remoteDesktopKeyboardDockAvailable() &&
+      ((event.type === "ready" && event.viewOnly !== true) || (event.type === "keyboardLauncher" && event.visible === true))) {
+    activeWebViewBridge?.prepareKeyboardDock?.();
+  }
   switch (event.type) {
+    case "keyboardAnchor":
+      if (activeMobileTunnel && !remoteDesktopViewOnly() && typeof event.y === "number" && event.y >= 0 && event.y <= 1) {
+        remoteDesktopKeyboardAnchor.set(event.y);
+      }
+      break;
+    case "keyboardDock":
+      if (activeMobileTunnel && !remoteDesktopViewOnly()) remoteDesktopKeyboardDockAvailable.set(true);
+      break;
     case "keyboardLauncher":
       if (typeof event.visible === "boolean") {
         remoteDesktopViewerKeyboardVisible.set(event.visible && !remoteDesktopViewOnly());
@@ -936,6 +953,8 @@ export async function openRemoteDesktop(
   const seq = ++openSeq;
   remoteDesktopViewOnly.set(viewOnly);
   remoteDesktopViewerKeyboardVisible.set(false);
+  remoteDesktopKeyboardDockAvailable.set(false);
+  remoteDesktopKeyboardAnchor.set(0.5);
   remoteDesktopPlatform.set("");
   remoteDesktopReconnecting.set(false);
   remoteDesktopActiveDisplay.set(null);
@@ -1178,6 +1197,8 @@ export async function closeRemoteDesktop(options?: { keepWindow?: boolean; error
   if (!options?.error) remoteDesktopInputUnavailable.set(false);
   remoteDesktopViewerUrl.set(null);
   remoteDesktopViewerKeyboardVisible.set(false);
+  remoteDesktopKeyboardDockAvailable.set(false);
+  remoteDesktopKeyboardAnchor.set(0.5);
   remoteDesktopViewerId.set(null);
   remoteDesktopNativeSession.set(null);
   remoteDesktopSessionId.set(null);

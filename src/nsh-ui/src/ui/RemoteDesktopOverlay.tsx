@@ -50,6 +50,8 @@ import {
   remoteDesktopHostScreenLocked,
   remoteDesktopHostSessions,
   remoteDesktopInputUnavailable,
+  remoteDesktopKeyboardDockAvailable,
+  remoteDesktopKeyboardAnchor,
   remoteDesktopLocking,
   remoteDesktopNativeTouch,
   remoteDesktopNativeWindowAvailable,
@@ -89,7 +91,8 @@ import {
   type ViewerCommand,
 } from "../remoteDesktopStore";
 import { compactLayout, elevationShadow, layout, palette, radii, space, textStyle, uiFontWeight } from "../theme";
-import { Icon } from "./icons";
+import { Icon, type IconName } from "./icons";
+import { installKeyboardDock, RemoteDesktopKeyboard, type KeyboardMode } from "./RemoteDesktopKeyboard";
 import { desktopWheelLineHeight, Spinner } from "./motion";
 import { DropdownMenu, ModalDialog, registerEscapeDismiss, type DropdownMenuItem } from "./overlays";
 import { Badge, Button, IconButton } from "./primitives";
@@ -182,7 +185,7 @@ export function RemoteDesktopSurface(props: {
   const os = platform.os;
   let webViewRef: WebViewRef | undefined;
   const post = (intent: ViewerCommand) => {
-    if (intent.type === "keyboard" && os === "android") {
+    if (intent.type === "keyboard" && intent.visible !== false && os === "android") {
       webViewRef?.focus();
     }
     webViewRef?.postMessage(JSON.stringify(intent));
@@ -205,7 +208,63 @@ export function RemoteDesktopSurface(props: {
   const isMobileSurface = () =>
     !props.nativeWindow &&
     (compactLayout() || controllerPort()?.kind === "native" || os === "ios" || os === "android" || platform.name === "harmonyos");
-  const compactToolbar = () => isMobileSurface() && compactLayout();
+  const dockAvailable = () => isMobileSurface() && remoteDesktopKeyboardDockAvailable() && !remoteDesktopViewOnly();
+  const showKeyboardButton = () => dockAvailable() || !remoteDesktopViewerKeyboardVisible();
+  const keyboardMode = signal<KeyboardMode | null>(null);
+  const dockOpen = () => dockAvailable() && keyboardMode() !== null;
+  const landscapeRail = () => dockAvailable() && windowSize().width > windowSize().height && remoteDesktopPhase() === "connected";
+  const railWidth = () => (windowSize().height >= 350 ? 64 : 56) + rightInset();
+  const railAction = (id: string, icon: IconName, label: string, action: () => void) => (
+    <View testID={id} role="button" accessibilityLabel={label} onPress={action}
+      style={{ alignItems: "center", justifyContent: "center", height: 46, width: railWidth() - rightInset(),
+        gap: space.xs, borderRadius: radii.sm }}
+      activeStyle={{ backgroundColor: palette().accentSoft }}>
+      <Icon name={icon} size={19} color={palette().text} />
+      <Text style={{ ...textStyle("caption", { color: palette().textSecondary }), fontSize: 11, numberOfLines: 1 }}>{label}</Text>
+    </View>
+  );
+  const compactToolbar = () => isMobileSurface() && (compactLayout() || landscapeRail());
+  const canType = () => dockAvailable() && remoteDesktopPhase() === "connected" &&
+    !remoteDesktopReconnecting() && lifecycle() === "active";
+  let raised = false;
+  const switchKeyboard = (mode: KeyboardMode) => {
+    if (!canType()) return;
+    keyboardMode.set(mode);
+    raised = false;
+    if (os !== "ios") post({ type: "keyboard", visible: mode === "ime" });
+    if (mode === "computer") Keyboard.dismiss();
+  };
+  const showKeyboard = () => {
+    if (dockAvailable()) switchKeyboard("ime");
+    else openRemoteDesktopKeyboard();
+  };
+  const dismissViewerKeyboard = () => {
+    if (!isMobileSurface()) return;
+    keyboardMode.set(null);
+    raised = false;
+    post({ type: "keyboard", visible: false });
+    if (keyboardFrame().height > 0) {
+      webViewRef?.blur();
+      Keyboard.dismiss();
+    }
+  };
+  effect(() => {
+    const mode = keyboardMode();
+    if (!mode) return;
+    if (!canType()) {
+      dismissViewerKeyboard();
+    } else if (mode === "ime") {
+      const frame = keyboardFrame();
+      if (frame.height > 0) raised = true;
+      else if (raised) {
+        if (os !== "ios") return dismissViewerKeyboard();
+        // During rotation UIKit hides the old keyboard before reporting the
+        // new frame. Keep the same focused input through that transition.
+        const timer = setTimeout(dismissViewerKeyboard, Math.max(350, frame.duration));
+        return () => clearTimeout(timer);
+      }
+    }
+  });
   const useNativeWindowMenu = () => Boolean(props.nativeWindow) && desktopMenusAvailable;
 
   let viewport: ViewRef | undefined;
@@ -261,6 +320,10 @@ export function RemoteDesktopSurface(props: {
         };
 
   const unregisterEsc = registerEscapeDismiss(() => {
+    if (dockOpen()) {
+      dismissViewerKeyboard();
+      return true;
+    }
     if (displayMenuOpen()) {
       displayMenuOpen.set(false);
       return true;
@@ -272,7 +335,10 @@ export function RemoteDesktopSurface(props: {
     return false;
   });
 
-  installRemoteDesktopWebViewBridge({ sendViewerCommand: post });
+  installRemoteDesktopWebViewBridge({
+    sendViewerCommand: post,
+    prepareKeyboardDock: () => webViewRef?.injectJavaScript(installKeyboardDock),
+  });
 
   cleanup(() => {
     unregisterEsc();
@@ -298,9 +364,31 @@ export function RemoteDesktopSurface(props: {
     if (!isMobileSurface()) return 0;
     return os === "android" || platform.name === "harmonyos" ? safeArea().bottom : 0;
   };
+  // Clip the original viewer instead of negotiating a smaller desktop on each
+  // keyboard resize. Its native frame moves with the picture and hit testing.
+  const visibleHeight = signal(0);
+  const originalViewport = signal<{ width: number; height: number; viewerHeight: number } | null>(null);
+  const fullHeight = () => {
+    const saved = originalViewport();
+    const size = windowSize();
+    if (saved && saved.width === size.width && saved.height === size.height) return saved.viewerHeight;
+    // Rotation while typing has no pre-keyboard measurement in this orientation.
+    return size.height - topSafeInset() - bottomSafeInset() -
+      (landscapeRail() || toolbarCollapsed() ? 0 : layout.topBarHeight);
+  };
+  const manualPan = signal<number | null>(null);
+  const clampPan = (offset: number) => Math.max(0, Math.min(fullHeight() - visibleHeight(), offset));
+  const panOffset = () => clampPan(manualPan() ?? (remoteDesktopKeyboardAnchor() * fullHeight() - visibleHeight() / 2));
+  effect(() => {
+    remoteDesktopKeyboardAnchor();
+    windowSize();
+    keyboardMode();
+    manualPan.set(null);
+  });
   const syncKeyboardInset = () => {
     if (os !== "android") return;
-    post({ type: "keyboardInset", bottom: Math.max(0, keyboardFrame().height - bottomSafeInset()) });
+    // The native viewport already clips the keyboard area for the dock.
+    post({ type: "keyboardInset", bottom: dockOpen() ? 0 : Math.max(0, keyboardFrame().height - bottomSafeInset()) });
   };
   effect(syncKeyboardInset);
 
@@ -578,7 +666,7 @@ export function RemoteDesktopSurface(props: {
           separator: true,
           onSelect: () => {
             controlsMenuOpen.set(false);
-            openRemoteDesktopKeyboard();
+            showKeyboard();
           },
         },
       );
@@ -648,15 +736,6 @@ export function RemoteDesktopSurface(props: {
     return items;
   };
 
-  const dismissViewerKeyboard = () => {
-    if (!isMobileSurface()) return;
-    post({ type: "keyboard", visible: false });
-    if (keyboardFrame().height > 0) {
-      webViewRef?.blur();
-      Keyboard.dismiss();
-    }
-  };
-
   const openDisplayMenu = () => {
     if (useNativeWindowMenu()) {
       void Menu.popup(displayNativeMenuItems());
@@ -686,8 +765,9 @@ export function RemoteDesktopSurface(props: {
         minWidth: 0,
         minHeight: 0,
         flexDirection: "column",
-        paddingTop: toolbarCollapsed() && remoteDesktopPhase() === "connected" ? topSafeInset() : 0,
-        paddingBottom: bottomSafeInset(),
+        paddingTop: (dockOpen() || toolbarCollapsed()) && remoteDesktopPhase() === "connected" ? topSafeInset() : 0,
+        paddingBottom: dockOpen() ? Math.max(safeArea().bottom, keyboardMode() === "ime" ? keyboardFrame().height : 0) : bottomSafeInset(),
+        paddingRight: landscapeRail() && !dockOpen() && !toolbarCollapsed() ? railWidth() : 0,
         backgroundColor: palette().canvas,
       }}
     >
@@ -695,26 +775,31 @@ export function RemoteDesktopSurface(props: {
         <WindowsChromeTitleBar testID="remote-desktop-windows-title-bar" title={windowTitle} />
       </If>
 
-      <If when={!toolbarCollapsed() || remoteDesktopPhase() !== "connected"}>
+      <If when={!dockOpen() && (!toolbarCollapsed() || remoteDesktopPhase() !== "connected")}>
         <View
           testID="remote-desktop-toolbar"
           desktop={props.nativeWindow && !hasWindowsTitleBar() ? { windowDrag: true } : undefined}
           style={{
+            position: landscapeRail() ? "absolute" : "relative",
+            top: landscapeRail() ? 0 : undefined,
+            bottom: landscapeRail() ? 0 : undefined,
+            right: landscapeRail() ? 0 : undefined,
+            width: landscapeRail() ? railWidth() : undefined,
             minHeight: layout.topBarHeight + topSafeInset(),
             flexShrink: 0,
             paddingTop: topSafeInset(),
-            paddingLeft: leftInset(),
+            paddingLeft: landscapeRail() ? 0 : leftInset(),
             paddingRight: rightInset(),
             flexDirection: "row",
             alignItems: "center",
-            justifyContent: "space-between",
+            justifyContent: landscapeRail() ? "center" : "space-between",
             backgroundColor: palette().chromeBg,
             borderBottomWidth: 1,
             borderBottomColor: palette().borderSubtle,
             gap: space.xs,
           }}
         >
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, minWidth: 0 }}>
+          <View style={{ display: landscapeRail() ? "none" : "flex", flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 1, minWidth: 0 }}>
             <If when={!compactToolbar()}>
               <Icon name="monitor" size={14} color={palette().textSecondary} />
             </If>
@@ -749,7 +834,8 @@ export function RemoteDesktopSurface(props: {
             </If>
           </View>
 
-          <View style={{ flexDirection: "row", alignItems: "center", gap: space.xs, flexShrink: 0 }}>
+          <View style={{ flexDirection: landscapeRail() ? "column" : "row", alignItems: "center",
+            justifyContent: "space-evenly", height: landscapeRail() ? "100%" : undefined, gap: space.xs, flexShrink: 0 }}>
             <If
               when={
                 remoteDesktopPhase() === "connected" &&
@@ -788,7 +874,8 @@ export function RemoteDesktopSurface(props: {
               when={
                 isMobileSurface() &&
                 !remoteDesktopViewOnly() &&
-                !remoteDesktopViewerKeyboardVisible() &&
+                showKeyboardButton() &&
+                !landscapeRail() &&
                 remoteDesktopPhase() === "connected"
               }
             >
@@ -798,11 +885,20 @@ export function RemoteDesktopSurface(props: {
                 size="sm"
                 accessibilityLabel={tr("remoteDesktop.keyboard")}
                 tooltip={tr("remoteDesktop.keyboard")}
-                onPress={() => openRemoteDesktopKeyboard()}
+                onPress={showKeyboard}
               />
             </If>
 
-            <If when={remoteDesktopCanTransferFiles()}>
+            <If when={landscapeRail()}>
+              {railAction("remote-desktop-keyboard-button", "keyboard", tr("remoteDesktop.keyboardShort"), showKeyboard)}
+              <If when={!remoteDesktopHostScreenLocked()}>
+                {railAction("rd-show-desktop", "monitor", tr("remoteDesktop.showDesktop"), () => sendRemoteDesktopShortcut("desktop"))}
+                <If when={remoteDesktopPlatform() === "macos"}>
+                  {railAction("rd-all-windows", "layout-grid", tr("remoteDesktop.allWindows"), () => sendRemoteDesktopShortcut("win"))}
+                </If>
+              </If>
+            </If>
+            <If when={remoteDesktopCanTransferFiles() && !landscapeRail()}>
               <IconButton
                 testID="remote-desktop-files"
                 icon="files"
@@ -831,7 +927,7 @@ export function RemoteDesktopSurface(props: {
               >
                 <IconButton
                   testID="remote-desktop-display-menu"
-                  icon="monitor"
+                  icon={landscapeRail() ? "sliders" : "monitor"}
                   size="sm"
                   tooltip={tr("remoteDesktop.displaySettings")}
                   accessibilityLabel={tr("remoteDesktop.displaySettings")}
@@ -852,7 +948,7 @@ export function RemoteDesktopSurface(props: {
             <View ref={(node) => controlsAnchor.set(node)}>
               <IconButton
                 testID="remote-desktop-controls-menu"
-                icon="sliders"
+                icon={landscapeRail() ? "more" : "sliders"}
                 size="sm"
                 accessibilityLabel={tr("remoteDesktop.controls")}
                 tooltip={tr("remoteDesktop.controls")}
@@ -898,7 +994,7 @@ export function RemoteDesktopSurface(props: {
         </View>
       </If>
 
-      <If when={remoteDesktopPhase() === "connected" && remoteDesktopRouteTier() === "relayed_server"}>
+      <If when={!dockOpen() && !landscapeRail() && remoteDesktopPhase() === "connected" && remoteDesktopRouteTier() === "relayed_server"}>
         <View
           style={{
             flexShrink: 0,
@@ -957,6 +1053,12 @@ export function RemoteDesktopSurface(props: {
 
       <View
         {...viewportKeys}
+        testID="rd-visible-viewport"
+        onLayout={e => {
+          const height = e.bounds.size.height;
+          visibleHeight.set(height);
+          if (!dockOpen() && height > 0) originalViewport.set({ ...windowSize(), viewerHeight: height });
+        }}
         focusable={androidViewport() || undefined}
         captureKeys={captureViewportKeys() ? "all" : undefined}
         style={{
@@ -964,6 +1066,7 @@ export function RemoteDesktopSurface(props: {
           minWidth: 0,
           minHeight: 0,
           position: "relative",
+          overflow: "hidden",
           backgroundColor: palette().canvas,
         }}
       >
@@ -984,21 +1087,27 @@ export function RemoteDesktopSurface(props: {
                 if (remoteDesktopViewerUrl() === url()) failRemoteDesktopViewer("viewer_load_failed");
               }}
               onLoad={() => {
+                if (isMobileSurface() && !remoteDesktopViewOnly() && remoteDesktopViewerUrl() === url()) {
+                  webViewRef?.injectJavaScript(installKeyboardDock);
+                }
                 syncKeyboardInset();
                 post({ type: "state" });
               }}
-              style={{
-                flex: 1,
-                minWidth: 0,
-                minHeight: 0,
-                alignSelf: "stretch",
+              style={dockOpen() ? {
+                position: "absolute",
+                top: -panOffset(),
+                height: fullHeight(),
+                left: landscapeRail() && !toolbarCollapsed() ? railWidth() / 2 : 0,
+                right: landscapeRail() && !toolbarCollapsed() ? railWidth() / 2 : 0,
                 backgroundColor: palette().canvas,
+              } : {
+                flex: 1, minWidth: 0, minHeight: 0, alignSelf: "stretch", backgroundColor: palette().canvas,
               }}
             />
           )}
         </If>
 
-        <If when={toolbarCollapsed() && remoteDesktopPhase() === "connected"}>
+        <If when={!dockOpen() && toolbarCollapsed() && remoteDesktopPhase() === "connected"}>
           <View
             style={{
               position: "absolute",
@@ -1016,12 +1125,12 @@ export function RemoteDesktopSurface(props: {
               boxShadow: elevationShadow(2),
             }}
           >
-            <If when={!remoteDesktopViewOnly() && !remoteDesktopViewerKeyboardVisible()}>
+            <If when={!remoteDesktopViewOnly() && showKeyboardButton()}>
               <IconButton
                 icon="keyboard"
                 size="sm"
                 accessibilityLabel={tr("remoteDesktop.keyboard")}
-                onPress={() => openRemoteDesktopKeyboard()}
+                onPress={showKeyboard}
               />
             </If>
             <IconButton
@@ -1113,6 +1222,12 @@ export function RemoteDesktopSurface(props: {
           </View>
         </If>
       </View>
+      <If when={dockOpen()}>
+        <RemoteDesktopKeyboard mode={keyboardMode()!} mac={remoteDesktopPlatform() === "macos"}
+          switchMode={switchKeyboard} close={dismissViewerKeyboard}
+          pan={dy => manualPan.set(clampPan(panOffset() - dy))}
+          send={command => { if (canType() && dockOpen()) post(command); }} />
+      </If>
     </View>
   );
 }

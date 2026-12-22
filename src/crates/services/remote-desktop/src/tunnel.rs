@@ -8,6 +8,7 @@
 //!   mobile and browser controllers) untouched over OpenBitFun Link.
 
 use std::collections::HashMap;
+use std::future::Future;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -24,11 +25,100 @@ const MAX_UDP_PEERS: usize = 16;
 const UDP_PEER_IDLE_TIMEOUT: Duration = Duration::from_secs(90);
 const UDP_REAP_INTERVAL: Duration = Duration::from_secs(15);
 
+// The viewer may spend 12s detecting a lost stream and 24s redialing it.
+// This deadline applies only while there are no TCP streams, including at startup.
+const VIEWER_CONNECT_GRACE: Duration = Duration::from_secs(60);
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ViewerState {
+    Waiting,
+    Attached,
+    Detached,
+    Retired,
+}
+
 /// Exposes one loopback TCP port on the controlled host over an OpenBitFun Link virtual TCP port.
 pub struct HostViewerTcpTunnel {
     local_target_port: u16,
-    shutdown_tx: watch::Sender<bool>,
+    #[cfg(feature = "host")]
+    state: watch::Sender<ViewerState>,
     task: Option<JoinHandle<()>>,
+}
+
+trait ViewerListener: Send + 'static {
+    type Stream: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static;
+    fn accept(&mut self) -> impl Future<Output = std::io::Result<Self::Stream>> + Send;
+}
+
+impl ViewerListener for openbitfun_link::LinkListener {
+    type Stream = openbitfun_link::LinkStream;
+    async fn accept(&mut self) -> std::io::Result<Self::Stream> {
+        openbitfun_link::LinkListener::accept(self).await
+    }
+}
+
+// All HTTP requests and the streaming WebSocket belong to the same viewer.
+// Wait for the last forwarder, not the first completed asset request.
+async fn forward_viewer(
+    mut listener: impl ViewerListener,
+    local_target_port: u16,
+    grace: Duration,
+    activity: watch::Sender<ViewerState>,
+    mut state_rx: watch::Receiver<ViewerState>,
+) {
+    let mut streams = tokio::task::JoinSet::new();
+    loop {
+        let accepted = tokio::select! {
+            biased;
+            _ = state_rx.wait_for(|s| *s == ViewerState::Retired) => break,
+            Some(_) = streams.join_next(), if !streams.is_empty() => {
+                if streams.is_empty() {
+                    activity.send_replace(ViewerState::Detached);
+                }
+                continue;
+            }
+            res = listener.accept() => res,
+            _ = tokio::time::sleep(grace), if streams.is_empty() => break,
+        };
+        let mut link_stream = match accepted {
+            Ok(stream) => stream,
+            Err(err) => {
+                log::debug!(
+                    "Host RustDesk Link TCP accept ended: port={local_target_port}, error={err}"
+                );
+                break;
+            }
+        };
+        // Serialize acceptance with a new session replacing a detached one.
+        if !activity.send_if_modified(|s| {
+            if *s == ViewerState::Retired {
+                return false;
+            }
+            *s = ViewerState::Attached;
+            true
+        }) {
+            break;
+        }
+        streams.spawn(async move {
+            match TcpStream::connect((Ipv4Addr::LOCALHOST, local_target_port)).await {
+                Ok(mut local) => {
+                    let _ = local.set_nodelay(true);
+                    let _ = tokio::io::copy_bidirectional_with_sizes(
+                        &mut link_stream,
+                        &mut local,
+                        16 * 1024,
+                        64 * 1024,
+                    )
+                    .await;
+                }
+                Err(err) => {
+                    log::debug!(
+                        "Host RustDesk TCP connect 127.0.0.1:{local_target_port} failed: {err}"
+                    );
+                }
+            }
+        });
+    }
 }
 
 impl HostViewerTcpTunnel {
@@ -37,59 +127,46 @@ impl HostViewerTcpTunnel {
         virtual_port: u16,
         local_target_port: u16,
     ) -> Result<Self, String> {
-        let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-        let mut listener = link.bind_tcp(virtual_port, BIND_TIMEOUT).await?;
-        let task = tokio::spawn(async move {
-            loop {
-                let accepted = tokio::select! {
-                    biased;
-                    _ = shutdown_rx.changed() => {
-                        if *shutdown_rx.borrow() {
-                            break;
-                        }
-                        continue;
-                    }
-                    res = listener.accept() => res,
-                };
-                match accepted {
-                    Ok(mut link_stream) => {
-                        let mut conn_rx = shutdown_rx.clone();
-                        tokio::spawn(async move {
-                            match TcpStream::connect((Ipv4Addr::LOCALHOST, local_target_port)).await
-                            {
-                                Ok(mut local) => {
-                                    let _ = local.set_nodelay(true);
-                                    tokio::select! {
-                                        biased;
-                                        _ = conn_rx.changed() => {}
-                                        _ = tokio::io::copy_bidirectional_with_sizes(
-                                            &mut link_stream,
-                                            &mut local,
-                                            16 * 1024,
-                                            64 * 1024,
-                                        ) => {}
-                                    }
-                                }
-                                Err(err) => {
-                                    log::debug!(
-                                        "Host RustDesk TCP connect 127.0.0.1:{local_target_port} failed: {err}"
-                                    );
-                                }
-                            }
-                        });
-                    }
-                    Err(err) => {
-                        log::debug!("Host RustDesk Link TCP accept on {virtual_port} ended: {err}");
-                        break;
-                    }
-                }
-            }
-        });
-        Ok(Self {
+        let listener = link.bind_tcp(virtual_port, BIND_TIMEOUT).await?;
+        Ok(Self::forward(
+            listener,
             local_target_port,
-            shutdown_tx,
+            VIEWER_CONNECT_GRACE,
+        ))
+    }
+
+    fn forward(listener: impl ViewerListener, local_target_port: u16, grace: Duration) -> Self {
+        let (state, rx) = watch::channel(ViewerState::Waiting);
+        let task = tokio::spawn(forward_viewer(
+            listener,
+            local_target_port,
+            grace,
+            state.clone(),
+            rx,
+        ));
+        Self {
+            local_target_port,
+            #[cfg(feature = "host")]
+            state,
             task: Some(task),
+        }
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn retire_if_detached(&self) -> bool {
+        self.state.send_if_modified(|s| {
+            if *s != ViewerState::Detached {
+                return false;
+            }
+            *s = ViewerState::Retired;
+            true
         })
+    }
+
+    #[cfg(feature = "host")]
+    pub(crate) fn closed(&self) -> impl Future<Output = ()> + Send + 'static {
+        let state = self.state.clone();
+        async move { state.closed().await }
     }
 
     pub fn local_target_port(&self) -> u16 {
@@ -97,7 +174,6 @@ impl HostViewerTcpTunnel {
     }
 
     pub async fn shutdown(mut self) {
-        let _ = self.shutdown_tx.send(true);
         if let Some(t) = self.task.take() {
             t.abort();
             let _ = t.await;
@@ -107,7 +183,6 @@ impl HostViewerTcpTunnel {
 
 impl Drop for HostViewerTcpTunnel {
     fn drop(&mut self) {
-        let _ = self.shutdown_tx.send(true);
         if let Some(t) = self.task.take() {
             t.abort();
         }
@@ -318,5 +393,24 @@ impl Drop for HostViewerUdpTunnel {
         if let Some(t) = self.task.take() {
             t.abort();
         }
+    }
+}
+
+#[cfg(all(test, unix, feature = "host"))]
+impl ViewerListener for tokio::net::TcpListener {
+    type Stream = TcpStream;
+    async fn accept(&mut self) -> std::io::Result<TcpStream> {
+        tokio::net::TcpListener::accept(self).await.map(|(s, _)| s)
+    }
+}
+
+#[cfg(all(test, unix, feature = "host"))]
+impl HostViewerTcpTunnel {
+    pub(crate) fn loopback(
+        listener: tokio::net::TcpListener,
+        target: u16,
+        grace: Duration,
+    ) -> Self {
+        Self::forward(listener, target, grace)
     }
 }

@@ -2,6 +2,7 @@
 // toolbar controls, mobile virtual mouse/keyboard, clipboard relay, unlock, and error mapping.
 
 import { describe, expect, open, test } from "nsh/test";
+import { sendKeyboardChord } from "../src/ui/RemoteDesktopKeyboard";
 import { layout } from "../src/theme";
 import type { BackendConnection } from "../src/backendConnection";
 import { backendConnection, installBackendConnection, invokeLocalDesktopSetup } from "../src/bridge";
@@ -41,7 +42,7 @@ import {
   remoteDesktopShowStats,
   remoteDesktopTouchMode,
   remoteDesktopUnlockStatus,
-  remoteDesktopViewerKeyboardVisible,
+  remoteDesktopKeyboardDockAvailable,
   remoteDesktopViewerUrl,
   saveRemoteDesktopUnlock,
   sendRemoteDesktopShortcut,
@@ -493,7 +494,11 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
         mobileClip = text;
       },
     });
-    installRemoteDesktopWebViewBridge({ sendViewerCommand: c => viewerCommands.push(c) });
+    let dockProbes = 0;
+    installRemoteDesktopWebViewBridge({
+      sendViewerCommand: c => viewerCommands.push(c),
+      prepareKeyboardDock: () => { dockProbes++; },
+    });
     installBackendConnection(fakeConn);
     installControllerPort(mobilePort);
     try {
@@ -507,6 +512,20 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "frame", width: 1920, height: 1080, codec: "hevc" }));
       expect(remoteDesktopPhase()).toBe("connected");
       expect(remoteDesktopHostAllowUnlock()).toBe(true);
+      // A module can add the viewer's key strip after the initial page load.
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54320", type: "ready" }));
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "ready", viewOnly: true }));
+      expect(dockProbes).toBe(0);
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "ready", viewOnly: false }));
+      expect(dockProbes).toBe(1);
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "keyboardLauncher", visible: true }));
+      expect(dockProbes).toBe(2);
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54320", type: "keyboardDock" }));
+      expect(remoteDesktopKeyboardDockAvailable()).toBe(false);
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "keyboardDock" }));
+      expect(remoteDesktopKeyboardDockAvailable()).toBe(true);
+      receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "keyboardLauncher", visible: true }));
+      expect(dockProbes).toBe(2);
 
       // Host -> Mobile clipboard relay writes directly to mobile pasteboard.
       receiveRemoteDesktopViewerEvent(JSON.stringify({ port: "54321", type: "clipboard", text: "from-remote-host-中文" }));
@@ -531,12 +550,67 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
 
       await closeRemoteDesktop();
       expect(closedTunnels).toEqual([77]);
+      expect(remoteDesktopKeyboardDockAvailable()).toBe(false);
       expect(backendCalls.some(c => c.command === "remote_desktop_close")).toBe(true);
       setRemoteDesktopTouchMode("pointAndDrag");
     } finally {
       installControllerPort(null);
       installRemoteDesktopClipboardAdapter(null);
       installRemoteDesktopWebViewBridge(null);
+    }
+  });
+
+  test("phone routes open, control and close to the selected Mac even when the fleet entry changes", async () => {
+    const previous = backendConnection();
+    const calls: string[] = [];
+    const tunnels: string[] = [];
+    const entry = (deviceId: string, fleet = true): BackendConnection => ({
+      kind: "mesh", deviceId, state: () => "connected", error: () => "", lastSeq: () => 0,
+      fleet: () => fleet ? { protocol: 1, cursorState: {}, deviceId } : null,
+      ready: async () => ({ version: "2.0.0", platform: "linux", dataDir: null }),
+      subscribe: () => () => undefined,
+      async invoke(command, args) {
+        const routed = command === "fleet_call" ? args?.request as { command: string; target: string } : null;
+        const action = routed?.command ?? command;
+        if (!action.startsWith("remote_desktop_")) return {};
+        calls.push([deviceId, routed?.target ?? "direct", action].join("/"));
+        if (action !== "remote_desktop_open") return { ok: true };
+        return {
+          sessionId: "rd-mac", transportMode: "rustdesk_link", hostViewerPort: 48011,
+          hostViewerPath: "/#v2." + "c".repeat(64), displays: [],
+        };
+      },
+    });
+    installControllerPort({
+      ...mobileTestPort(),
+      remoteDesktopTunnel: {
+        async open(id) { tunnels.push(id); return { tunnelId: 1, localPort: 54322 }; },
+        async close() {},
+      },
+    });
+    try {
+      installBackendConnection(entry("other"));
+      const action = deviceMenuItems(mockNode({ deviceId: "mac" })).find(i => i.id === "device-remote-desktop-mac");
+      await action?.onSelect?.();
+      expect(calls).toEqual(["other/mac/remote_desktop_open"]);
+      expect(tunnels).toEqual(["mac"]);
+      installBackendConnection(entry("replacement"));
+      await unlockRemoteDesktop();
+      await closeRemoteDesktop();
+      expect(calls).toContain("replacement/mac/remote_desktop_control");
+      expect(calls).toContain("replacement/mac/remote_desktop_close");
+
+      // A stale menu cannot dispatch a direct command to the replacement peer.
+      installBackendConnection(entry("replacement", false));
+      const before = calls.length;
+      await action?.onSelect?.();
+      expect(remoteDesktopPhase()).toBe("error");
+      expect(calls.length).toBe(before);
+      expect(tunnels).toEqual(["mac"]);
+    } finally {
+      await closeRemoteDesktop();
+      installControllerPort(null);
+      installBackendConnection(previous);
     }
   });
 
@@ -785,6 +859,160 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     }
   });
 
+  test("sends complete modifier chords with browser key codes and releases in reverse order", () => {
+    const commands: ViewerCommand[] = [];
+    sendKeyboardChord(c => commands.push(c), ["MetaLeft", "ShiftLeft"], "KeyZ");
+    expect(commands.map(c => c.type === "hardwareKey" && [c.code, c.down, c.metaKey, c.shiftKey])).toEqual([
+      ["MetaLeft", true, true, false], ["ShiftLeft", true, true, true],
+      ["KeyZ", true, true, true], ["KeyZ", false, true, true],
+      ["ShiftLeft", false, true, false], ["MetaLeft", false, false, false],
+    ]);
+    expect(commands[2]).toMatchObject({ key: "Z" });
+  });
+
+  test("switches between the phone IME and computer keyboard without covering the picture", async () => {
+    for (const platform of ["ios", "android"] as const) {
+      const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
+        width: 390, height: 844, platform, host: { params: { dock: true, launcher: true, touchHost: "macos", relayed: true } },
+      });
+      await app.waitFor("id:remote-desktop-keyboard-button");
+      await app.press("id:remote-desktop-keyboard-button");
+      await app.setKeyboardHeight(336);
+      const dock = app.layout("id:rd-keyboard-dock")!;
+      expect(dock.y + dock.height).toBeLessThanOrEqual(844 - 336);
+      expect(app.layout("id:rd-keyboard-grid")).toBeNull();
+      expect(app.layout("id:remote-desktop-toolbar")).toBeNull();
+      await app.press("id:rd-tab-computer");
+      await app.setKeyboardHeight(0);
+      for (const [width, height] of [[320, 640], [844, 390], [640, 320]]) {
+        await app.setViewport(width, height);
+        const video = app.layout("remote-desktop-webview")!;
+        const panel = app.layout("id:rd-keyboard-dock")!;
+        const viewport = app.layout("id:rd-visible-viewport")!;
+        expect(viewport.height).toBeGreaterThan(72);
+        expect(viewport.y + viewport.height).toBeLessThanOrEqual(panel.y + 1);
+        expect(video.height).toBeGreaterThan(viewport.height);
+        expect(video.y).toBeLessThan(viewport.y);
+        expect(panel.y + panel.height).toBeLessThanOrEqual(height + 1);
+        expect(app.layout("id:rd-keycap-Enter")!.width).toBeGreaterThan(35);
+        expect(app.layout("id:rd-keycap-KeyQ")!.width).toBeGreaterThan(22);
+      }
+      const held = () => String(app.accessibility("id:rd-keycap-MetaLeft")?.pressed);
+      await app.press("id:rd-keycap-MetaLeft");
+      expect(held()).toBe("true");
+      await app.press("id:rd-keycap-KeyA");
+      expect(held()).toBe("false");
+      await app.press("id:rd-keycap-combo");
+      await app.press("id:rd-keycap-MetaLeft");
+      await app.press("id:rd-keycap-KeyC");
+      expect(held()).toBe("true");
+      await app.press("id:rd-keyboard-page");
+      await app.press("id:rd-keycap-F12");
+      await app.press("id:rd-keycap-ArrowLeft");
+      await app.drag("id:rd-keyboard-grid", { x: 110 });
+      expect(app.layout("id:rd-keycap-KeyA")).not.toBeNull();
+      await app.press("id:rd-tab-ime");
+      await app.setKeyboardHeight(174);
+      expect(app.layout("id:rd-keyboard-grid")).toBeNull();
+      await app.setKeyboardHeight(0);
+      if (platform === "ios") await app.wait(400);
+      expect(app.layout("id:rd-keyboard-dock")).toBeNull();
+      const rail = app.layout("id:remote-desktop-toolbar")!;
+      expect(rail.x).toBeGreaterThanOrEqual(app.layout("remote-desktop-webview")!.width - 1);
+      await app.press("id:remote-desktop-keyboard-button");
+      await app.press("id:rd-tab-computer");
+      expect(held()).toBe("false");
+      await app.press("id:rd-keyboard-close");
+      expect(app.layout("id:rd-keyboard-dock")).toBeNull();
+      await app.press("id:remote-desktop-keyboard-button");
+      await app.setLifecycle("background");
+      expect(app.layout("id:rd-keyboard-dock")).toBeNull();
+    }
+  });
+
+  test("iOS keeps the IME open across the temporary zero keyboard frame on rotation", async () => {
+    const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
+      width: 390, height: 844, platform: "ios", host: { params: { dock: true, touchHost: "macos" } },
+    });
+    await app.waitFor("id:remote-desktop-keyboard-button");
+    await app.press("id:remote-desktop-keyboard-button");
+    await app.setKeyboardHeight(332);
+    for (const [width, height, keyboard] of [[844, 390, 176], [390, 844, 332]]) {
+      await app.setKeyboardHeight(0);
+      await app.setViewport(width, height);
+      await app.setKeyboardHeight(keyboard);
+      await app.wait(400);
+      const input = app.layout("id:rd-ime-input")!;
+      expect(input.width).toBeLessThanOrEqual(1);
+      expect(input.height).toBeLessThanOrEqual(1);
+      const dock = app.layout("id:rd-keyboard-dock")!;
+      const handle = app.layout("id:rd-keyboard-handle")!;
+      expect(dock.height).toBeLessThanOrEqual(handle.height + 1);
+      expect(handle.width).toBeGreaterThan(width * 0.9);
+      expect(dock.y + dock.height).toBeLessThanOrEqual(height - keyboard);
+    }
+  });
+
+  test("iOS keeps desktop scale and pans the selected row clear of either keyboard", async () => {
+    for (const [width, height, keyboard] of [[844, 390, 176], [390, 844, 332]]) {
+      const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
+        width, height, platform: "ios",
+        host: { params: { dock: true, touchHost: "macos", anchor: 0.86 } },
+      });
+      await app.waitFor("id:remote-desktop-keyboard-button");
+      const original = app.layout("remote-desktop-webview")!;
+      await app.press("id:remote-desktop-keyboard-button");
+      await app.setKeyboardHeight(keyboard);
+      await app.waitFor("id:rd-ime-input");
+      const check = () => {
+        const frame = app.layout("remote-desktop-webview")!;
+        const viewport = app.layout("id:rd-visible-viewport")!;
+        expect(frame.width).toBe(original.width);
+        expect(Math.abs(frame.height - original.height)).toBeLessThanOrEqual(1);
+        expect(frame.y).toBeLessThan(original.y);
+        expect(frame.y + frame.height * 0.86).toBeGreaterThanOrEqual(viewport.y);
+        expect(frame.y + frame.height * 0.86).toBeLessThan(app.layout("id:rd-keyboard-dock")!.y);
+      };
+      check();
+      await app.compose("id:rd-ime-input", "ni");
+      await app.compose("id:rd-ime-input", "");
+      await app.type("id:rd-ime-input", "你好aa");
+      await app.wait(50);
+      expect(app.value("id:rd-ime-input")).toBe("\u200b");
+      await app.press("id:rd-tab-computer");
+      await app.setKeyboardHeight(0);
+      check();
+      const before = app.layout("remote-desktop-webview")!.y;
+      await app.drag("id:rd-keyboard-handle", { y: 60 });
+      expect(app.layout("remote-desktop-webview")!.y).toBeGreaterThan(before);
+      await app.press("id:rd-keyboard-close");
+      expect(app.layout("remote-desktop-webview")).toEqual(original);
+    }
+  });
+
+  test("provides desktop shortcuts on the landscape rail without overlapping the picture", async () => {
+    const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
+      width: 844, height: 390, platform: "ios", safeArea: { top: 0, left: 47, right: 47, bottom: 21 },
+      host: { params: { dock: true, touchHost: "macos", canLock: true } },
+    });
+    await app.waitFor("id:rd-all-windows");
+    const picture = app.layout("remote-desktop-webview")!;
+    let top = 0;
+    for (const id of ["remote-desktop-keyboard-button", "rd-show-desktop", "rd-all-windows",
+      "remote-desktop-display-menu", "remote-desktop-controls-menu", "remote-desktop-disconnect"]) {
+      const box = app.layout("id:" + id)!;
+      expect(box.x).toBeGreaterThanOrEqual(picture.x + picture.width - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(844 - 47);
+      expect(box.y).toBeGreaterThanOrEqual(top);
+      top = box.y + box.height;
+    }
+    expect(top).toBeLessThanOrEqual(390);
+    await app.press("id:remote-desktop-keyboard-button");
+    await app.press("id:rd-tab-computer");
+    expect(app.layout("id:rd-keycap-KeyQ")!.x).toBeGreaterThanOrEqual(47);
+    expect(app.layout("id:rd-keycap-Enter")!.y + app.layout("id:rd-keycap-Enter")!.height).toBeLessThan(390 - 21);
+  });
+
   test("suspends phone clipboard reads while inactive and resumes in the foreground", async () => {
     const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
       platform: "android", width: 360, height: 800, host: { params: { watchClipboard: true } }, clock: {},
@@ -873,7 +1101,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     for (const viewOnly of [false, true]) {
       const app = await open("./fixtures/remoteDesktopMobileApp.tsx", {
         width: 390, height: 844, platform: "android",
-        host: { params: { launcher: true, viewOnly } },
+        host: { params: { launcher: true, viewOnly, dock: viewOnly } },
       });
       await app.waitFor("id:remote-desktop-controls-menu");
       expect(app.layout("id:remote-desktop-keyboard-button")).toBeNull();

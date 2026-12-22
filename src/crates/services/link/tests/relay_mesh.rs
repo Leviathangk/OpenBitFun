@@ -370,6 +370,12 @@ async fn devices_meet_through_a_gated_relay_and_exchange_streams() {
         a_status.peer("dev-b").map(|peer| peer.role),
         Some(NodeRole::Device)
     );
+    assert_eq!(
+        a.controller_peer_id("phone-1").await,
+        Some(a_status.peer("phone-1").unwrap().peer_id.parse().unwrap())
+    );
+    assert_eq!(a.controller_peer_id("dev-b").await, None);
+    assert_eq!(a.controller_peer_id("unknown").await, None);
     // The controller's advertised name reaches the devices.
     assert_eq!(
         a_status

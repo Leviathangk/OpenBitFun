@@ -385,6 +385,19 @@ impl LinkNode {
         Some((route.1, route.2))
     }
 
+    /// The current controller node instance, independent of changes between
+    /// relay and direct paths. A restart can leave two routes temporarily.
+    /// In that case the preferred route alone cannot prove the old node is gone.
+    pub async fn controller_peer_id(&self, device_id: &str) -> Option<u32> {
+        let routes = self.inner.instance.route_snapshots().await;
+        let mut peers = routes.iter().filter(|route| {
+            route.hostname == device_id
+                && route.feature_flag.is_some_and(|flags| flags.obf_controller)
+        });
+        let id = peers.next()?.peer_id;
+        peers.all(|route| route.peer_id == id).then_some(id)
+    }
+
     /// The device whose virtual address is `ip`.
     pub async fn device_for_ip(&self, ip: Ipv4Addr) -> Option<String> {
         self.inner

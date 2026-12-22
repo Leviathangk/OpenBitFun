@@ -96,8 +96,8 @@ UI maps codes to copy. Device commands keep the device backend's own errors.
 ## Remote desktop on a phone
 
 Open a connected computer's device menu and choose **Remote desktop**.
-On devices with Glass support the picture appears after the first frame
-decodes. **Quality & display** lets you choose a monitor, resolution,
+The phone shows the first frame from the computer’s RustDesk viewer
+over OpenBitFun Link. **Quality & display** lets you choose a monitor, resolution,
 frame rate and bitrate. **Fit window** follows the viewer size as you
 rotate the phone. **Controls & shortcuts** shows the current connection
 route and whether you can control the computer or only view it.
@@ -116,15 +116,25 @@ In **Controls & shortcuts**, choose a touch mode.
   host. Use this for Windows touch gestures. Switch back to **Tap & drag**
   to zoom or pan the viewer itself. If Windows stops accepting touch,
   the phone switches back to **Tap & drag** and shows a message.
-- Tap **⌨** below the stream to open the system keyboard. On Android the
-  button sits on the right to leave room for the system clipboard preview.
-  In direct touch with no space below the picture, use the toolbar. If only
-  the extra keys appear, tap **⌨** on that row for the system keyboard.
-  Swipe the row or tap **›** to reach the Windows, navigation and function
-  keys. Tap **↤** at the end to return to the first keys. Active modifiers
-  stay visible as you scroll. Tap a highlighted modifier again to release
-  it. Closing the row releases all keys and discards unfinished input
-  method composition. Select a candidate before closing to send it.
+
+### Keyboard
+
+Tap the keyboard icon in the toolbar. In landscape the toolbar sits on the
+right. Use **Desktop** to show the desktop or **Windows** on a Mac to
+see open windows. Opening the keyboard keeps the desktop at its current
+scale and moves the last tapped area or trackpad pointer into view.
+Drag the tab bar up or down to see another part of the desktop.
+Tap **×** to dismiss the panel and restore the original position.
+
+- **Input method** opens the phone keyboard. For Chinese and other composed
+  text, choose a candidate before switching modes.
+- **Computer keyboard** shows letters, numbers and modifiers for the remote
+  computer. Tap a modifier and then a key, such as **⌘** then **A** on a Mac.
+  Turn on **Hold keys** to reuse the selection for several shortcuts.
+  Tap a highlighted modifier to deselect it.
+- Tap **Fn** or swipe left for F1–F12, symbols, arrows and navigation keys.
+  Tap **ABC** or swipe right to go back. Older viewers keep their scrolling
+  key row.
 - Use **Send shortcut** for combinations the phone reserves. The copy and
   paste buttons follow the host's shortcuts.
 
