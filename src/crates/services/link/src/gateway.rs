@@ -134,7 +134,7 @@ impl std::fmt::Display for GatewayError {
 }
 
 enum StreamInner {
-    Link(LinkStream),
+    Link(Box<LinkStream>),
     #[cfg(test)]
     Duplex {
         io: tokio::io::DuplexStream,
@@ -197,7 +197,7 @@ impl GatewayNode for LinkNode {
         Box::pin(async move {
             LinkNode::connect(self, device_id, port, timeout)
                 .await
-                .map(StreamInner::Link)
+                .map(|stream| StreamInner::Link(Box::new(stream)))
         })
     }
 
@@ -216,7 +216,7 @@ impl NodeStarter for RealNodeStarter {
     ) -> BoxFut<'_, Result<Arc<dyn GatewayNode>, String>> {
         Box::pin(async move {
             let config = DeviceNodeConfig {
-                instance_name: format!("gateway-{}", &credentials.network_name),
+                instance_name: format!("gateway-{}", credentials.network_name),
                 hostname: member_id.clone(),
                 credentials: credentials.clone(),
                 listener_port: None,
@@ -1018,9 +1018,12 @@ mod tests {
         }
     }
 
+    /// Notified when a start is entered, and awaited before it returns.
+    type StartGate = (Arc<Notify>, Arc<Notify>);
+
     struct ScriptedStarter {
         /// Optional gate per network_name (e.g. "obf-acc-a").
-        start_gates: Mutex<HashMap<String, (Arc<Notify>, Arc<Notify>)>>,
+        start_gates: Mutex<HashMap<String, StartGate>>,
         nodes: Mutex<HashMap<String, Arc<FakeNode>>>,
         start_calls: AtomicUsize,
         connect_gate: Option<(Arc<Notify>, Arc<AtomicUsize>, Arc<Notify>)>,
@@ -1049,7 +1052,7 @@ mod tests {
             })
         }
 
-        fn block_network(&self, network: &str) -> (Arc<Notify>, Arc<Notify>) {
+        fn block_network(&self, network: &str) -> StartGate {
             let entered = Arc::new(Notify::new());
             let release = Arc::new(Notify::new());
             self.start_gates.lock().unwrap().insert(

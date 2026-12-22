@@ -5,6 +5,7 @@
 //!   and concurrent File Transfer / reconnect KCP streams never collide).
 //! - [`ViewerTunnel`]: TCP loopback tunnel used by the host-rendered Web Viewer fallback
 //!   (mobile / browser controllers).
+//!
 //! Dropping either tunnel cancels its entire task group, including in-progress dials.
 use std::collections::HashMap;
 use std::future::Future;
@@ -325,7 +326,7 @@ impl ViewerUdpTunnel {
 }
 
 async fn bind_controller_udp(link: &Link, timeout: Duration) -> Result<LinkUdpSocket, String> {
-    debug_assert!(CONTROLLER_UDP_PORT_LAST <= MESH_SUNSHINE_PORT_LAST);
+    const { assert!(CONTROLLER_UDP_PORT_LAST <= MESH_SUNSHINE_PORT_LAST) };
     tokio::time::timeout(
         timeout,
         link.bind_udp_in_range(
@@ -502,15 +503,15 @@ mod tests {
 
     #[test]
     fn controller_udp_port_range_is_allowlisted_and_disjoint_from_host_slots() {
-        assert!(CONTROLLER_UDP_PORT_FIRST >= MESH_SUNSHINE_PORT_FIRST);
-        assert!(CONTROLLER_UDP_PORT_LAST <= MESH_SUNSHINE_PORT_LAST);
+        const { assert!(CONTROLLER_UDP_PORT_FIRST >= MESH_SUNSHINE_PORT_FIRST) };
+        const { assert!(CONTROLLER_UDP_PORT_LAST <= MESH_SUNSHINE_PORT_LAST) };
         assert!(
             CONTROLLER_UDP_PORT_LAST - CONTROLLER_UDP_PORT_FIRST + 1 >= MAX_UDP_FLOWS as u16,
             "controller UDP port sub-range must hold at least MAX_UDP_FLOWS concurrent flows"
         );
         for &slot in &crate::ports::STREAM_SLOTS {
             assert!(
-                slot < CONTROLLER_UDP_PORT_FIRST || slot > CONTROLLER_UDP_PORT_LAST,
+                !(CONTROLLER_UDP_PORT_FIRST..=CONTROLLER_UDP_PORT_LAST).contains(&slot),
                 "host STREAM_SLOT {slot} overlaps controller UDP range {CONTROLLER_UDP_PORT_FIRST}..={CONTROLLER_UDP_PORT_LAST}"
             );
         }

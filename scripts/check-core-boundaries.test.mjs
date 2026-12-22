@@ -4129,6 +4129,7 @@ test('services-core capability profiles keep heavy owners out of the empty profi
     'dep:base64',
     'dep:chrono',
     'dep:ignore',
+    'dep:log',
     'dep:openbitfun-core-types',
     'dep:regex',
     'dep:sha2',
@@ -4140,6 +4141,7 @@ test('services-core capability profiles keep heavy owners out of the empty profi
   assert.deepEqual(profiles.get('product-identity'), ['dep:openbitfun-core-types']);
   assert.deepEqual(profiles.get('json-io'), [
     'dep:fs2',
+    'dep:log',
     'dep:tokio',
     'dep:windows',
     'tokio/fs',
@@ -4170,6 +4172,7 @@ test('services-core capability profiles keep heavy owners out of the empty profi
   ]);
   assert.deepEqual(profiles.get('process-runtime'), [
     'dep:libc',
+    'dep:log',
     'dep:tokio',
     'dep:which',
     'dep:win32job',
@@ -4185,6 +4188,7 @@ test('services-core capability profiles keep heavy owners out of the empty profi
   ]);
   assert.deepEqual(profiles.get('workspace-instructions'), [
     'dep:globset',
+    'dep:log',
     'dep:regex',
     'dep:serde_yaml',
     'dep:tokio',

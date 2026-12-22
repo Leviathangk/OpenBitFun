@@ -1304,10 +1304,8 @@ impl ProductCapabilityOpRequest {
                 workspace_id,
                 period,
                 ..
-            } => {
-                if workspace_id.trim().is_empty() || period.trim().is_empty() {
-                    return Err("clean-snapshot-storage requires workspaceId and period".into());
-                }
+            } if workspace_id.trim().is_empty() || period.trim().is_empty() => {
+                return Err("clean-snapshot-storage requires workspaceId and period".into());
             }
             _ => {}
         }
