@@ -229,8 +229,8 @@ desktop control**. That second switch is off by default, is turned on only on th
 password of its OS account (an administrator's approval on Windows), and is the single permission for
 desktop sessions: viewing, input, the lock screen and, on Windows, the LocalSystem host. The password
 is checked once and never stored. A locked host shows its lock screen and the controller types the
-password there. A view-only session, a Wayland session and a disconnected Windows session cannot
-start while the host is locked, and the error says so. A headless process,
+password there. A view-only session and a Wayland session cannot start while the host is locked,
+and the error says so. A headless process,
 SSH host, bot, browser gateway or detached job cannot substitute its own screen or receive automatic
 permission. The browser gateway carries OBP but has no native viewer tunnel.
 
@@ -244,7 +244,11 @@ permission. The browser gateway carries OBP but has no native viewer tunnel.
    configures it through stdin. On macOS and Linux it runs as the interactive user. On Windows a
    user process cannot send input to administrator windows or show UAC prompts and the lock screen,
    so the installed `OpenBitFunRemoteDesktopService` starts its own protected copy as LocalSystem in
-   the caller's session. An administrator approves each OS account once. The service never accepts a
+   the caller's session. While Windows has disconnected that session (Remote Desktop closed, user
+   switched), the host runs at the console's sign-in screen instead. When the login becomes active
+   again, the service replaces the host with one in that session (`hostMoved`, then a second
+   `ready`), the tunnel targets the new ports and the viewer reconnects with the same token. A
+   console used by another account is refused and never shown. An administrator approves each OS account once. The service never accepts a
    program or path from a client, and ends the host when the client disconnects. Files, clipboard and
    terminals are handled by a companion process with the signed-in user's token. There is no
    user-level fallback. macOS and Linux install no privileged helper.

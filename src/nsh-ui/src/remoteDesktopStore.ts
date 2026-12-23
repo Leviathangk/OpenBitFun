@@ -611,6 +611,7 @@ export function formatRemoteDesktopError(error: unknown): string {
   if (raw.includes("remote_desktop_access_disabled")) return tr("remoteDesktop.error.accessDisabled");
   if (raw.includes("remote_desktop_locked_view_only")) return tr("remoteDesktop.error.lockedViewOnly");
   if (raw.includes("remote_desktop_lock_screen_unreachable")) return tr("remoteDesktop.error.lockScreenUnreachable");
+  if (raw.includes("remote_desktop_screen_in_use")) return tr("remoteDesktop.error.screenInUse");
   if (raw.includes("remote_desktop_busy")) return tr("remoteDesktop.error.sessionsBusy");
   if (raw.includes("screen_share_consent")) return tr("devices.screenAccessPortal");
   if (

@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex as StdMutex, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -28,7 +29,7 @@ use openbitfun_product_domains::remote_desktop::{
 use openbitfun_services_core::process_manager::create_tokio_command;
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{watch, Mutex};
 use tokio::task::AbortHandle;
 use uuid::Uuid;
 
@@ -41,6 +42,8 @@ use crate::unlock::{RemoteUnlockManager, ACCESS_DISABLED};
 const SIDECAR_PROTOCOL: u8 = 2;
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const READY_TIMEOUT: Duration = Duration::from_secs(15);
+/// Longer than the service keeps trying to start a host in another session.
+const MOVE_TIMEOUT: Duration = Duration::from_secs(40);
 /// How soon an open session notices that access was withdrawn elsewhere, for
 /// example with the CLI while the desktop app serves the session.
 const ACCESS_CHECK_INTERVAL: Duration = Duration::from_secs(1);
@@ -108,6 +111,9 @@ enum SidecarEvent {
     Stats { stats: SidecarTelemetry },
     #[serde(rename_all = "camelCase")]
     Error { code: String },
+    /// Windows moved the user to another session. The service starts a host there,
+    /// which reports `Ready` again.
+    HostMoved,
     #[serde(other)]
     Other,
 }
@@ -173,12 +179,39 @@ impl HostTunnel {
         }
     }
 
-    /// Resolves when a Web Viewer's last connection has stayed away too long.
-    fn viewer_closed(&self) -> Option<impl Future<Output = ()> + Send + 'static> {
+    fn link(&self) -> TunnelLink {
         match self {
-            Self::Tcp(t) => Some(t.closed()),
-            Self::Udp(_) => None,
+            Self::Tcp(t) => TunnelLink {
+                web: true,
+                target: t.target(),
+                viewer_closed: Box::pin(t.closed()),
+            },
+            Self::Udp(u) => TunnelLink {
+                web: false,
+                target: u.target(),
+                viewer_closed: Box::pin(std::future::pending()),
+            },
         }
+    }
+}
+
+/// What the task that watches a session needs of its tunnel.
+struct TunnelLink {
+    web: bool,
+    target: watch::Sender<u16>,
+    /// Resolves when a Web Viewer's last connection has stayed away too long.
+    viewer_closed: Pin<Box<dyn Future<Output = ()> + Send>>,
+}
+
+impl TunnelLink {
+    /// Continues the session with another host. The viewer reconnects by itself,
+    /// with the same address and token.
+    fn follow(&self, port: u16, udp_port: Option<u16>) -> bool {
+        let Some(port) = (if self.web { Some(port) } else { udp_port }) else {
+            return false;
+        };
+        self.target.send_replace(port);
+        true
     }
 }
 
@@ -306,7 +339,7 @@ impl Sessions {
             Arc::clone(self),
             id.clone(),
             lines,
-            session.tunnel.as_ref().and_then(HostTunnel::viewer_closed),
+            session.tunnel.as_ref().map(HostTunnel::link),
             Arc::clone(&session.telemetry),
             Arc::clone(&session.displays),
             permitted,
@@ -1001,7 +1034,7 @@ async fn watch_session(
     sessions: Arc<Sessions>,
     session_id: String,
     mut lines: HostLines,
-    viewer_closed: Option<impl Future<Output = ()>>,
+    mut tunnel: Option<TunnelLink>,
     telemetry: Arc<RwLock<SidecarTelemetry>>,
     displays: Arc<RwLock<(u32, Vec<RemoteDesktopDisplayInfo>)>>,
     permitted: impl Fn() -> bool + Send + Sync + 'static,
@@ -1009,13 +1042,14 @@ async fn watch_session(
     let mut access = tokio::time::interval(ACCESS_CHECK_INTERVAL);
     access.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     // A force-quit controller cannot send remote_desktop_close.
-    let viewer_closed = async {
-        match viewer_closed {
-            Some(closed) => closed.await,
-            None => std::future::pending().await,
-        }
-    };
-    tokio::pin!(viewer_closed);
+    let mut viewer_closed = tunnel
+        .as_mut()
+        .map(|t| std::mem::replace(&mut t.viewer_closed, Box::pin(std::future::pending())))
+        .unwrap_or_else(|| Box::pin(std::future::pending()));
+    // Runs while the service replaces the host.
+    let move_limit = tokio::time::sleep(MOVE_TIMEOUT);
+    tokio::pin!(move_limit);
+    let mut moving = false;
     let reason = loop {
         let raw = tokio::select! {
             line = lines.recv() => match line {
@@ -1029,6 +1063,7 @@ async fn watch_session(
                 }
                 break "access_withdrawn";
             }
+            _ = &mut move_limit, if moving => break "host_did_not_follow",
         };
         match serde_json::from_str::<SidecarEvent>(&raw) {
             Ok(SidecarEvent::Stats { stats }) => {
@@ -1050,7 +1085,28 @@ async fn watch_session(
             Ok(SidecarEvent::Error { code }) => {
                 log::warn!("openbitfun-rustdesk host reported error: {code}");
             }
-            _ => {}
+            Ok(SidecarEvent::HostMoved) => {
+                log::info!("Remote desktop session {session_id} moves to another Windows session");
+                moving = true;
+                move_limit
+                    .as_mut()
+                    .reset(tokio::time::Instant::now() + MOVE_TIMEOUT);
+            }
+            Ok(SidecarEvent::Ready {
+                port,
+                rustdesk_udp_port,
+                ..
+            }) => {
+                moving = false;
+                if !tunnel
+                    .as_ref()
+                    .is_some_and(|t| t.follow(port, rustdesk_udp_port))
+                {
+                    break "host_moved_without_tunnel";
+                }
+                log::info!("Remote desktop session {session_id} continues with a new host");
+            }
+            Ok(SidecarEvent::Other) | Err(_) => {}
         }
     };
     // Closing a session aborts its watcher, which is this task.
@@ -1095,6 +1151,13 @@ pub async fn local_setup(
 pub async fn local_access() -> Result<(bool, bool), String> {
     let probe = run_sidecar_probe(false, false).await?;
     Ok((probe.screen, probe.input))
+}
+
+/// Sidecars up to `v1.5.5-obf.14` print messages before the answer on Windows, for
+/// example while the login is disconnected.
+fn parse_probe(stdout: &str) -> serde_json::Result<SidecarProbe> {
+    let answer = stdout.lines().rfind(|line| line.starts_with('{'));
+    serde_json::from_str(answer.unwrap_or(stdout))
 }
 
 async fn run_sidecar_probe(
@@ -1155,7 +1218,7 @@ async fn run_sidecar_probe(
             format!("rustdesk_probe_failed: status={} ({summary})", out.status)
         });
     }
-    let parsed: SidecarProbe = serde_json::from_slice(&out.stdout).map_err(|e| {
+    let parsed = parse_probe(&String::from_utf8_lossy(&out.stdout)).map_err(|e| {
         log::warn!(
             "openbitfun-rustdesk probe ({}) returned invalid JSON: {}",
             bin.executable.display(),
@@ -1166,6 +1229,13 @@ async fn run_sidecar_probe(
     if parsed.protocol != SIDECAR_PROTOCOL {
         return Err("rustdesk_protocol_mismatch".to_string());
     }
+    // The probe looks for a display in the user's own session. A disconnected one
+    // has none, but the service shows the sign-in screen.
+    #[cfg(target_os = "windows")]
+    let parsed = SidecarProbe {
+        screen: parsed.screen || crate::unlock::windows::disconnected(),
+        ..parsed
+    };
     Ok(parsed)
 }
 
@@ -1235,6 +1305,20 @@ mod tests {
             assert!(caps.codecs.contains(&RemoteDesktopCodec::Vp8));
             assert!(caps.codecs.contains(&RemoteDesktopCodec::Av1));
             assert!(caps.codecs.contains(&RemoteDesktopCodec::Jpeg));
+        }
+    }
+
+    #[test]
+    fn the_probe_answer_is_found_after_messages() {
+        let answer = r#"{"protocol":2,"input":true,"screen":true,"portal":false,"hevc":false}"#;
+        for stdout in [
+            format!("{answer}\r\n"),
+            format!("Display got from gdi\r\n{answer}\r\n"),
+        ] {
+            assert!(parse_probe(&stdout).unwrap().screen);
+        }
+        for stdout in ["", "Display got from gdi\n"] {
+            assert!(parse_probe(stdout).is_err());
         }
     }
 
@@ -1347,6 +1431,48 @@ mod tests {
         std::env::remove_var("OPENBITFUN_RUSTDESK_BIN");
     }
 
+    /// Everything a controller's request passes, for a login whose Remote Desktop
+    /// window was closed.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "disconnects this session and installs the system service; requires an isolated Windows VM without automatic sign-in, an elevated process and the packaged binaries next to this test"]
+    async fn a_disconnected_windows_login_opens_at_the_sign_in_screen() {
+        use crate::system_service::windows::ensure_installed;
+        use crate::unlock::windows::disconnected;
+
+        let _sidecar = SIDECAR.lock().await;
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(
+            tmp.path().join("device_identity.remote-unlock-enabled"),
+            "1",
+        )
+        .unwrap();
+        let unlock = RemoteUnlockManager::with_dir(tmp.path().to_path_buf());
+        let mgr = RemoteDesktopHostManager::with_unlock(Arc::new(unlock), || true);
+        ensure_installed("").await.unwrap();
+        if !disconnected() {
+            let left = create_tokio_command("tsdiscon").status().await.unwrap();
+            assert!(left.success());
+        }
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !disconnected() || mgr.unlock.preflight(false).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let caps = mgr.inspect(true, true).await;
+        assert!(caps.supported && caps.screen_locked, "{caps:?}");
+        assert_eq!(caps.permission_reason, None);
+        let opened = mgr
+            .open_session(RemoteDesktopOpenRequest::default(), true, None)
+            .await
+            .unwrap();
+        assert!(opened.capabilities.screen_locked);
+        assert!(mgr.sessions.close(&opened.session_id, true).await);
+    }
+
     #[cfg(unix)]
     mod lifecycle {
         use super::*;
@@ -1359,13 +1485,22 @@ mod tests {
             id: &str,
             grace: Duration,
         ) -> (std::net::SocketAddr, TcpListener) {
+            running(sessions, id, grace, "read _").await
+        }
+
+        async fn running(
+            sessions: &Arc<Sessions>,
+            id: &str,
+            grace: Duration,
+            host: &str,
+        ) -> (std::net::SocketAddr, TcpListener) {
             let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let address = listener.local_addr().unwrap();
             let server = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let tunnel =
                 HostViewerTcpTunnel::loopback(listener, server.local_addr().unwrap().port(), grace);
             let mut command = create_tokio_command("sh");
-            command.args(["-c", "read _"]);
+            command.args(["-c", host]);
             let (process, lines) = HostProcess::spawn(command).unwrap();
             let session = ActiveHostSession {
                 session_id: id.to_string(),
@@ -1393,6 +1528,44 @@ mod tests {
             })
             .await
             .expect("host still lists an abandoned viewer");
+        }
+
+        #[tokio::test]
+        async fn the_viewer_reaches_the_host_that_continues_in_another_session() {
+            timeout(Duration::from_secs(5), async {
+                let sessions = Arc::new(Sessions::default());
+                let next = TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let host = format!(
+                    "read _; echo '{{\"type\":\"hostMoved\"}}'; echo '{{\"type\":\"ready\",\"port\":{},\"protocol\":{SIDECAR_PROTOCOL},\"input\":true,\"hevc\":false}}'; read _",
+                    next.local_addr().unwrap().port()
+                );
+                let (addr, server) =
+                    running(&sessions, "rd", Duration::from_secs(60), &host).await;
+                let _before = TcpStream::connect(addr).await.unwrap();
+                server.accept().await.unwrap();
+                sessions
+                    .active
+                    .lock()
+                    .await
+                    .get_mut("rd")
+                    .unwrap()
+                    .process
+                    .send("move")
+                    .await
+                    .unwrap();
+                // The same address, once the new host has reported its port.
+                loop {
+                    let _again = TcpStream::connect(addr).await.unwrap();
+                    tokio::select! {
+                        moved = next.accept() => break drop(moved.unwrap()),
+                        old = server.accept() => drop(old.unwrap()),
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+                assert_eq!(sessions.status(true).active_sessions.len(), 1);
+            })
+            .await
+            .unwrap();
         }
 
         #[tokio::test]

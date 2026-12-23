@@ -737,6 +737,8 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
       .map(prefix => formatRemoteDesktopError(new Error(prefix + "unlock_disabled")));
     expect(new Set(messages).size).toBe(4);
     expect(messages.join()).not.toContain("_");
+    expect(formatRemoteDesktopError(new Error("remote_desktop_screen_in_use: unlock_not_confirmed")))
+      .not.toBe(formatRemoteDesktopError(new Error("unlock_not_confirmed")));
     const installErr = formatRemoteDesktopError(
       new Error("unlock_windows_install_failed: StartServiceW failed (code 5)"),
     );

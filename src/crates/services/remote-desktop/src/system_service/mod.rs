@@ -2,7 +2,8 @@
 //!
 //! It starts the remote desktop host as LocalSystem inside the requesting user's
 //! own session, because a user-level process cannot reach administrator windows,
-//! UAC prompts or the lock screen. Only the copy of the host stored in the
+//! UAC prompts or the lock screen. While Windows has disconnected that session, the
+//! host runs at the sign-in screen instead (`follow`). Only the copy of the host stored in the
 //! protected service directory is started, only for accounts an administrator
 //! approved there, and never with a caller-supplied path.
 //! macOS and Linux capture and input run in the interactive user's process.
@@ -14,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(any(target_os = "windows", test))]
 mod access;
+#[cfg(any(target_os = "windows", test))]
+mod follow;
 #[cfg(any(target_os = "windows", test))]
 mod relay;
 
@@ -35,7 +38,13 @@ pub enum ServiceRequest {
     Ping,
     /// Start the protected host in the caller's session. The reply is
     /// followed by the host's own JSON lines on the same connection.
-    HostDesktop,
+    HostDesktop {
+        /// The caller handles a `hostMoved` line and another `ready`, which let the
+        /// host follow the caller to the sign-in screen and back. Applications
+        /// from before that keep a host in their own session only.
+        #[serde(default)]
+        follow_session: bool,
+    },
     /// Withdraw the calling account's approval and end its hosts.
     RevokeDesktop,
 }
@@ -64,6 +73,8 @@ pub struct ServiceResponse {
     pub desktop_host: bool,
     /// The calling account was approved to use that host.
     pub desktop_authorized: bool,
+    /// The host can follow a disconnected login to the sign-in screen and back.
+    pub follows_session: bool,
 }
 
 #[cfg(any(target_os = "windows", test))]
@@ -351,6 +362,32 @@ mod tests {
     fn an_unlock_request_of_an_older_client_is_unknown() {
         let request = r#"{"op":"unlock","username":"fixture","password":"sample"}"#;
         assert!(serde_json::from_str::<ServiceRequest>(request).is_err());
+    }
+
+    #[test]
+    fn applications_and_services_of_either_version_understand_each_other() {
+        // An application from before the host could follow the login.
+        assert!(matches!(
+            serde_json::from_str(r#"{"op":"host_desktop"}"#).unwrap(),
+            ServiceRequest::HostDesktop {
+                follow_session: false
+            }
+        ));
+        let request = ServiceRequest::HostDesktop {
+            follow_session: true,
+        };
+        let line = serde_json::to_string(&request).unwrap();
+        assert_eq!(line, r#"{"op":"host_desktop","follow_session":true}"#);
+        /// The request as such a service reads it.
+        #[derive(Deserialize)]
+        #[serde(tag = "op", rename_all = "snake_case")]
+        enum Older {
+            HostDesktop,
+        }
+        let Older::HostDesktop = serde_json::from_str(&line).unwrap();
+        let service: ServiceResponse =
+            serde_json::from_str(r#"{"ok":true,"desktopHost":true}"#).unwrap();
+        assert!(!service.follows_session);
     }
 
     #[test]

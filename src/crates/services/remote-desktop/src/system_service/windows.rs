@@ -246,7 +246,7 @@ pub async fn ping_service() -> Result<ServiceResponse, String> {
 
 pub async fn ensure_installed(_username: &str) -> Result<(), String> {
     let _install_guard = WINDOWS_INSTALL_LOCK.lock().await;
-    let ready = |r: ServiceResponse| r.supports_desktop() && r.disconnected_session_unlock;
+    let ready = |r: ServiceResponse| r.supports_desktop() && r.follows_session;
     if ping_service().await.is_ok_and(ready) && !desktop::host_outdated() {
         return Ok(());
     }
@@ -1017,7 +1017,9 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
 
     let caller = desktop::Caller::of(HANDLE(reader.get_ref().as_raw_handle()));
     let response = match serde_json::from_str::<ServiceRequest>(line.trim()) {
-        Ok(ServiceRequest::HostDesktop) => return desktop::serve(reader, caller).await,
+        Ok(ServiceRequest::HostDesktop { follow_session }) => {
+            return desktop::serve(reader, caller, follow_session).await
+        }
         Ok(ServiceRequest::RevokeDesktop) => desktop::revoke_caller(caller),
         Ok(ServiceRequest::Ping) => ServiceResponse {
             ok: true,
@@ -1029,6 +1031,7 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
             disconnected_session_unlock: true,
             desktop_host: desktop::installed_host().is_file(),
             desktop_authorized: caller.is_some_and(|caller| caller.is_authorized()),
+            follows_session: true,
             ..Default::default()
         },
         _ => ServiceResponse {

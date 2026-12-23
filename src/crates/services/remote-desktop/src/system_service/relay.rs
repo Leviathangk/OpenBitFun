@@ -1,30 +1,73 @@
-//! Carries the desktop host's JSON lines over one service connection.
+//! Carries a desktop host's JSON lines over one service connection.
 //!
 //! Client to service: the host's own input lines, then `close` for an orderly
 //! end. A lost connection has the same effect. Service to client: the host's
 //! output lines unchanged, plus `hostStderr` and `hostExit` events. The host's
 //! own [`SECURE_ATTENTION_LINE`] is for the service and is not passed on.
+//! [`super::follow`] runs one host after the other over the same connection.
 
 use std::future::Future;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::sync::mpsc;
 
 /// Sent instead of closing the connection when the caller wants to know that
 /// the host has restored the display and released held keys.
 pub(crate) const CLOSE_LINE: &str = "close";
 /// The host asks for Ctrl+Alt+Delete, which Windows accepts only from a service.
 pub(super) const SECURE_ATTENTION_LINE: &str = r#"{"type":"secureAttention"}"#;
+const READY_MARK: &str = r#""type":"ready""#;
 /// Time a host has to clean up before it is ended.
 const GRACE: Duration = Duration::from_millis(1500);
 
-pub(super) struct HostStreams<I, O, E> {
-    pub stdin: I,
-    pub stdout: O,
-    pub stderr: E,
+pub(super) struct HostStreams {
+    pub stdin: Box<dyn AsyncWrite + Send + Unpin>,
+    pub stdout: Box<dyn AsyncRead + Send + Unpin>,
+    pub stderr: Box<dyn AsyncRead + Send + Unpin>,
 }
 
-fn stderr_event(line: &str) -> String {
+/// The caller's lines. Reading them in a task of its own keeps a half-received
+/// line when one host ends and the next one starts. The channel closes when the
+/// connection is lost or carries anything but complete lines.
+pub(super) struct Requests {
+    pub lines: mpsc::Receiver<String>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+impl Requests {
+    pub(super) fn read(mut connection: impl AsyncBufRead + Send + Unpin + 'static) -> Self {
+        let (sender, lines) = mpsc::channel(16);
+        let reader = tokio::spawn(async move {
+            while let Ok(line) = super::read_frame(&mut connection).await {
+                if sender.send(line).await.is_err() {
+                    break;
+                }
+            }
+        });
+        Self { lines, reader }
+    }
+}
+
+impl Drop for Requests {
+    fn drop(&mut self) {
+        self.reader.abort();
+    }
+}
+
+pub(super) fn is_close(line: &str) -> bool {
+    line.trim() == CLOSE_LINE
+}
+
+pub(super) enum End<T> {
+    /// The host closed its output or its input.
+    Host,
+    /// The caller asked for the end or is gone.
+    Caller,
+    Stopped(T),
+}
+
+pub(super) fn stderr_event(line: &str) -> String {
     let line: String = line.trim().chars().take(400).collect();
     serde_json::json!({ "type": "hostStderr", "line": line }).to_string()
 }
@@ -42,22 +85,22 @@ pub(super) async fn send_line<W: AsyncWrite + Unpin>(
     client.flush().await
 }
 
-/// Returns when the host closed its output, or when the caller, the
-/// connection or `stop` ended the session and the grace period is over.
-/// The owner must then end the host process.
-pub(super) async fn run<R, W, I, O, E>(
-    mut requests: R,
+/// Serves one host. Returns when the host closed its output, or when the caller,
+/// the connection or `stop` ended it and the grace period is over. The owner
+/// must then end the host process.
+///
+/// `start` holds the caller's first line, which every host needs. It is recorded
+/// from the first host and repeated to later ones. `ready` reports whether this
+/// host became ready.
+pub(super) async fn run<W: AsyncWrite + Unpin, T>(
+    requests: &mut mpsc::Receiver<String>,
     client: &mut W,
-    host: HostStreams<I, O, E>,
-    stop: impl Future<Output = ()>,
+    host: HostStreams,
+    start: &mut Option<String>,
+    ready: &mut bool,
+    stop: impl Future<Output = T>,
     secure_attention: impl Fn(),
-) where
-    R: AsyncBufRead + Unpin,
-    W: AsyncWrite + Unpin,
-    I: AsyncWrite + Unpin,
-    O: AsyncRead + Unpin,
-    E: AsyncRead + Unpin,
-{
+) -> End<T> {
     let HostStreams {
         mut stdin,
         stdout,
@@ -65,12 +108,20 @@ pub(super) async fn run<R, W, I, O, E>(
     } = host;
     // Owns stdin: finishing for any reason closes it, which ends the host.
     let forward = async move {
-        while let Ok(line) = super::read_frame(&mut requests).await {
-            if line.trim() == CLOSE_LINE
-                || stdin.write_all(line.as_bytes()).await.is_err()
-                || stdin.flush().await.is_err()
-            {
-                break;
+        let mut repeated = start.clone();
+        loop {
+            let line = match repeated.take() {
+                Some(line) => line,
+                None => match requests.recv().await {
+                    Some(line) if !is_close(&line) => line,
+                    _ => return End::Caller,
+                },
+            };
+            if start.is_none() {
+                *start = Some(line.clone());
+            }
+            if stdin.write_all(line.as_bytes()).await.is_err() || stdin.flush().await.is_err() {
+                return End::Host;
             }
         }
     };
@@ -85,7 +136,10 @@ pub(super) async fn run<R, W, I, O, E>(
                         secure_attention();
                         continue;
                     }
-                    Ok(Some(line)) => line,
+                    Ok(Some(line)) => {
+                        *ready = *ready || line.contains(READY_MARK);
+                        line
+                    }
                     _ => { out_open = false; continue; }
                 },
                 line = stderr.next_line(), if err_open => match line {
@@ -99,19 +153,20 @@ pub(super) async fn run<R, W, I, O, E>(
         }
     };
     tokio::pin!(output);
-    {
+    let end = {
         let ended = async {
             tokio::select! {
-                () = forward => {}
-                () = stop => {}
+                end = forward => end,
+                value = stop => End::Stopped(value),
             }
         };
         tokio::select! {
-            () = &mut output => return,
-            () = ended => {}
+            () = &mut output => return End::Host,
+            end = ended => end,
         }
-    }
+    };
     let _ = tokio::time::timeout(GRACE, output).await;
+    end
 }
 
 #[cfg(test)]
@@ -138,17 +193,25 @@ mod tests {
         let (requested, attention) = tokio::sync::mpsc::unbounded_channel();
         let relay = tokio::spawn(async move {
             let (reader, mut writer) = split(service);
+            let mut requests = Requests::read(BufReader::new(reader));
             let host = HostStreams {
-                stdin,
-                stdout,
-                stderr,
+                stdin: Box::new(stdin),
+                stdout: Box::new(stdout),
+                stderr: Box::new(stderr),
             };
             let stop = async {
                 let _ = stopped.await;
             };
-            run(BufReader::new(reader), &mut writer, host, stop, || {
-                requested.send(()).unwrap();
-            })
+            let (lines, mut start, mut ready) = (&mut requests.lines, None, false);
+            run(
+                lines,
+                &mut writer,
+                host,
+                &mut start,
+                &mut ready,
+                stop,
+                || requested.send(()).unwrap(),
+            )
             .await;
         });
         Fixture {

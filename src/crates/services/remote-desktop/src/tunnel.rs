@@ -39,7 +39,7 @@ enum ViewerState {
 
 /// Exposes one loopback TCP port on the controlled host over an OpenBitFun Link virtual TCP port.
 pub struct HostViewerTcpTunnel {
-    local_target_port: u16,
+    target: watch::Sender<u16>,
     #[cfg(feature = "host")]
     state: watch::Sender<ViewerState>,
     task: Option<JoinHandle<()>>,
@@ -61,7 +61,7 @@ impl ViewerListener for openbitfun_link::LinkListener {
 // Wait for the last forwarder, not the first completed asset request.
 async fn forward_viewer(
     mut listener: impl ViewerListener,
-    local_target_port: u16,
+    target: watch::Receiver<u16>,
     grace: Duration,
     activity: watch::Sender<ViewerState>,
     mut state_rx: watch::Receiver<ViewerState>,
@@ -84,7 +84,8 @@ async fn forward_viewer(
             Ok(stream) => stream,
             Err(err) => {
                 log::debug!(
-                    "Host RustDesk Link TCP accept ended: port={local_target_port}, error={err}"
+                    "Host RustDesk Link TCP accept ended: port={}, error={err}",
+                    *target.borrow()
                 );
                 break;
             }
@@ -99,6 +100,7 @@ async fn forward_viewer(
         }) {
             break;
         }
+        let local_target_port = *target.borrow();
         streams.spawn(async move {
             match TcpStream::connect((Ipv4Addr::LOCALHOST, local_target_port)).await {
                 Ok(mut local) => {
@@ -137,15 +139,16 @@ impl HostViewerTcpTunnel {
 
     fn forward(listener: impl ViewerListener, local_target_port: u16, grace: Duration) -> Self {
         let (state, rx) = watch::channel(ViewerState::Waiting);
+        let (target, target_rx) = watch::channel(local_target_port);
         let task = tokio::spawn(forward_viewer(
             listener,
-            local_target_port,
+            target_rx,
             grace,
             state.clone(),
             rx,
         ));
         Self {
-            local_target_port,
+            target,
             #[cfg(feature = "host")]
             state,
             task: Some(task),
@@ -170,7 +173,13 @@ impl HostViewerTcpTunnel {
     }
 
     pub fn local_target_port(&self) -> u16 {
-        self.local_target_port
+        *self.target.borrow()
+    }
+
+    /// Changes the local port when another host process takes over the session.
+    #[cfg(feature = "host")]
+    pub(crate) fn target(&self) -> watch::Sender<u16> {
+        self.target.clone()
     }
 
     pub async fn shutdown(mut self) {
@@ -216,12 +225,34 @@ pub(crate) fn is_transient_udp_error(err: &std::io::Error) -> bool {
     )
 }
 
+trait ViewerSocket: Send + Sync + 'static {
+    fn recv_from(
+        &self,
+        buf: &mut [u8],
+    ) -> impl Future<Output = std::io::Result<(usize, SocketAddr)>> + Send;
+    fn send_to(
+        &self,
+        buf: &[u8],
+        to: SocketAddr,
+    ) -> impl Future<Output = std::io::Result<usize>> + Send;
+}
+
+impl ViewerSocket for openbitfun_link::LinkUdpSocket {
+    async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+        openbitfun_link::LinkUdpSocket::recv_from(self, buf).await
+    }
+
+    async fn send_to(&self, buf: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+        openbitfun_link::LinkUdpSocket::send_to(self, buf, to).await
+    }
+}
+
 /// Exposes one loopback UDP port on the controlled host (RustDesk native KCP) over an
 /// OpenBitFun Link virtual UDP port (`LinkUdpSocket`), isolating each controller virtual
 /// UDP flow onto its own loopback socket so concurrent desktop + file-transfer KCP streams
 /// never collide.
 pub struct HostViewerUdpTunnel {
-    local_target_port: u16,
+    target: watch::Sender<u16>,
     shutdown_tx: watch::Sender<bool>,
     task: Option<JoinHandle<()>>,
 }
@@ -232,8 +263,14 @@ impl HostViewerUdpTunnel {
         virtual_port: u16,
         local_target_port: u16,
     ) -> Result<Self, String> {
+        let link_udp = link.bind_udp(virtual_port, BIND_TIMEOUT).await?;
+        Ok(Self::forward(link_udp, virtual_port, local_target_port))
+    }
+
+    fn forward(link_udp: impl ViewerSocket, virtual_port: u16, local_target_port: u16) -> Self {
+        let link_udp = Arc::new(link_udp);
         let (shutdown_tx, mut shutdown_rx) = watch::channel(false);
-        let link_udp = Arc::new(link.bind_udp(virtual_port, BIND_TIMEOUT).await?);
+        let (target, mut target_rx) = watch::channel(local_target_port);
         let task = tokio::spawn(async move {
             let started = Instant::now();
             let mut peers: HashMap<SocketAddr, PeerUdpRelay> = HashMap::new();
@@ -249,6 +286,9 @@ impl HostViewerUdpTunnel {
                             break;
                         }
                     }
+                    // The next packet of a flow then reaches the new host, which
+                    // resets the connection so that the viewer opens another one.
+                    Ok(()) = target_rx.changed() => peers.clear(),
                     _ = reap.tick() => {
                         let now_ms = started.elapsed().as_millis() as u64;
                         let cutoff = now_ms.saturating_sub(UDP_PEER_IDLE_TIMEOUT.as_millis() as u64);
@@ -300,6 +340,7 @@ impl HostViewerUdpTunnel {
                                 continue;
                             }
                         };
+                        let local_target_port = *target_rx.borrow();
                         if let Err(err) = local_udp
                             .connect((Ipv4Addr::LOCALHOST, local_target_port))
                             .await
@@ -367,15 +408,21 @@ impl HostViewerUdpTunnel {
             }
             drop(peers);
         });
-        Ok(Self {
-            local_target_port,
+        Self {
+            target,
             shutdown_tx,
             task: Some(task),
-        })
+        }
     }
 
     pub fn local_target_port(&self) -> u16 {
-        self.local_target_port
+        *self.target.borrow()
+    }
+
+    /// Changes the local port when another host process takes over the session.
+    #[cfg(feature = "host")]
+    pub(crate) fn target(&self) -> watch::Sender<u16> {
+        self.target.clone()
     }
 
     pub async fn shutdown(mut self) {
@@ -412,5 +459,47 @@ impl HostViewerTcpTunnel {
         grace: Duration,
     ) -> Self {
         Self::forward(listener, target, grace)
+    }
+}
+
+#[cfg(all(test, feature = "host"))]
+mod tests {
+    use super::*;
+
+    impl ViewerSocket for UdpSocket {
+        async fn recv_from(&self, buf: &mut [u8]) -> std::io::Result<(usize, SocketAddr)> {
+            UdpSocket::recv_from(self, buf).await
+        }
+
+        async fn send_to(&self, buf: &[u8], to: SocketAddr) -> std::io::Result<usize> {
+            UdpSocket::send_to(self, buf, to).await
+        }
+    }
+
+    #[tokio::test]
+    async fn an_open_udp_flow_continues_with_the_new_host() {
+        let bind = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0));
+        let (link, viewer) = (bind().await.unwrap(), bind().await.unwrap());
+        let hosts = [bind().await.unwrap(), bind().await.unwrap()];
+        let ports = hosts.each_ref().map(|h| h.local_addr().unwrap().port());
+        viewer.connect(link.local_addr().unwrap()).await.unwrap();
+        let tunnel = HostViewerUdpTunnel::forward(link, 0, ports[0]);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut buf = [0u8; 16];
+            for (host, port) in hosts.iter().zip(ports) {
+                tunnel.target().send_replace(port);
+                viewer.send(b"ping").await.unwrap();
+                let (n, from) = UdpSocket::recv_from(host, &mut buf).await.unwrap();
+                assert_eq!(&buf[..n], b"ping");
+                UdpSocket::send_to(host, &port.to_be_bytes(), from)
+                    .await
+                    .unwrap();
+                let n = viewer.recv(&mut buf).await.unwrap();
+                assert_eq!(buf[..n], port.to_be_bytes());
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(tunnel.local_target_port(), ports[1]);
     }
 }

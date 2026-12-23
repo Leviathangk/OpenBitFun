@@ -129,7 +129,9 @@ Over SSH it only prints the steps.
 Also check `openbitfun daemon remote-control`. Then select the host in the
 controller's device list. When the host is locked, type its password on the
 lock screen in the picture. Linux on Wayland cannot show its lock screen and
-refuses the connection until it is unlocked. A headless server has no screen to
+refuses the connection until it is unlocked. A Windows session disconnected by
+closing Remote Desktop or switching the user shows the Windows sign-in screen,
+unless another account is using the screen. A headless server has no screen to
 share.
 
 Remote desktop streaming is powered by the standalone `openbitfun-rustdesk`
