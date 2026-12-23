@@ -1142,13 +1142,13 @@ pub struct FleetHostParts {
     /// `<data>/fleet/index.json` (`index::index_cache_path`).
     pub cache_path: Option<PathBuf>,
     pub config: FleetSyncConfig,
-    /// Called with the name of every event on `hub` (the host marks its
+    /// Borrows the name and payload of each event on `hub` (the host marks its
     /// digest dirty for the relevant ones).
     pub on_local_event: Option<LocalEventHook>,
 }
 
-/// A host callback for the names of its own events.
-pub type LocalEventHook = Arc<dyn Fn(&str) + Send + Sync>;
+/// A host callback for its own events. The payload stays local.
+pub type LocalEventHook = Arc<dyn Fn(&str, &serde_json::Value) + Send + Sync>;
 
 /// The fleet of one signed-in account on this host.
 pub struct FleetHost {
@@ -1294,7 +1294,7 @@ impl FleetHost {
                 let Some(sync) = weak.upgrade() else { return };
                 if let Some(hook) = on_local_event.as_ref() {
                     for event in &batch.events {
-                        hook(&event.event);
+                        hook(&event.event, &event.payload);
                     }
                 }
                 if batch

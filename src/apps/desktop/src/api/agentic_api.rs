@@ -1922,7 +1922,7 @@ pub(crate) async fn create_desktop_session(
             .await
             .map_err(|error| error.to_string())?;
         if !result.reused {
-            crate::fleet::refresh_local_now().await;
+            crate::fleet::refresh_workspace_now(request.workspace_id.as_deref()).await;
         }
         return Ok(result);
     }
@@ -2015,7 +2015,7 @@ pub(crate) async fn create_desktop_session(
     }
 
     if !matches!(session_kind, SessionKind::Subagent) {
-        crate::fleet::refresh_local_now().await;
+        crate::fleet::refresh_workspace_now(request.workspace_id.as_deref()).await;
     }
 
     Ok(session.into())
@@ -3787,7 +3787,7 @@ pub async fn delete_session(
         .session_application()
         .delete_session(
             DesktopSessionScopeRequest {
-                workspace_id: request.workspace_id,
+                workspace_id: request.workspace_id.clone(),
                 workspace_path: request.workspace_path,
                 remote_connection_id: request.remote_connection_id,
                 remote_ssh_host: request.remote_ssh_host,
@@ -3796,7 +3796,7 @@ pub async fn delete_session(
         )
         .await
         .map_err(|error| format!("Failed to delete session: {error}"))?;
-    crate::fleet::refresh_local_now().await;
+    crate::fleet::refresh_workspace_now(request.workspace_id.as_deref()).await;
     Ok(())
 }
 

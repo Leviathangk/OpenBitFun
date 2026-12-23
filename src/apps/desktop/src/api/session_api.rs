@@ -707,7 +707,7 @@ pub async fn delete_persisted_session(
         .session_application()
         .delete_session(
             desktop_session_scope(
-                request.workspace_id,
+                request.workspace_id.clone(),
                 request.workspace_path,
                 request.remote_connection_id,
                 request.remote_ssh_host,
@@ -721,7 +721,7 @@ pub async fn delete_persisted_session(
                 desktop_session_error(error)
             )
         })?;
-    crate::fleet::refresh_local_now().await;
+    crate::fleet::refresh_workspace_now(request.workspace_id.as_deref()).await;
     Ok(())
 }
 
