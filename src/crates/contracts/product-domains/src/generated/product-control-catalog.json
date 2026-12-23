@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "9af3814139ec07501a033bd1f18807e5baab923c22aea1d9ede84c7d363473c4",
+  "digest": "beca88e3fdb1634036b3aea6170283ab8f3c5111d0003304dd56295b4c60be46",
   "ownerDigest": "6b7e3ff34a3a8e35c5a10892053f247752d02963e535699ea4d58954aa500e0a",
   "searchAcceptance": [
     {
@@ -43867,8 +43867,8 @@
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "打开已归档会话页后，可输入关键词并选择工作区。",
-            "reasonEn": "Open Archived sessions to enter a search term and select a workspace."
+            "reasonZh": "“搜索归档会话”需要你指定关键词和搜索范围。智能体会打开归档页，供你输入关键词并按需筛选工作区。",
+            "reasonEn": "“Search archived sessions” depends on your search term and scope. The Agent opens the archive so you can enter a term and optionally filter by workspace."
           }
         }
       ],

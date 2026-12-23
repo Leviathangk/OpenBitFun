@@ -14072,8 +14072,8 @@
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "打开已归档会话页后，可输入关键词并选择工作区。",
-            "reasonEn": "Open Archived sessions to enter a search term and select a workspace."
+            "reasonZh": "“搜索归档会话”需要你指定关键词和搜索范围。智能体会打开归档页，供你输入关键词并按需筛选工作区。",
+            "reasonEn": "“Search archived sessions” depends on your search term and scope. The Agent opens the archive so you can enter a term and optionally filter by workspace."
           },
           "evidence": [
             "command:list_device_archived_sessions",
