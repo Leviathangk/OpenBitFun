@@ -4243,6 +4243,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "genui.contextLabel": "上下文：",
   "genui.sendFailed": "无法将消息发送给助手。",
   "genui.empty": "暂无可显示内容。",
+  "genui.svgUnavailable": "这张图中没有可显示的图形，请尝试重新生成。",
   "genui.unsupportedParts": "暂不支持显示：{{names}}",
   "genui.imageNotLoaded": "当前视图暂不支持加载图片。",
   "genui.image": "图片",

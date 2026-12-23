@@ -4244,6 +4244,7 @@ export const enUSMessages = {
   "genui.contextLabel": "Context:",
   "genui.sendFailed": "The message could not be sent to the assistant.",
   "genui.empty": "This interface has nothing to show yet.",
+  "genui.svgUnavailable": "This diagram has no shapes to display. Try regenerating it.",
   "genui.unsupportedParts": "Not drawn in this view: {{names}}",
   "genui.imageNotLoaded": "Images are not loaded in this view.",
   "genui.image": "Image",
