@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:62b9b01efdbb265e",
+  "digest": "fnv1a64:2a93bf5208171b9f",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -63,7 +63,8 @@
       "file_chunk_read_v1",
       "miniapp_market_listing_id_v1",
       "miniapp_market_summaries_v1",
-      "snapshot_storage_v1"
+      "snapshot_storage_v1",
+      "device_archive_v1"
     ],
     "desktop": [
       "model_routing_v1",
@@ -125,7 +126,8 @@
       "file_chunk_read_v1",
       "miniapp_market_listing_id_v1",
       "miniapp_market_summaries_v1",
-      "snapshot_storage_v1"
+      "snapshot_storage_v1",
+      "device_archive_v1"
     ],
     "cli": [
       "model_routing_v1",
@@ -178,7 +180,8 @@
       "terminal_cursor_replay_v1",
       "git_tracked_change_count_v1",
       "file_text_encoding_v1",
-      "file_chunk_read_v1"
+      "file_chunk_read_v1",
+      "device_archive_v1"
     ]
   },
   "operations": [
@@ -4804,6 +4807,17 @@
       "id": "list_cron_jobs",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "list_device_archived_sessions",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
         "kind": "proxied"
       },
@@ -11857,6 +11871,13 @@
         "kind": "by_owner",
         "entity": "workspace",
         "path": "request.workspaceId"
+      }
+    },
+    {
+      "id": "list_device_archived_sessions",
+      "route": {
+        "kind": "by_target",
+        "reason": "The workspace filter is local to the selected device's archive catalog."
       }
     },
     {

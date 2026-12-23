@@ -6,6 +6,7 @@
 
 #[cfg(all(feature = "tools-pages", feature = "remote-connect"))]
 pub mod account_pages;
+pub mod archived_sessions;
 pub mod embedded;
 mod runtime_services;
 

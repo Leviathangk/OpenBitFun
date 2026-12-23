@@ -1421,6 +1421,19 @@ pub(crate) async fn unarchive_session(
     Ok(Value::Null)
 }
 
+pub(crate) async fn list_device_archived_sessions(
+    state: &PeerHostState,
+    args: &Value,
+) -> Result<Value, String> {
+    let request =
+        serde_json::from_value(request_value(args).clone()).map_err(|error| error.to_string())?;
+    let archive = state
+        .compatibility
+        .list_device_archived_sessions(&state.workspace_service, request)
+        .await?;
+    serde_json::to_value(archive).map_err(|error| error.to_string())
+}
+
 /// The workspace's archived sessions, like Desktop `list_archived_sessions`.
 pub(crate) async fn list_archived_sessions(
     state: &PeerHostState,

@@ -546,6 +546,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("list_archived_sessions",                                    Workspace, "request.workspace_id"),
     owner("list_background_command_activities",                        Session,   "request.agentSessionId"),
     owner("list_cron_jobs",                                            Workspace, "request.workspaceId"),
+    target_because("list_device_archived_sessions", "The workspace filter is local to the selected device's archive catalog."),
     owner("list_directory_files",                                      Workspace, "request.workspaceId"),
     owner("list_manageable_subagents",                                 Workspace, "request.workspaceId"),
     target("list_mcp_prompts"),

@@ -402,6 +402,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("list_archived_sessions", NativeCommandSupport::Native),
     ("list_background_command_activities", NativeCommandSupport::Native),
     ("list_cron_jobs", NativeCommandSupport::Native),
+    ("list_device_archived_sessions", NativeCommandSupport::Native),
     ("list_directory_files", NativeCommandSupport::Native),
     ("list_manageable_subagents", NativeCommandSupport::Native),
     ("list_mcp_prompts", NativeCommandSupport::Native),
@@ -1167,6 +1168,7 @@ pub(super) fn dispatch<'a>(
         "list_archived_sessions" => command_list_archived_sessions(host, args),
         "list_background_command_activities" => command_list_background_command_activities(host, args),
         "list_cron_jobs" => command_list_cron_jobs(host, args),
+        "list_device_archived_sessions" => command_list_device_archived_sessions(host, args),
         "list_directory_files" => command_list_directory_files(host, args),
         "list_manageable_subagents" => command_list_manageable_subagents(host, args),
         "list_mcp_prompts" => command_list_mcp_prompts(host, args),
@@ -5387,6 +5389,18 @@ fn command_list_cron_jobs(host: &Arc<NativeHost>, args: Value) -> DispatchFuture
     Box::pin(async move {
         let result = crate::list_cron_jobs(
             arg(&args, "request", "list_cron_jobs")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_list_device_archived_sessions(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::list_device_archived_sessions(
+            arg(&args, "request", "list_device_archived_sessions")?,
+            host.command_state("list_device_archived_sessions")?,
+            host.command_state("list_device_archived_sessions")?,
         ).await;
         CommandResponse(result).finish()
     })

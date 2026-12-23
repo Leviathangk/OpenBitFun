@@ -1081,6 +1081,23 @@ export const respondPermission = (request: {
 export const archiveSession = (sessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("archive_session", { session_id: sessionId, workspace_id: workspaceId }, route);
 
+export interface ArchivedSession {
+  workspaceId: string;
+  sessionId: string;
+  sessionName: string;
+}
+
+export interface DeviceArchive {
+  workspaces: { workspaceId: string; name: string; location: string }[];
+  sessions: ArchivedSession[];
+  errors: string[];
+}
+
+export const listDeviceArchivedSessions = (workspace: string, query: string, route?: InvokeCommandOptions) =>
+  invokeCommand<DeviceArchive>("list_device_archived_sessions", {
+    filter_workspace_id: workspace || null, query,
+  }, route);
+
 export const unarchiveSession = (sessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
   invokeCommand<unknown>("unarchive_session", { session_id: sessionId, workspace_id: workspaceId }, route);
 

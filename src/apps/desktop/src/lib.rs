@@ -988,6 +988,7 @@ backend_commands![
     unarchive_session,
     archive_all_sessions,
     list_archived_sessions,
+    list_device_archived_sessions,
     delete_all_archived_sessions,
     initialize_mcp_servers,
     api::mcp_api::initialize_mcp_servers_non_destructive,
