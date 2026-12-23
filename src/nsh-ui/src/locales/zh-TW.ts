@@ -4243,6 +4243,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "genui.contextLabel": "上下文：",
   "genui.sendFailed": "無法將訊息傳送給助理。",
   "genui.empty": "尚無可顯示內容。",
+  "genui.svgUnavailable": "這張圖中沒有可顯示的圖形，請嘗試重新產生。",
   "genui.unsupportedParts": "暫不支援顯示：{{names}}",
   "genui.imageNotLoaded": "目前檢視暫不支援載入圖片。",
   "genui.image": "圖片",
