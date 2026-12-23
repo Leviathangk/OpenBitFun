@@ -81,6 +81,7 @@ import {
   type GitCommitRow,
   type GitTab,
   holdGitStatusWatch,
+  watchSelectedDiff,
   gitLiveNotice,
   branchFilter,
   checkedGitPaths,
@@ -655,6 +656,7 @@ function WorkingCopyView(props: { compact?: boolean; stacked?: boolean; aux?: bo
   const singlePane = () => props.stacked || clean();
   const showList = () => !props.stacked || !detailOpen();
   const showDetail = () => !clean() && (!props.stacked || detailOpen());
+  watchSelectedDiff(showDetail);
   const select = (target: Parameters<typeof selectGitFile>[0]) => {
     if (props.stacked) detailOpen.set(true);
     void selectGitFile(target);

@@ -1,8 +1,9 @@
 import { expect, open, test } from "nsh/test";
 import { createBackend, openToolScene, openSession, openSessionToolTab } from "./support";
 
-function repositories(ids: string[], selectedId: string | null = null) {
+function repositories(ids: string[], selectedId: string | null = null, root = "/repo", workspaceKind = "local") {
   const backend = createBackend({
+    openedWorkspaces: [{ id: "workspace-1", name: "OpenBitFun", rootPath: root, workspaceKind }],
     files: [{ name: "same.ts", path: "/repo/b/same.ts", isDirectory: false }],
     fileContent: { "/repo/b/same.ts": "const file = true;" },
   });
@@ -13,7 +14,7 @@ function repositories(ids: string[], selectedId: string | null = null) {
     const { action, request, raw } = data as { action: string; request?: Record<string, unknown>; raw?: Record<string, unknown> };
     const req = request ?? raw ?? {};
     const answer = (value: unknown) => ({ ok: true, value, transport: "dev" });
-    if (action.startsWith("git_") || action.startsWith("review_platform_")) calls.push({ action, request: req });
+    if (action === "start_file_watch" || action.startsWith("git_") || action.startsWith("review_platform_")) calls.push({ action, request: req });
     const id = String(req.repositoryId ?? ".");
     const file = { path: "same.ts", status: "M" };
     const status = () => ({
@@ -25,7 +26,7 @@ function repositories(ids: string[], selectedId: string | null = null) {
       case "git_list_workspace_repositories":
         if (req.addPath) ids.push(String(req.addPath));
         return answer({
-          repositories: ids.map(name => ({ id: name, path: name === "." ? "/repo" : "/repo/" + name, label: name, worktree: false })),
+          repositories: ids.map(name => ({ id: name, path: name === "." ? root : root + "/" + name, label: name, worktree: false })),
           selectedId: req.addPath ?? (req.filePath ? "b" : ids.includes(String(req.selectedId)) ? req.selectedId : ids.length === 1 ? ids[0] : selectedId), revealPath: req.filePath ? "same.ts" : null,
         });
       case "git_is_repository": return answer(id !== "." || ids.includes("."));
@@ -162,4 +163,88 @@ test("grouped status events match the checkout path and reject stale revisions",
   expect(app.shows("git-change-b-untracked-fresh.ts")).toBe(true);
   expect(app.shows("git-change-a-unstaged-same.ts")).toBe(true);
   expect(app.shows("git-change-b-unstaged-same.ts")).toBe(false);
+});
+
+test("Windows workspace digests match native Git events, including content-only edits", async () => {
+  const host = repositories(["."], ".", "D:/src/repo");
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: host.handlers } });
+  await openToolScene(app, "git");
+  await app.waitFor("git-unstaged-same.ts");
+  const scope = { workspaceId: "workspace-1", repositoryPath: "D:\\src\\repo" };
+  await app.host.send("openbitfun.event", {
+    event: "git://status-changed", payload: {
+      ...scope, revision: 2,
+      status: { current_branch: "topic-.", staged: [], unstaged: [], untracked: ["fresh.ts"], conflicts: [] },
+    },
+  });
+  await app.waitFor("git-untracked-fresh.ts");
+  const reads = () => host.requests("git_get_diff").length;
+  const before = reads();
+  await app.host.send("openbitfun.event", {
+    event: "git://diff-invalidated", payload: { ...scope, revision: 3, paths: ["fresh.ts"] },
+  });
+  await app.waitUntil(() => reads() === before + 1);
+  expect(host.requests("git_get_diff")[before]).toMatchObject({
+    repositoryPath: "D:/src/repo", params: { files: ["fresh.ts"], staged: false },
+  });
+});
+
+test("a remote checkout re-reads only its selected patch on an invalidation or poll", async () => {
+  const host = repositories(["a", "b"], "b", "/srv/repo", "remote");
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: host.handlers } });
+  await openToolScene(app, "git");
+  await app.waitFor("git-unstaged-same.ts");
+  await app.press("git-unstaged-same.ts");
+  const reads = () => host.requests("git_get_diff").length;
+  const before = reads();
+  const statusReads = host.requests("git_get_status").length;
+  const publish = (revision: number, paths: string[] | null, repositoryPath = "/srv/repo/b", workspaceId = "workspace-1") =>
+    app.host.send("openbitfun.event", {
+      event: "git://diff-invalidated", payload: { workspaceId, repositoryPath, revision, paths },
+    });
+  await publish(10, ["same.ts"], "/srv/repo/a");
+  await publish(10, ["same.ts"], "/srv/repo\\b");
+  await publish(10, null, "/srv/repo/b", "workspace-2");
+  await publish(2, ["other.ts"]);
+  expect(reads()).toBe(before);
+  await publish(3, ["same.ts"]);
+  await app.waitUntil(() => reads() === before + 1);
+  await publish(3, ["same.ts"]);
+  await publish(4, null);
+  await app.waitUntil(() => reads() === before + 2);
+  expect(host.requests("git_get_diff")[before + 1]).toMatchObject({
+    repositoryPath: "/srv/repo/b", repositoryId: "b", params: { files: ["same.ts"], staged: false },
+  });
+  expect(host.requests("git_get_status").length).toBe(statusReads);
+  expect(host.requests("start_file_watch").length).toBe(0);
+});
+
+test("hidden changes coalesce and worktree edits leave the staged preview alone", async () => {
+  const host = repositories(["."], ".");
+  const app = await open("../App.tsx", { ...desktop, host: { handlers: host.handlers } });
+  await openToolScene(app, "git");
+  await app.waitFor("git-unstaged-same.ts");
+  await app.press("git-unstaged-same.ts");
+  const reads = () => host.requests("git_get_diff").length;
+  const invalidate = (revision: number, paths: string[] | null) => app.host.send("openbitfun.event", {
+    event: "git://diff-invalidated",
+    payload: { workspaceId: "workspace-1", repositoryPath: "/repo", revision, paths },
+  });
+  const before = reads();
+  await app.press("Branches");
+  await invalidate(2, ["same.ts"]);
+  await invalidate(3, ["same.ts"]);
+  expect(reads()).toBe(before);
+  await app.press("Working Copy");
+  await app.waitUntil(() => reads() === before + 1);
+  await app.hover("git-unstaged-same.ts");
+  await app.press("git-stage-same.ts");
+  await app.waitFor("git-staged-same.ts");
+  await app.press("git-staged-same.ts");
+  const staged = reads();
+  await invalidate(4, ["same.ts"]);
+  expect(reads()).toBe(staged);
+  await invalidate(5, null);
+  await app.waitUntil(() => reads() === staged + 1);
+  expect(host.requests("git_get_diff")[staged]).toMatchObject({ params: { files: ["same.ts"], staged: true } });
 });

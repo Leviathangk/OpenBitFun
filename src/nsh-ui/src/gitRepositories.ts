@@ -3,7 +3,7 @@ import { computed, signal } from "nsh";
 import type { GitStatus, WorkspaceRecord } from "./api";
 import { toolDeviceScopeKey, toolFleetRoute, toolWorkspace } from "./auxScope";
 import { invokeCommand, listenEvent } from "./bridge";
-import { GIT_STATUS_CHANGED_EVENT } from "./gitStatusLive";
+import { GIT_STATUS_CHANGED_EVENT, repositoryPathKey } from "./gitStatusLive";
 import { isCommandUnavailable } from "./hostCommands";
 
 export interface GitRepositoryEntry {
@@ -63,9 +63,10 @@ export function watchRepositories(
   const scope = toolDeviceScopeKey();
   const watcherId = "nsh-git-pane-" + Math.random().toString(36).slice(2);
   let disposed = false;
-  const targets = new Map(entries.map(entry => [entry.path, { ...gitTarget(ws, entry), watcherId }]));
-  const publish = (path: string, next: RepositorySnapshot) => {
-    if (disposed || scope !== toolDeviceScopeKey() || ws.id !== toolWorkspace()?.id || !targets.has(path)) return;
+  const targets = new Map(entries.map(entry => [repositoryPathKey(entry.path), { ...gitTarget(ws, entry), watcherId }]));
+  const publish = (key: string, next: RepositorySnapshot) => {
+    const path = targets.get(key)?.repositoryPath;
+    if (!path || disposed || scope !== toolDeviceScopeKey() || ws.id !== toolWorkspace()?.id) return;
     const previous = repositorySnapshots()[path];
     if (previous?.revision !== undefined && next.revision !== undefined && previous.revision > next.revision) return;
     repositorySnapshots.update(all => ({ ...all, [path]: next }));
@@ -86,7 +87,7 @@ export function watchRepositories(
   const stop = listenEvent<RepositorySnapshot & {workspaceId: string; repositoryPath: string}>(
     GIT_STATUS_CHANGED_EVENT, (event, meta) => {
       if (event?.workspaceId !== ws.id || (route?.target && meta.origin && route.target !== meta.origin)) return;
-      publish(event.repositoryPath, event);
+      if (typeof event.repositoryPath === "string") publish(repositoryPathKey(event.repositoryPath), event);
     });
   const restart = listenEvent("backend://events-dropped", (_, meta) => {
     if (route?.target && meta.origin && route.target !== meta.origin) return;

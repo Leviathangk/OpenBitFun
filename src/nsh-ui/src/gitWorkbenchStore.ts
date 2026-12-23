@@ -1,12 +1,12 @@
 // Git Workbench state and Tauri command orchestration.
 
-import { computed, effect, lifecycle, signal } from "nsh";
+import { computed, effect, lifecycle, signal, untracked } from "nsh";
 import { sameGitStatus, type GitFileStatus, type GitStatus, type WorkspaceRecord } from "./api";
-import { invokeCommand as invokeBackendCommand, invokeLocalOwnerCommand, invokeRawCommand } from "./bridge";
+import { invokeCommand as invokeBackendCommand, invokeLocalOwnerCommand, invokeRawCommand, listenEvent } from "./bridge";
 import { currentRepository, gitCatalog, gitTarget, groupedChanges, readGitCatalog, repositoryRoot,
   repositorySnapshots, watchRepositories, type GitRepositoryEntry } from "./gitRepositories";
 import { openFile, subscribeWorkspaceFileChanges } from "./fileStore";
-import { gitLiveMode, holdGitStatusLive, renewGitStatusLive, type GitStatusChange } from "./gitStatusLive";
+import { gitLiveMode, holdGitStatusLive, renewGitStatusLive, repositoryPathKey, type GitStatusChange } from "./gitStatusLive";
 import { isCommandUnavailable } from "./hostCommands";
 import { tr } from "./i18n";
 import {
@@ -313,6 +313,8 @@ export const totalWorkingChanges = computed(() => {
 function clearGitState(): void {
   ++probeTicket;
   ++diffTicket;
+  pendingDiff.set(false);
+  readingDiff.set(false);
   diffLoading.set(false);
   gitBusy.set(false);
   gitCommitMessage.set("");
@@ -374,6 +376,7 @@ function saveDraft(): void {
 }
 
 function renewRepositoryWatches(): void {
+  lastDiffRevision = -1;
   stopRepoWatches?.();
   stopRepoWatches = undefined;
   repositorySnapshots.set({});
@@ -709,7 +712,7 @@ export async function refreshGitStatusQuietly(): Promise<boolean> {
 function applyPushedStatus(change: GitStatusChange): void {
   const ws = activeWorkspace();
   if (!ws || ws.id !== change.workspaceId || gitRepoState() !== "trusted") return;
-  if (change.repositoryPath !== repositoryRoot()) return;
+  if (repositoryPathKey(change.repositoryPath) !== repositoryPathKey(repositoryRoot())) return;
   if (change.deviceId && change.deviceId !== currentDeviceScopeKey()) return;
   if (workspaceScopeKey(ws) !== currentScopeKey) return;
   // The running action re-reads when it finishes; a pushed status in between
@@ -766,7 +769,54 @@ function scheduleCatalogRefresh(): void {
   }, 700);
 }
 
-let stopWorkspaceFileChanges: (() => void) | null = null;
+interface GitDiffInvalidation {
+  workspaceId: string;
+  repositoryPath: string;
+  revision: number;
+  /** null means the host has no narrower scope (metadata change, poll or event gap). */
+  paths: string[] | null;
+}
+
+const pendingDiff = signal(false);
+const readingDiff = signal(false);
+let lastDiffRevision = -1;
+
+function listenForDiffChanges(): () => void {
+  lastDiffRevision = -1;
+  const stop = listenEvent<GitDiffInvalidation>("git://diff-invalidated", (event, meta) => {
+    const device = toolFleetRoute()?.target;
+    if (device && meta.origin && device !== meta.origin) return;
+    const ws = activeWorkspace();
+    if (!ws || ws.id !== event?.workspaceId || workspaceScopeKey(ws) !== currentScopeKey) return;
+    if (typeof event.repositoryPath !== "string" || repositoryPathKey(event.repositoryPath) !== repositoryPathKey(repositoryRoot())) return;
+    if (gitRepoState() !== "trusted" || event.revision <= lastDiffRevision) return;
+    lastDiffRevision = event.revision;
+    const file = selectedGitFile();
+    if (!file || (event.paths !== null && (file.staged || !event.paths?.includes(file.path)))) return;
+    pendingDiff.set(true);
+  });
+  const reset = listenEvent("backend://events-dropped", (_, meta) => {
+    const device = toolFleetRoute()?.target;
+    if (device && meta.origin && device !== meta.origin) return;
+    lastDiffRevision = -1;
+    if (selectedGitFile()) pendingDiff.set(true);
+  });
+  return () => { stop(); reset(); };
+}
+
+// Coalesce invalidations during a slow read. Hidden detail panes defer the
+// read until revealed, and multiple views share the same selection and patch.
+export function watchSelectedDiff(visible: () => boolean): void {
+  effect(() => {
+    if (!pendingDiff() || !visible() || readingDiff() || gitBusy() || gitActionBusy()) return;
+    const ws = activeWorkspace();
+    const file = selectedGitFile();
+    if (!ws || !file || gitRepoState() !== "trusted" || workspaceScopeKey(ws) !== currentScopeKey) return;
+    untracked(() => void loadFileDiff(ws, file, true));
+  });
+}
+
+let stopLiveChanges: (() => void) | null = null;
 
 /**
  * The Git scene's lease on live status: the host publishes every change
@@ -776,13 +826,20 @@ let stopWorkspaceFileChanges: (() => void) | null = null;
  */
 export function holdGitStatusWatch(): () => void {
   liveRefreshHolders += 1;
-  if (liveRefreshHolders === 1 && !stopWorkspaceFileChanges) {
+  if (liveRefreshHolders === 1) {
+    const releaseLive = holdGitStatusLive(applyPushedStatus);
+    const stopDiffChanges = listenForDiffChanges();
     // A host that does not push status still re-reads on a disk change the
     // explorer watch reports.
-    stopWorkspaceFileChanges = subscribeWorkspaceFileChanges(structureChanged => {
+    const stopWorkspaceFileChanges = subscribeWorkspaceFileChanges(structureChanged => {
       if (structureChanged) scheduleCatalogRefresh();
       if (gitLiveMode() === "unsupported") scheduleQuietRefresh();
     });
+    stopLiveChanges = () => {
+      stopWorkspaceFileChanges();
+      stopDiffChanges();
+      releaseLive();
+    };
   }
   let lastState = lifecycle();
   let disposed = false;
@@ -794,20 +851,16 @@ export function holdGitStatusWatch(): () => void {
     }
     lastState = nextState;
   });
-  const releaseLive = holdGitStatusLive(applyPushedStatus);
   return () => {
     if (disposed) return;
     disposed = true;
-    releaseLive();
     liveRefreshHolders = Math.max(0, liveRefreshHolders - 1);
     if (liveRefreshHolders === 0) {
+      stopLiveChanges?.();
+      stopLiveChanges = null;
       stopRepoWatches?.();
       stopRepoWatches = undefined;
       repositorySnapshots.set({});
-      if (stopWorkspaceFileChanges) {
-        stopWorkspaceFileChanges();
-        stopWorkspaceFileChanges = null;
-      }
       if (catalogRefreshTimer !== null) {
         clearTimeout(catalogRefreshTimer);
         catalogRefreshTimer = null;
@@ -825,9 +878,11 @@ export function gitLiveNotice(): string {
   return gitLiveMode() === "unsupported" ? tr("git.live.hostOutdated") : "";
 }
 
-async function loadFileDiff(ws: WorkspaceRecord, target: SelectedGitFile): Promise<void> {
+async function loadFileDiff(ws: WorkspaceRecord, target: SelectedGitFile, quiet = false): Promise<void> {
   const ticket = ++diffTicket;
-  diffLoading.set(true);
+  pendingDiff.set(false);
+  readingDiff.set(true);
+  if (!quiet) diffLoading.set(true);
   selectedGitDiffNote.set("");
   try {
     const patch = await invokeCommand<string>("git_get_diff", {
@@ -854,7 +909,10 @@ async function loadFileDiff(ws: WorkspaceRecord, target: SelectedGitFile): Promi
       selectedGitDiffNote.set(error instanceof Error ? error.message : String(error));
     }
   } finally {
-    if (ticket === diffTicket) diffLoading.set(false);
+    if (ticket === diffTicket) {
+      diffLoading.set(false);
+      readingDiff.set(false);
+    }
   }
 }
 
