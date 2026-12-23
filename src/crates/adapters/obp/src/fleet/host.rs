@@ -405,8 +405,9 @@ fn route_of(peer: &MeshPeer) -> Option<FleetDeviceRoute> {
         kind,
         latency_ms: peer
             .latency_ms
-            .filter(|latency| latency.is_finite() && *latency >= 0.0)
-            .map(|latency| latency.round().min(u32::MAX as f64) as u32),
+            // 0 means "not measured yet"; a measured sub-millisecond LAN is 1.
+            .filter(|latency| latency.is_finite() && *latency > 0.0)
+            .map(|latency| latency.round().clamp(1.0, u32::MAX as f64) as u32),
         relay_via: peer.relay_via.clone(),
     })
 }

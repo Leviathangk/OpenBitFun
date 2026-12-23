@@ -326,6 +326,14 @@ jobs:
           cargo build --locked --release --target ${{ matrix.platform.target }} -p openbitfun-cli --bins
           bash scripts/ci/check-glibc-floor.sh 2.35 "target/${{ matrix.platform.target }}/release/openbitfun"
 
+      # The packaging and installer scripts pick it up from the release directory.
+      - name: Provision the remote desktop sidecar
+        shell: bash
+        run: |
+          node scripts/ci/install-remote-desktop.mjs \
+            --target "${{ matrix.platform.target }}" \
+            --dir "target/${{ matrix.platform.target }}/release"
+
       # Reuse the just-built release binary instead of letting install.sh invoke
       # a separate `cargo build -p openbitfun-cli` (different feature unification
       # and missing OPENBITFUN_RELEASE_PUBKEY).

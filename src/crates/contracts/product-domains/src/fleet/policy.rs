@@ -1589,6 +1589,7 @@ mod tests {
             "remote_desktop_set_unlock",
             "remote_desktop_unlock_status",
             "remote_desktop_local_setup",
+            "permission_guide",
         ] {
             for target in [None, Some("a"), Some("b"), Some("off")] {
                 let request = call(

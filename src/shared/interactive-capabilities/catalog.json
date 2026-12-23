@@ -4318,8 +4318,8 @@
           "id": "system-settings",
           "titleZh": "直达系统「隐私与安全性」对应设置面板",
           "titleEn": "Jump straight to the matching OS Privacy & Security settings pane",
-          "descriptionZh": "如果之前点过拒绝导致系统不再弹窗，点一下就能精准跳到系统设置的对应权限列表手动勾选。",
-          "descriptionEn": "If an OS prompt was previously dismissed, jump directly to the exact system privacy pane to flip the toggle on.",
+          "descriptionZh": "如果之前点过拒绝导致系统不再弹窗，点一下就能跳到系统设置的对应权限列表。在这台 Mac 上，旁边会显示步骤和可直接拖进列表的应用。",
+          "descriptionEn": "If an OS prompt was previously dismissed, jump directly to the matching system privacy pane. On this Mac, a window beside it shows the steps and the application to drag into the list.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
@@ -4327,7 +4327,8 @@
             "reasonEn": "\"Jump straight to the matching OS Privacy & Security settings pane\" opens your operating system’s external Settings app for manual toggling; the Agent opens the control settings entry so you can launch it."
           },
           "evidence": [
-            "command:computer_use_open_system_settings"
+            "command:computer_use_open_system_settings",
+            "command:permission_guide"
           ]
         },
         {
@@ -6629,8 +6630,8 @@
           "id": "remote-desktop",
           "titleZh": "同账号低延迟远程桌面",
           "titleEn": "Low-latency Remote Desktop over OpenBitFun Link",
-          "descriptionZh": "在桌面或手机端的设备菜单打开远程桌面，通过 OpenBitFun Link 连接同账号设备。支持仅查看、键鼠控制、剪贴板同步和文件传输，功能随两端能力提供。在被控端检查屏幕与输入权限，可随时关闭控制。自动解锁需在本机单独启用。",
-          "descriptionEn": "Open Remote Desktop from a device menu on desktop or mobile to reach another device on your account over OpenBitFun Link. View-only sessions, keyboard and mouse input, clipboard sync, and file transfers depend on the capabilities of both devices. Check screen and input access on the host. You can turn off access there at any time. Automatic unlocking requires a separate local opt-in.",
+          "descriptionZh": "在桌面或手机端的设备菜单打开远程桌面，通过 OpenBitFun Link 连接同账号设备。支持仅查看、键鼠控制、剪贴板同步和文件传输，功能随两端能力提供。被控端默认关闭：需在它的设备设置中开启「允许被远程桌面控制」，用电脑密码（Windows 为管理员授权）确认身份，密码不会保存；macOS 会接着引导授予所需的系统权限。被控端锁屏时，在画面中输入它的密码即可进入。可随时在被控端关闭。",
+          "descriptionEn": "Open Remote Desktop from a device menu on desktop or mobile to reach another device on your account over OpenBitFun Link. View-only sessions, keyboard and mouse input, clipboard sync, and file transfers depend on the capabilities of both devices. Hosts are off by default: turn on “Allow remote desktop control” in the device settings there and confirm with the computer’s password (administrator approval on Windows). The password is not saved. macOS then guides you through the system permissions it needs. If the host is locked, type its password in the picture. You can turn it off there at any time.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
@@ -6646,6 +6647,7 @@
             "command:remote_desktop_local_viewer_open",
             "command:remote_desktop_local_viewer_close",
             "command:remote_desktop_local_setup",
+            "command:permission_guide",
             "command:remote_desktop_unlock_status",
             "command:remote_desktop_set_unlock"
           ]
@@ -14800,6 +14802,9 @@
       "capabilityId": "setting.application.pet"
     },
     "remote_desktop": {
+      "capabilityId": "feature.remote-connect"
+    },
+    "permission_guide": {
       "capabilityId": "feature.remote-connect"
     }
   }

@@ -453,7 +453,11 @@ assert_plugin_host_resources "$PLUGIN_HOST_DIST"
 echo ""
 echo "[2/4] Installing binaries..."
 MEDIA_STAGER=""
-if [ "${OPENBITFUN_CLI_REMOTE_DESKTOP:-0}" = "1" ] && { [ -f "${RELEASE_DIR}/openbitfun-rustdesk" ] || [ -f "${RELEASE_DIR}/rustdesk/openbitfun-rustdesk" ]; }; then
+if [ "${OPENBITFUN_CLI_REMOTE_DESKTOP:-0}" = "1" ]; then
+  # The pinned release, or OPENBITFUN_RUSTDESK_BIN. A complete copy is reused.
+  if [ ! -f "${RELEASE_DIR}/openbitfun-rustdesk" ]; then
+    node "$REPO_ROOT/scripts/ci/install-remote-desktop.mjs" --dir "$RELEASE_DIR" ${CARGO_BUILD_TARGET:+--target "$CARGO_BUILD_TARGET"}
+  fi
   MEDIA_STAGER="$REPO_ROOT/scripts/cli/stage-remote-desktop.mjs"
 fi
 install_bundle "$BUILT_BIN" "$PLUGIN_HOST_DIST" "$BIN_DIR" "$MEDIA_STAGER"

@@ -63,10 +63,10 @@ const CATALOG: Record<string, Record<string, unknown>> = {
   },
 };
 
-async function openFleet(fleetModels?: Record<string, Record<string, unknown>>, options?: BackendOptions) {
+async function openFleet(fleetModels?: Record<string, Record<string, unknown>>, options?: BackendOptions, viewer = "desktop") {
   const backend = createBackend(options);
   const host = fleetObpHost(backend, { fleet: ENTRY, navigator: navigator(), ...(fleetModels ? { fleetModels } : {}) });
-  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers, params: { viewer } } });
   await app.waitFor("nav-library");
   return { app, host, backend };
 }
@@ -137,9 +137,19 @@ test("a session on another device reads the catalog relative to that device", as
   await openSession(app, "Build release");
   await app.waitFor("composer");
   await app.press("bot-capsule-trigger");
-  await app.waitFor("text:linux-box · This device");
+  await app.waitFor("id:model-device-dev-b >> text:linux-box");
+  // "This device" is the machine in front of the user, not the session's owner.
+  expect(app.shows("text:linux-box · This device")).toBe(false);
+  expect(app.shows("text:MacBook · This device")).toBe(true);
   expect(fleetModelsRequests(host).some(request => request.deviceId === "dev-b")).toBe(true);
-  expect(app.shows("id:model-device-dev-a >> text:MacBook")).toBe(true);
+});
+
+test("a browser names every device in the model picker and calls none of them this device", async () => {
+  const { app } = await openFleet(CATALOG, undefined, "browser");
+  await openSession(app, "Fix flaky test");
+  await app.press("bot-capsule-trigger");
+  await app.waitFor("id:model-device-dev-a >> text:MacBook");
+  expect(app.shows("text:MacBook · This device")).toBe(false);
 });
 
 test("the reasoning settings in a remote session model menu update the session's owner", async () => {

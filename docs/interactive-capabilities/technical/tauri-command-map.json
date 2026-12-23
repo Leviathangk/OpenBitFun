@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "d1e855d87f0a7f5e2837fd13a5c092a2489fe81f42a5aa7ef129ed3c2d59b422",
-  "commandCount": 752,
+  "catalogDigest": "d979c12ace09a107d485f682c9b750e4d7db901321c050317eb30dd74a190023",
+  "commandCount": 753,
   "coverage": {
-    "commandCount": 752,
-    "documentedCommandCount": 657,
+    "commandCount": 753,
+    "documentedCommandCount": 658,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -7465,6 +7465,24 @@
       "sourceFile": "src/apps/desktop/src/api/clipboard_file_api.rs",
       "signature": "fn paste_files( app_handle: HostHandle, request: PasteFilesRequest, ) -> Result<PasteFilesResponse, String>",
       "remoteWorkspacePolicy": "RemoteRouted"
+    },
+    {
+      "id": "permission_guide",
+      "moduleId": "permission_guide",
+      "capabilityId": null,
+      "capabilityIds": [
+        "feature.computer-use",
+        "feature.remote-connect"
+      ],
+      "documentedItemIds": [
+        "feature.computer-use:system-settings",
+        "feature.remote-connect:remote-desktop"
+      ],
+      "visibility": "documented",
+      "rustPath": "api::permission_guide_api::permission_guide",
+      "sourceFile": "src/apps/desktop/src/api/permission_guide_api.rs",
+      "signature": "fn permission_guide( request: PermissionGuideRequest, ) -> Result<PermissionGuideStatus, String>",
+      "remoteWorkspacePolicy": "LocalOnly"
     },
     {
       "id": "plan_external_hook_import_command",

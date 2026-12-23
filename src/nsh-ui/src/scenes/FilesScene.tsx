@@ -41,7 +41,7 @@ import {
 import { basename, extensionOf, formatBytes, formatCount, formatPlural } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { codeSnippetLabel, codeSnippetPromptToken, createCodeSnippetContext } from "../codeSnippetReference";
-import { isDesktopLocalShell, isRemotePeerContext } from "../shared/deviceScope";
+import { isDesktopLocalShell, isRemotePeerContext, unnamedHostLabel } from "../shared/deviceScope";
 import {
   basenameOfPath,
   dirnameOfPath,
@@ -4087,7 +4087,7 @@ export function FilesScene(props: { compact?: boolean } = {}) {
   let lastStackedPath: string | null = null;
   const scopeDevice = () => fleetDeviceById(deviceContext());
   const deviceOffline = () => deviceException(scopeDevice()?.state) === "offline";
-  const deviceLabel = () => scopeDevice()?.name || tr("device.thisDevice");
+  const deviceLabel = () => scopeDevice()?.name || unnamedHostLabel();
 
   effect(() => {
     deviceContext();

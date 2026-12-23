@@ -119,6 +119,7 @@ import {
 } from "../gitWorkbenchStore";
 import { currentRepository, gitCatalog, groupedChanges, repositoryRoot, repositorySnapshots, type GitRepositoryEntry } from "../gitRepositories";
 import { fleetDeviceById } from "../fleetStore";
+import { unnamedHostLabel } from "../shared/deviceScope";
 import { toolDeviceId as deviceContext, toolWorkspace as activeWorkspace } from "../auxScope";
 import { navigateScene, openInAuxPane } from "../state";
 import {
@@ -2892,7 +2893,7 @@ export function GitScene(props: GitSceneProps = {}) {
   const narrow = () => sceneWidth.stacked();
   const scopeDevice = () => fleetDeviceById(deviceContext());
   const deviceOffline = () => deviceException(scopeDevice()?.state) === "offline";
-  const deviceLabel = () => scopeDevice()?.name || tr("device.thisDevice");
+  const deviceLabel = () => scopeDevice()?.name || unnamedHostLabel();
 
   effect(() => {
     deviceContext();

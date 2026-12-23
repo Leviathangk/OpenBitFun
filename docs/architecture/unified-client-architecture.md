@@ -132,7 +132,7 @@ overrides the preferred loopback port (47610, ephemeral when taken).
   `remote_desktop_unlock_status` and `remote_desktop_set_unlock`
   directly to the native process. Local tools with the owner token may use a direct loopback socket.
   A LAN owner session, a request carrying proxy headers, or a missing peer address cannot prompt for
-  OS permissions or configure auto-unlock. Peer capability probes are always passive.
+  OS permissions or switch remote desktop access. Peer capability probes are always passive.
   The server checks the TCP peer independently of HTTP headers. The fleet refuses these commands before routing.
 - **Backpressure.** A client that sends `ack: true` gets a byte window (default 1 MiB, clamped 64 KiB–16 MiB),
   checked per event; a stalled client whose unread backlog passes 8 MiB is skipped to the newest event with
@@ -224,7 +224,13 @@ binaries as a sidecar; wave 7 replaced them.
 The desktop and phone apps target a **device**, independently of the selected workspace, the fleet
 entry and the foreground session. Desktop and CLI hosts use the same
 [remote desktop service](../../src/crates/services/remote-desktop/AGENTS.md). The host needs the
-signed-in user's graphical desktop and a local grant to allow remote control. A headless process,
+signed-in user's graphical desktop, the local grant to allow remote control, and **Allow remote
+desktop control**. That second switch is off by default, is turned on only on the host with the
+password of its OS account (an administrator's approval on Windows), and is the single permission for
+desktop sessions: viewing, input, the lock screen and, on Windows, the LocalSystem host. The password
+is checked once and never stored. A locked host shows its lock screen and the controller types the
+password there. A view-only session, a Wayland session and a disconnected Windows session cannot
+start while the host is locked, and the error says so. A headless process,
 SSH host, bot, browser gateway or detached job cannot substitute its own screen or receive automatic
 permission. The browser gateway carries OBP but has no native viewer tunnel.
 
@@ -234,10 +240,14 @@ permission. The browser gateway carries OBP but has no native viewer tunnel.
    can still negotiate the existing Sunshine / Moonlight-Web path for interactive use. A view-only
    request requires the new transport. It cannot unlock, send input, synchronize the clipboard or
    access transfers. Changing access creates a fresh session.
-2. The desktop or CLI host starts a session-scoped `openbitfun-rd-stream` helper as the interactive
-   user. The system unlock service is separate. Secrets for automatic unlock stay on the controlled
-   device. The helper receives its startup configuration through stdin and serves the
-   [adapted Glass viewer](../../third_party/glass/OPENBITFUN-PATCH.md) on loopback.
+2. The desktop or CLI host starts a session-scoped `openbitfun-rustdesk --host` sidecar and
+   configures it through stdin. On macOS and Linux it runs as the interactive user. On Windows a
+   user process cannot send input to administrator windows or show UAC prompts and the lock screen,
+   so the installed `OpenBitFunRemoteDesktopService` starts its own protected copy as LocalSystem in
+   the caller's session. An administrator approves each OS account once. The service never accepts a
+   program or path from a client, and ends the host when the client disconnects. Files, clipboard and
+   terminals are handled by a companion process with the signed-in user's token. There is no
+   user-level fallback. macOS and Linux install no privileged helper.
 3. A native controller opens a loopback tunnel to the selected Link service port. Link supplies
    account membership, path selection, direct connection and relay. Local HTTP carries the viewer
    assets and a WebSocket carries video, audio, presentation feedback and input. The session token
@@ -255,8 +265,8 @@ permission. The browser gateway carries OBP but has no native viewer tunnel.
 5. A missing round trip expires input before the host closes a stalled connection. The controller
    releases its held keys, buttons and in-progress paste. A reconnect requires authentication and
    a new picture. A fresh clipboard baseline excludes selections made before attachment. Separate,
-   bounded transfers use explicit selection, progress and receipts. Locking the desktop again,
-   switching user or revoking the grant ends the session and its access to local data.
+   bounded transfers use explicit selection, progress and receipts. Turning off either switch on
+   the host, also from another OpenBitFun process, ends the session and its access to local data.
 6. Session retirement closes incoming media and outgoing viewer bridges before account replacement.
    A pending desktop transfer, paste or viewer open belongs to its original account. A response from
    an earlier account cannot activate a new viewer. Explicit sign-out and rejected credentials end

@@ -34,14 +34,27 @@ fn legacy_rustdesk_client_relpath() -> &'static str {
     }
 }
 
-/// Files retained as one unit by the CLI archive installer and self-updater.
+/// The sidecar and the notices that accompany every copy of it.
 #[cfg(feature = "host")]
-pub fn stream_package_files() -> Vec<PathBuf> {
+pub(crate) fn sidecar_files() -> Vec<PathBuf> {
     vec![
         PathBuf::from(rustdesk_binary_name()),
         PathBuf::from("LICENCE"),
         PathBuf::from("NOTICES.txt"),
     ]
+}
+
+/// Files retained as one unit by the CLI archive installer and self-updater.
+/// Windows hosts through the service, so the CLI ships its installer as well.
+#[cfg(feature = "host")]
+pub fn stream_package_files() -> Vec<PathBuf> {
+    let mut files = sidecar_files();
+    if cfg!(windows) {
+        files.push(PathBuf::from(
+            crate::system_service::SERVICE_BINARY_BASENAME,
+        ));
+    }
+    files
 }
 
 /// Inspect entries below a trusted installation root. A packaged sidecar or
@@ -66,7 +79,7 @@ pub fn stream_package_entry(path: &Path) -> std::io::Result<std::fs::Metadata> {
     Ok(entry)
 }
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", any(windows, test)))]
 fn media_entry(path: &Path, development: bool) -> Option<std::fs::Metadata> {
     if development {
         std::fs::metadata(path).ok()
@@ -75,7 +88,7 @@ fn media_entry(path: &Path, development: bool) -> Option<std::fs::Metadata> {
     }
 }
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", any(windows, test)))]
 pub(crate) fn packaged_executable(path: &Path, development: bool) -> bool {
     media_entry(path, development).is_some_and(|entry| {
         #[cfg(unix)]
@@ -162,7 +175,6 @@ fn as_resolved(path: PathBuf, development: bool) -> Option<ResolvedBinary> {
 /// 4. In debug builds only, local sibling fork checkout `../rustdesk/target/{release,debug}/`
 pub fn find_rustdesk_binary() -> Option<ResolvedBinary> {
     let name = rustdesk_binary_name();
-    let dev = cfg!(debug_assertions);
 
     // 1. Explicit override (e.g. local dev or integration test).
     if let Ok(override_path) = std::env::var("OPENBITFUN_RUSTDESK_BIN") {
@@ -175,35 +187,8 @@ pub fn find_rustdesk_binary() -> Option<ResolvedBinary> {
     }
 
     // 2. Packaged siblings (CLI unit & Desktop app bundle).
-    if let Some(exe) = package_entrypoint() {
-        if let Some(dir) = exe.parent() {
-            let cli_unit = dir.join(RUSTDESK_UNIT_DIR).join(&name);
-            if let Some(found) = as_resolved(cli_unit, dev) {
-                return Some(found);
-            }
-            for cand in [
-                dir.join("remote-desktop").join("rustdesk").join(&name),
-                dir.join(&name),
-            ] {
-                if let Some(found) = as_resolved(cand, dev) {
-                    return Some(found);
-                }
-            }
-            if let Some(parent) = dir.parent() {
-                for cand in [
-                    parent.join("Helpers").join(&name),
-                    parent
-                        .join("Resources")
-                        .join("remote-desktop")
-                        .join("rustdesk")
-                        .join(&name),
-                ] {
-                    if let Some(found) = as_resolved(cand, dev) {
-                        return Some(found);
-                    }
-                }
-            }
-        }
+    if let Some(found) = packaged_sibling(&name) {
+        return Some(found);
     }
 
     // 3. Provisioned user cache (`pnpm run remote-desktop:install`).
@@ -237,6 +222,52 @@ pub fn find_rustdesk_binary() -> Option<ResolvedBinary> {
         }
     }
 
+    None
+}
+
+/// The sidecar shipped with this application. Windows copies it to a protected
+/// directory and runs it there as LocalSystem, so an environment override or a
+/// user's download cache is never a source outside debug builds.
+#[cfg(all(windows, feature = "host"))]
+pub(crate) fn packaged_rustdesk_binary() -> Option<ResolvedBinary> {
+    let found = packaged_sibling(&rustdesk_binary_name());
+    #[cfg(debug_assertions)]
+    let found = found.or_else(find_rustdesk_binary);
+    found
+}
+
+fn packaged_sibling(name: &str) -> Option<ResolvedBinary> {
+    let dev = cfg!(debug_assertions);
+    if let Some(exe) = package_entrypoint() {
+        if let Some(dir) = exe.parent() {
+            let cli_unit = dir.join(RUSTDESK_UNIT_DIR).join(name);
+            if let Some(found) = as_resolved(cli_unit, dev) {
+                return Some(found);
+            }
+            for cand in [
+                dir.join("remote-desktop").join("rustdesk").join(name),
+                dir.join(name),
+            ] {
+                if let Some(found) = as_resolved(cand, dev) {
+                    return Some(found);
+                }
+            }
+            if let Some(parent) = dir.parent() {
+                for cand in [
+                    parent.join("Helpers").join(name),
+                    parent
+                        .join("Resources")
+                        .join("remote-desktop")
+                        .join("rustdesk")
+                        .join(name),
+                ] {
+                    if let Some(found) = as_resolved(cand, dev) {
+                        return Some(found);
+                    }
+                }
+            }
+        }
+    }
     None
 }
 
@@ -378,12 +409,17 @@ mod tests {
 
     #[cfg(feature = "host")]
     #[test]
-    fn packaged_files_include_binary_and_agpl_notices() {
-        let files = stream_package_files();
-        assert_eq!(files.len(), 3);
-        assert_eq!(files[0], PathBuf::from(rustdesk_binary_name()));
-        assert_eq!(files[1], PathBuf::from("LICENCE"));
-        assert_eq!(files[2], PathBuf::from("NOTICES.txt"));
+    fn packaged_files_include_binary_notices_and_the_windows_service() {
+        let mut expected = vec![
+            rustdesk_binary_name(),
+            "LICENCE".into(),
+            "NOTICES.txt".into(),
+        ];
+        if cfg!(windows) {
+            expected.push("openbitfun-rd-service.exe".into());
+        }
+        let expected: Vec<_> = expected.into_iter().map(PathBuf::from).collect();
+        assert_eq!(stream_package_files(), expected);
     }
 
     #[cfg(all(unix, feature = "host"))]

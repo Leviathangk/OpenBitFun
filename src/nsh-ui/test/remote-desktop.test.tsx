@@ -5,7 +5,7 @@ import { describe, expect, open, test } from "nsh/test";
 import { sendKeyboardChord } from "../src/ui/RemoteDesktopKeyboard";
 import { layout } from "../src/theme";
 import type { BackendConnection } from "../src/backendConnection";
-import { backendConnection, installBackendConnection, invokeLocalDesktopSetup } from "../src/bridge";
+import { backendConnection, checkLocalDesktopSetup, installBackendConnection, invokePermissionGuide } from "../src/bridge";
 import { installControllerPort, type ControllerPort } from "../src/controller/controllerPort";
 import { deviceMenuItems } from "../src/deviceActions";
 import { tr } from "../src/i18n";
@@ -656,7 +656,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     }
   });
 
-  test("manages local-only device unlock status, password save/wipe, and unlock error localization", async () => {
+  test("manages local-only device unlock status, password check, and unlock error localization", async () => {
     let enabled = false;
     const fakeConn: BackendConnection = {
       kind: "native",
@@ -670,7 +670,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
         if (command === "remote_desktop_unlock_status") {
           return {
             enabled,
-            hasPassword: enabled,
+            hasPassword: false,
             supported: true,
             helperReady: true,
             setupReason: null,
@@ -684,7 +684,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
           enabled = Boolean(req.enabled && req.password);
           return {
             enabled,
-            hasPassword: enabled,
+            hasPassword: false,
             supported: true,
             helperReady: true,
             setupReason: null,
@@ -707,7 +707,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
 
     const saved = await saveRemoteDesktopUnlock({ enabled: true, password: "local-secret-password" });
     expect(saved.enabled).toBe(true);
-    expect(saved.hasPassword).toBe(true);
+    expect(saved.hasPassword).toBe(false);
 
     const cleared = await saveRemoteDesktopUnlock({ enabled: false });
     expect(cleared.enabled).toBe(false);
@@ -732,6 +732,11 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     ]) {
       expect(formatRemoteDesktopError(new Error(code))).not.toContain(code);
     }
+    // Hosts append the older code for controllers that only know that one.
+    const messages = ["", "remote_desktop_access_disabled: ", "remote_desktop_locked_view_only: ", "remote_desktop_lock_screen_unreachable: "]
+      .map(prefix => formatRemoteDesktopError(new Error(prefix + "unlock_disabled")));
+    expect(new Set(messages).size).toBe(4);
+    expect(messages.join()).not.toContain("_");
     const installErr = formatRemoteDesktopError(
       new Error("unlock_windows_install_failed: StartServiceW failed (code 5)"),
     );
@@ -774,7 +779,9 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     for (const kind of ["websocket", "mesh"] as const) {
       const remote = { ...local, kind };
       installBackendConnection(remote);
-      expect(await invokeLocalDesktopSetup(remote, "request_input").catch(e => e.message)).toBe("permission_request_unsupported");
+      expect(await checkLocalDesktopSetup(remote).catch(e => e.message)).toBe("permission_request_unsupported");
+      expect(await invokePermissionGuide(remote, { scope: "remote_desktop", openSettings: true }).catch(e => e.message))
+        .toBe("permission_guide_unsupported");
       await loadRemoteDesktopUnlockStatus();
       expect(remoteDesktopUnlockStatus()).toBeNull();
       expect(await saveError()).toBe("unlock_unsupported_platform");
@@ -782,7 +789,7 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     installBackendConnection(local);
     installControllerPort(mobileTestPort());
     try {
-      expect(await invokeLocalDesktopSetup(local, "request_screen").catch(e => e.message)).toBe("permission_request_unsupported");
+      expect(await checkLocalDesktopSetup(local).catch(e => e.message)).toBe("permission_request_unsupported");
       await loadRemoteDesktopUnlockStatus();
       expect(await saveError()).toBe("unlock_unsupported_platform");
       expect(calls).toBe(3);
@@ -1144,59 +1151,81 @@ describe("Remote Desktop UI integration (RustDesk)", () => {
     expect(app.layout("remote-desktop-webview")!.height).toBe(initial.height);
   });
 
-  test("checks access passively and requests screen and input permission only on separate clicks", async () => {
-    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", {
-      width: 960, height: 760, platform: "macos",
-    });
-    await app.waitFor("id:remote-setup-recording");
-    expect(app.layout("id:remote-setup-input")).toBeNull();
-    await app.press("id:remote-setup-check");
-    await app.waitFor("id:remote-setup-recording");
-    await app.press("id:remote-setup-recording");
-    await app.waitFor("id:remote-setup-input");
-    expect(app.layout("id:remote-setup-recording")).toBeNull();
-    await app.press("id:remote-setup-input");
-    await app.waitFor("text:Screen capture and input checks passed.");
-    expect(app.layout("id:remote-setup-input")).toBeNull();
-    expect(app.layout("remote-unlock-password-modal")).toBeNull();
-  });
-
-  test("places Allow unlocking this device directly under Allow control and prompts for local-only password on enable", async () => {
-    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", {
-      width: 960,
-      height: 760,
-      platform: "macos",
-    });
+  test("turns remote desktop on with the password once, then walks through the missing permissions", async () => {
+    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", { width: 960, height: 900, platform: "macos" });
     await app.waitFor("remote-control-allowed");
     await app.waitFor("remote-unlock-allowed");
-
-    const allowControlBox = app.layout("text:Allow other devices to control this device");
-    const allowUnlockBox = app.layout("text:Allow unlocking this device");
-    expect(allowControlBox).not.toBeNull();
-    expect(allowUnlockBox).not.toBeNull();
-    expect(allowUnlockBox!.y).toBeGreaterThan(allowControlBox!.y);
-    expect(Math.abs(allowUnlockBox!.x - allowControlBox!.x)).toBeLessThanOrEqual(1);
+    const allowControl = app.layout("text:Allow other devices to control this device")!;
+    const allowDesktop = app.layout("text:Allow remote desktop control")!;
+    expect(allowDesktop.y).toBeGreaterThan(allowControl.y);
+    expect(Math.abs(allowDesktop.x - allowControl.x)).toBeLessThanOrEqual(1);
+    // Permissions matter only once this device may be controlled.
+    expect(app.layout("id:remote-permissions-grant")).toBeNull();
 
     await app.press("remote-unlock-allowed");
     await app.waitFor("remote-unlock-password-modal");
-    await app.waitFor("text:Stored encrypted on this device only — never uploaded or synced to other devices.");
-
-    await app.type("remote-unlock-password-input", "my-mac-password");
+    await app.waitFor("text:The password only confirms that it is you. It is not saved or uploaded.");
+    await app.type("remote-unlock-password-input", "wrong");
     await app.press("remote-unlock-submit");
-    await app.waitFor("id:remote-unlock-change-password");
+    await app.waitFor("text:" + tr("remoteDesktop.error.unlockInvalidPassword"));
+    expect(app.layout("id:permission-guide")).toBeNull();
+    await app.type("remote-unlock-password-input", "my-password");
+    await app.press("remote-unlock-submit");
 
-    await app.waitFor("id:remote-unlock-refresh");
-    expect(app.layout("id:remote-unlock-install-service")).toBeNull();
-    await app.press("id:remote-unlock-refresh");
-    await app.waitFor("text:Unable to check automatic unlock on this device. Refresh to try again.");
-    expect(app.layout("remote-unlock-allowed")).toBeNull();
+    await app.waitFor("id:permission-guide");
     expect(app.layout("remote-unlock-password-modal")).toBeNull();
-    await app.press("id:remote-unlock-refresh");
-    await app.waitFor("id:remote-unlock-change-password");
-    expect(app.layout("id:remote-unlock-refresh")).toBeNull();
+    await app.waitFor("text:System Settings is open at Accessibility");
+    await app.waitFor("text:System permissions are missing: Accessibility, Screen recording. Your other devices need them to control this one.");
+    await app.press("id:permission-guide-drag");
+    // The next list opens as soon as the first permission is there.
+    await app.waitFor("text:System Settings is open at Screen recording");
+    await app.waitFor("text:System permissions are missing: Screen recording. Your other devices need them to control this one.");
+    await app.press("id:permission-guide-drag");
+    await app.waitFor("text:Remote desktop control is on.");
+    await app.waitUntil(() => app.layout("id:permission-guide") === null);
+    expect(app.layout("id:remote-permissions-grant")).toBeNull();
+  });
 
+  test("offers the missing permissions again after the guide was closed, and closes it with the switch", async () => {
+    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", { width: 960, height: 900, platform: "macos" });
+    await app.waitFor("remote-unlock-allowed");
     await app.press("remote-unlock-allowed");
-    await app.waitUntil(() => app.layout("id:remote-unlock-change-password") === null);
+    await app.waitFor("remote-unlock-password-modal");
+    await app.type("remote-unlock-password-input", "my-password");
+    await app.press("remote-unlock-submit");
+    await app.waitFor("id:permission-guide");
+    await app.press("permission-guide-close");
+    await app.waitUntil(() => app.layout("id:permission-guide") === null);
+    await app.press("id:remote-permissions-grant");
+    await app.waitFor("id:permission-guide");
+    await app.press("remote-unlock-allowed");
+    await app.waitUntil(() => app.layout("id:permission-guide") === null);
+    expect(app.layout("id:remote-permissions-grant")).toBeNull();
+  });
+
+  test("says that Linux asks at each connection and retries an unreadable status", async () => {
+    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", { width: 960, height: 760, platform: "linux" });
+    await app.waitFor("text:Unable to check remote desktop control on this device. Refresh to try again.");
+    expect(app.layout("remote-unlock-allowed")).toBeNull();
+    await app.press("id:remote-unlock-refresh");
+    await app.waitFor("remote-unlock-allowed");
+    await app.waitFor("text:" + tr("devices.screenAccessPortal"));
+    expect(app.layout("id:remote-unlock-install-service")).toBeNull();
+    expect(app.layout("id:remote-permissions-grant")).toBeNull();
+  });
+
+  test("sets up and updates the Windows service and never asks for a password", async () => {
+    const app = await open("./fixtures/remoteUnlockSettingsApp.tsx", { width: 960, height: 760, platform: "windows" });
+    await app.waitFor("text:Set up service");
+    await app.press("id:remote-unlock-install-service");
+    await app.waitFor("text:Update service");
+    await app.press("id:remote-unlock-install-service");
+    await app.waitUntil(() => app.layout("id:remote-unlock-install-service") === null);
+    await app.press("remote-unlock-allowed");
+    await app.waitFor("text:Remote desktop control is off.");
+    await app.press("remote-unlock-allowed");
+    await app.waitFor("text:Remote desktop control is on.");
+    expect(app.layout("remote-unlock-password-modal")).toBeNull();
   });
 
   test("awaits prior close teardown before reopening so host Link ports never collide", async () => {

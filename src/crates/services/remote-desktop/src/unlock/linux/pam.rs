@@ -56,7 +56,9 @@ unsafe extern "C" fn respond(
     if data.is_null() || replies.is_null() {
         return PAM_CONV_ERR;
     }
+    // SAFETY: not null, and the caller keeps this Prompt alive and unshared.
     let context = unsafe { &mut *data.cast::<Prompt>() };
+    // SAFETY: not null, and PAM provides a writable output slot.
     unsafe { *replies = ptr::null_mut() };
     if messages.is_null() || !(1..=32).contains(&count) || context.rejected {
         context.rejected = true;
@@ -64,11 +66,13 @@ unsafe extern "C" fn respond(
     }
     let mut index = None;
     for n in 0..count as usize {
+        // SAFETY: PAM passes `count` message pointers.
         let message = unsafe { *messages.add(n) };
         if message.is_null() {
             context.rejected = true;
             return PAM_CONV_ERR;
         }
+        // SAFETY: not null, and PAM keeps the message alive for this call.
         match unsafe { (*message).style } {
             PAM_PROMPT_ECHO_OFF if !context.answered && index.is_none() => index = Some(n),
             PAM_ERROR_MSG | PAM_TEXT_INFO => {}
@@ -78,21 +82,26 @@ unsafe extern "C" fn respond(
             }
         }
     }
+    // SAFETY: plain allocation. All zero bytes are a valid Reply.
     let out = unsafe { libc::calloc(count as usize, std::mem::size_of::<Reply>()).cast::<Reply>() };
     if out.is_null() {
         context.rejected = true;
         return PAM_CONV_ERR;
     }
     if let Some(n) = index {
+        // SAFETY: the secret ends with its only NUL byte.
         let text = unsafe { libc::strdup(context.secret.as_ptr().cast()) };
         if text.is_null() {
+            // SAFETY: allocated above and not handed to PAM.
             unsafe { libc::free(out.cast()) };
             context.rejected = true;
             return PAM_CONV_ERR;
         }
+        // SAFETY: `n` is below `count`, the length of this allocation.
         unsafe { (*out.add(n)).text = text };
         context.answered = true;
     }
+    // SAFETY: checked above. PAM takes ownership of the responses.
     unsafe { *replies = out };
     PAM_SUCCESS
 }
@@ -112,6 +121,7 @@ fn library() -> Result<Library, String> {
     unsafe { Library::new("libpam.so.0") }.map_err(|_| UNAVAILABLE.into())
 }
 
+#[cfg(test)]
 pub(super) fn available() -> bool {
     library().is_ok()
 }
@@ -212,9 +222,11 @@ mod tests {
             let mut replies = ptr::null_mut();
             let data = ptr::from_mut(&mut p).cast();
             let result =
+                // SAFETY: every pointer refers to a local that outlives the call.
                 unsafe { respond(pointers.len() as i32, pointers.as_ptr(), &mut replies, data) };
             if styles == [3, 4, 1] {
                 assert_eq!(result, PAM_SUCCESS);
+                // SAFETY: the call succeeded, so there are three responses to read and free.
                 unsafe {
                     assert!((*replies).text.is_null());
                     let secret = (*replies.add(2)).text;
@@ -223,6 +235,7 @@ mod tests {
                     libc::free(replies.cast());
                 }
                 assert_eq!(
+                    // SAFETY: as above.
                     unsafe { respond(3, pointers.as_ptr(), &mut replies, data) },
                     PAM_CONV_ERR
                 );

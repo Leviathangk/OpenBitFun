@@ -234,15 +234,6 @@ mod tests {
     use crate::self_update::ReleaseAsset;
 
     #[test]
-    fn sidecar_unit_inventory_contains_binary_and_agpl_notices() {
-        let files = stream_package_files();
-        assert_eq!(files.len(), 3);
-        assert_eq!(files[0], std::path::PathBuf::from(rustdesk_binary_name()));
-        assert_eq!(files[1], std::path::PathBuf::from("LICENCE"));
-        assert_eq!(files[2], std::path::PathBuf::from("NOTICES.txt"));
-    }
-
-    #[test]
     fn media_descriptors_are_optional_and_platform_scoped() {
         let legacy = r#"{"filename":"a.tar.gz","url":"a","sha256Url":"checksum","sigUrl":"sig"}"#;
         assert!(serde_json::from_str::<ReleaseAsset>(legacy)

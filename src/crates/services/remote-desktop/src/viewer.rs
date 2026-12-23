@@ -379,6 +379,7 @@ impl RemoteDesktopViewerManager {
 ///    rendezvous-assigned numeric ID (avoiding `Offline` login rejection).
 /// 3. RustDesk's `PeerConfig` (which safely base64-encodes `:` in filenames on all OSes)
 ///    persists per-device quality, FPS, codec, and view-style preferences across sessions.
+///
 /// No DNS resolution occurs because `OPENBITFUN_RUSTDESK_KCP_ADDR` bypasses name lookup.
 fn stable_peer_key(target_device_id: &str) -> String {
     let mut label: String = target_device_id

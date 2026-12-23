@@ -203,7 +203,15 @@ jobs:
         shell: pwsh
         env:
           RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --target ${{ matrix.platform.target }} -p openbitfun-cli
+        run: cargo build --release --target ${{ matrix.platform.target }} -p openbitfun-cli --bin openbitfun -p openbitfun-remote-desktop --bin openbitfun-rd-service
+
+      # The packaging and installer scripts pick it up from the release directory.
+      - name: Provision the remote desktop sidecar
+        shell: bash
+        run: |
+          node scripts/ci/install-remote-desktop.mjs \
+            --target "${{ matrix.platform.target }}" \
+            --dir "target/${{ matrix.platform.target }}/release"
 
       - name: Test installer (Unix)
         if: runner.os != 'Windows'

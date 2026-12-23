@@ -309,22 +309,31 @@ export async function invokeIncomingDesktop<T>(
   return await invokeOn(connection, command, request ? { request } : {}, !request, command) as T;
 }
 
-export type DesktopSetupAction = "check" | "request_screen" | "request_input";
 export type DesktopSetupStatus = "ready" | "needs_screen" | "needs_input" | "portal_consent";
 
-/** A remote capability probe must never become a local permission request. */
-export async function invokeLocalDesktopSetup(
-  connection: BackendConnection, action: DesktopSetupAction,
-): Promise<DesktopSetupStatus> {
+/** Whether this device could be shown and controlled now. Never prompts. */
+export async function checkLocalDesktopSetup(connection: BackendConnection): Promise<DesktopSetupStatus> {
   if (!localDesktopSettingsAvailable() || connection !== activeConnection()) {
     throw new Error("permission_request_unsupported");
   }
   const command = "remote_desktop_local_setup";
-  const result = await invokeOn(connection, command, { request: { action } }, action === "check", command);
+  const result = await invokeOn(connection, command, { request: { action: "check" } }, true, command);
   switch (result) {
     case "ready": case "needs_screen": case "needs_input": case "portal_consent": return result;
     default: throw new Error("stream_probe_failed");
   }
+}
+
+/** The guide reads and opens System Settings of the Mac in front of the user. */
+export async function invokePermissionGuide<T>(
+  connection: BackendConnection,
+  request: { scope: string; openSettings: boolean },
+): Promise<T> {
+  if (!localDesktopSettingsAvailable() || connection !== activeConnection()) {
+    throw new Error("permission_guide_unsupported");
+  }
+  const command = "permission_guide";
+  return await invokeOn(connection, command, { request }, !request.openSettings, command) as T;
 }
 
 /** A device password must never wait for fleet routing or follow a new

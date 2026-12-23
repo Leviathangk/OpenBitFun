@@ -36,8 +36,8 @@ Let agents connect to your everyday Chrome or Edge browser (reusing signed-in we
   - Why & how: Trigger the native OS consent prompt directly so you can authorize OpenBitFun without hunting through menus.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 直达系统「隐私与安全性」对应设置面板
   - Jump straight to the matching OS Privacy & Security settings pane
-  - 说明：如果之前点过拒绝导致系统不再弹窗，点一下就能精准跳到系统设置的对应权限列表手动勾选。
-  - Why & how: If an OS prompt was previously dismissed, jump directly to the exact system privacy pane to flip the toggle on.
+  - 说明：如果之前点过拒绝导致系统不再弹窗，点一下就能跳到系统设置的对应权限列表。在这台 Mac 上，旁边会显示步骤和可直接拖进列表的应用。
+  - Why & how: If an OS prompt was previously dismissed, jump directly to the matching system privacy pane. On this Mac, a window beside it shows the steps and the application to drag into the list.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 自动发现本机受支持的浏览器并查看实时 CDP 连接状态
   - Discover installed supported browsers and inspect live CDP connection status
   - 说明：自动扫描本机已安装的 Chrome、Edge 等 Chromium 内核浏览器，展示当前是否已就绪连通。

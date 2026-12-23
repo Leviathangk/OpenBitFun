@@ -1,5 +1,6 @@
 // Verifies staged Remote Desktop sidecar packages (`openbitfun-rustdesk` + AGPL-3.0 notices
-// for CLI and Desktop, plus `openbitfun-rd-service` for Desktop local auto-unlock).
+// for CLI and Desktop, plus `openbitfun-rd-service` on Windows, where only the service can host
+// a desktop: next to the Desktop executable and inside the CLI unit).
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -9,8 +10,11 @@ export function rustdeskBinaryName(windows = process.platform === 'win32') {
   return windows ? 'openbitfun-rustdesk.exe' : 'openbitfun-rustdesk';
 }
 
+export const WINDOWS_SERVICE = 'openbitfun-rd-service.exe';
+
+// The CLI unit. Keep in sync with `stream_package_files` in the Rust crate.
 export function rustdeskPackageFiles(windows = process.platform === 'win32') {
-  return [rustdeskBinaryName(windows), ...RUSTDESK_NOTICES];
+  return [rustdeskBinaryName(windows), ...RUSTDESK_NOTICES, ...(windows ? [WINDOWS_SERVICE] : [])];
 }
 
 function requireFile(filePath, executable = false) {
@@ -27,10 +31,9 @@ export function verifyMediaPackage(bin, {
   windows = process.platform === 'win32',
   requireRustdesk = cli,
 } = {}) {
-  const suffix = windows ? '.exe' : '';
   const executable = !windows && process.platform !== 'win32';
-  if (!cli) {
-    requireFile(join(bin, 'openbitfun-rd-service' + suffix), executable);
+  if (windows) {
+    requireFile(join(bin, WINDOWS_SERVICE), executable);
   }
   const rustdeskDir = cli ? bin : join(resources, 'remote-desktop', 'rustdesk');
   const hasRustdeskDir = lstatSync(rustdeskDir, { throwIfNoEntry: false })?.isDirectory();

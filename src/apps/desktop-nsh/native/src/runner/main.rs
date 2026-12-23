@@ -29,6 +29,8 @@ mod bridge;
     any(target_os = "macos", windows, target_os = "linux")
 ))]
 mod dev_server;
+#[cfg(target_os = "macos")]
+mod file_drag;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod folder_picker;
 #[cfg(target_os = "macos")]
@@ -95,13 +97,18 @@ mod platform {
     /// embedded engine in one process in the wrong place, so a card would
     /// show as an empty area. The UI then shows the card's source instead.
     pub(crate) fn register_native_cards() -> bool {
-        if std::env::var_os("OPENBITFUN_NATIVE_UI_CARDS").as_deref()
-            != Some(std::ffi::OsStr::new("1"))
-        {
-            return false;
-        }
-        nsh_platform_macos::set_components(super::genui_card::register);
-        true
+        let cards = std::env::var_os("OPENBITFUN_NATIVE_UI_CARDS").as_deref()
+            == Some(std::ffi::OsStr::new("1"));
+        // One registration for the process: a second call replaces the first.
+        nsh_platform_macos::set_components(if cards {
+            |components| {
+                super::file_drag::register(components);
+                super::genui_card::register(components);
+            }
+        } else {
+            super::file_drag::register
+        });
+        cards
     }
 }
 

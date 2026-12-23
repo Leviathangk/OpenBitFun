@@ -261,6 +261,7 @@ async fn browser_controllers_call_and_stream_over_the_end_to_end_channel() {
         "remote_desktop_set_unlock",
         "remote_desktop_unlock_status",
         "remote_desktop_local_setup",
+        "permission_guide",
     ] {
         let refused = client
             .rpc("call", json!({ "command": command, "args": {} }))

@@ -12,7 +12,10 @@ pub const REMOTE_DESKTOP_CAPABILITY: &str = "remote_desktop_v1";
 pub fn is_local_desktop_setting(command: &str) -> bool {
     matches!(
         command,
-        "remote_desktop_set_unlock" | "remote_desktop_unlock_status" | "remote_desktop_local_setup"
+        "remote_desktop_set_unlock"
+            | "remote_desktop_unlock_status"
+            | "remote_desktop_local_setup"
+            | "permission_guide"
     )
 }
 
@@ -152,8 +155,8 @@ pub struct RemoteDesktopCapabilities {
     pub supports_file_transfer: bool,
     /// An explicit lock of the host's current interactive login, confirmed by the OS.
     pub supports_lock_and_disconnect: bool,
-    /// `true` when the user opted in to "Allow unlocking this device" with a locally stored
-    /// login password on this host.
+    /// Always `false`: the controller types the password at the lock screen. Earlier 2.0 hosts
+    /// send `true` when they can unlock with a stored password.
     pub allow_unlock_device: bool,
     /// `true` when the host OS currently reports an active lock screen / secure desktop.
     pub screen_locked: bool,
@@ -278,7 +281,7 @@ pub struct RemoteDesktopOpenResponse {
     pub clipboard_port: Option<u16>,
     /// Per-session secret authenticating the controller on `clipboard_port`.
     pub clipboard_token: Option<String>,
-    /// `true` when the host was locked and unlocked automatically during session setup.
+    /// Always `false`. Earlier 2.0 hosts send `true` after they unlocked during session setup.
     pub unlocked_automatically: bool,
     /// Effective negotiated codec & display info.
     pub codec: RemoteDesktopCodec,
@@ -319,8 +322,8 @@ pub enum RemoteDesktopControlAction {
     },
     /// Queries live Link route tier and session telemetry.
     GetStats,
-    /// Unlocks the controlled host using its locally stored device password (only when the
-    /// host has opted in to "Allow unlocking this device").
+    /// Asks an earlier 2.0 host that announces `allow_unlock_device` to unlock its screen.
+    /// Refused otherwise.
     Unlock,
     /// One explicit controller action. An ordinary close never requests a lock.
     LockAndDisconnect,
@@ -637,10 +640,12 @@ pub struct RemoteDesktopLocalViewerOpenResponse {
     pub chroma_444: bool,
     pub active_display: Option<RemoteDesktopDisplayInfo>,
     pub displays: Vec<RemoteDesktopDisplayInfo>,
-    /// `true` when the controlled host was locked and unlocked automatically during connect.
+    /// `true` when an earlier 2.0 host was locked and unlocked itself during connect.
     pub unlocked_automatically: bool,
-    /// `true` when the controlled host allows remote unlocking during this session.
+    /// `true` when an earlier 2.0 host can unlock itself during this session.
     pub allow_unlock_device: bool,
+    /// Whether the host was at its lock screen when the session opened.
+    pub screen_locked: bool,
     /// `true` when the native Rust Link clipboard & file channel is active for this viewer.
     pub clipboard_channel_connected: bool,
     pub supports_file_transfer: bool,
@@ -660,21 +665,25 @@ impl std::fmt::Debug for RemoteDesktopLocalViewerOpenResponse {
 
 /// Response from `remote_desktop_unlock_status` (`ControllerLocal`).
 ///
-/// Never exposes the stored password — only non-sensitive readiness flags.
+/// The command and field names predate the switch they now report: "Allow
+/// remote desktop control" of this device.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteDesktopUnlockStatusResponse {
-    /// Whether "Allow unlocking this device" is enabled (defaults to `false`).
+    /// Whether other devices may open this desktop at all (defaults to `false`).
     pub enabled: bool,
-    /// Whether an encrypted local device password is currently stored on this machine.
+    /// Always `false`: no password is stored. Kept for older frontends.
     pub has_password: bool,
-    /// Whether this OS supports remote lock-screen unlocking.
+    /// Whether this OS can host a remote desktop.
     pub supported: bool,
-    /// Whether the OS unlock prerequisite is ready (e.g., macOS Screen Sharing or Windows unlock helper).
+    /// Whether the service Windows hosts every session with is ready. Other systems need none.
     pub helper_ready: bool,
+    /// The installed Windows service runs an older desktop host than this version ships. It
+    /// keeps working until the user confirms the update.
+    pub update_available: bool,
     /// Machine-readable reason when `supported == false` or `helper_ready == false`.
     pub setup_reason: Option<String>,
-    /// Local OS username that will be unlocked.
+    /// The signed-in OS account, whose password turns the switch on.
     pub username: String,
     /// Host OS identifier (`macos`, `windows`, `linux`).
     pub platform: String,
@@ -687,8 +696,8 @@ pub struct RemoteDesktopUnlockStatusResponse {
 #[serde(rename_all = "camelCase", default)]
 pub struct RemoteDesktopSetUnlockRequest {
     pub enabled: bool,
-    /// Local OS login password/PIN. Stored strictly encrypted on this machine; cleared
-    /// immediately when `enabled == false`.
+    /// Login password of this device. Checked once when macOS or Linux turns the switch on
+    /// and never stored. Windows asks an administrator instead and ignores it.
     pub password: Option<String>,
     /// Optional OS account username override (defaults to current OS user).
     pub username: Option<String>,

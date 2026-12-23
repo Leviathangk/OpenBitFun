@@ -80,6 +80,7 @@ Copy-Item -LiteralPath $primary -Destination $stageDir -Force
 if ((Test-Path -LiteralPath (Join-Path $ReleaseDir 'openbitfun-rustdesk.exe') -PathType Leaf) -or (Test-Path -LiteralPath (Join-Path $ReleaseDir 'rustdesk\openbitfun-rustdesk.exe') -PathType Leaf)) {
     & node (Join-Path $PSScriptRoot 'stage-remote-desktop.mjs') $ReleaseDir (Join-Path $stageDir 'resources\openbitfun-rustdesk')
     Assert-LastExitCode 'Stage CLI remote desktop'
+    Assert-NoRedistributableRuntime (Join-Path $stageDir 'resources\openbitfun-rustdesk\openbitfun-rd-service.exe')
 }
 Copy-Item -LiteralPath (Join-Path $repoRoot 'LICENSE') -Destination $stageDir -Force
 Copy-Item -LiteralPath (Join-Path $repoRoot 'src\apps\cli\README.md') `

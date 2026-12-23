@@ -13,6 +13,7 @@ pub mod fleet_control;
 pub mod html_preview;
 pub mod mcp;
 pub mod native_hooks;
+pub mod permission_guide;
 pub mod product_capability_ops;
 pub mod product_control;
 pub mod product_control_owner_registry;

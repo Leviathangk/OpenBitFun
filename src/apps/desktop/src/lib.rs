@@ -1136,6 +1136,7 @@ backend_commands![
     api::remote_desktop_api::remote_desktop_close,
     api::remote_desktop_api::remote_desktop_host_status,
     api::remote_desktop_api::remote_desktop_local_setup,
+    api::permission_guide_api::permission_guide,
     api::remote_desktop_api::remote_desktop_local_viewer_open,
     api::remote_desktop_api::remote_desktop_local_viewer_close,
     api::remote_desktop_api::remote_desktop_unlock_status,

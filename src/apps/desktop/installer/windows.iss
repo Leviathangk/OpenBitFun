@@ -84,6 +84,13 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExeName}"; IconFilename:
 [Run]
 Filename: "{app}\{#AppExeName}"; Description: "{cm:LaunchProgram,{#StringChange(AppName, '&', '&&')}}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
+; Without the application nobody could switch remote desktop control off again.
+; Uninstalling for one user withdraws that user's approval at the service, which
+; needs no administrator. Uninstalling for all users removes the service.
+[UninstallRun]
+Filename: "{app}\openbitfun-rd-service.exe"; Parameters: "--revoke"; Flags: runhidden skipifdoesntexist; RunOnceId: "RevokeRemoteDesktop"; Check: not IsAdminInstallMode
+Filename: "{app}\openbitfun-rd-service.exe"; Parameters: "--remove"; Flags: runhidden skipifdoesntexist; RunOnceId: "RemoveRemoteDesktopService"; Check: IsAdminInstallMode
+
 [Code]
 var
   PreviousBundleSaved: Boolean;

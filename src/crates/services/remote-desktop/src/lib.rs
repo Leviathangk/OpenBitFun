@@ -10,7 +10,9 @@ pub mod viewer_tunnel;
 #[cfg(feature = "host")]
 pub mod host;
 #[cfg(feature = "host")]
-pub use host::local_setup;
+pub use host::{local_access, local_setup};
+#[cfg(feature = "host")]
+mod host_process;
 
 #[cfg(feature = "viewer")]
 pub mod viewer;

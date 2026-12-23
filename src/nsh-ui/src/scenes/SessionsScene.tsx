@@ -231,6 +231,7 @@ import {
 } from "../permissionStore";
 import type { PromptAnswer } from "../attentionStore";
 import { fleetDeviceById, fleetDevices, fleetSessionRow, fleetWorkspaceByKey } from "../fleetStore";
+import { isDeviceOnThisMachine } from "../shared/deviceScope";
 import { pendingAuxOpenTargetInfo, splitPanesHaveDifferentWorkspaces } from "../auxScope";
 import type { FleetPrompt } from "../fleetTypes";
 import { activeConversationId } from "../superagentStore";
@@ -10826,7 +10827,7 @@ function estimateModelPickerWidth(
   for (const group of groups) {
     if (showHeaders && group.device) {
       const displayName = formatModelPickerDeviceName(group.device.name);
-      const heading = group.device.isThisDevice
+      const heading = isDeviceOnThisMachine(group.device.deviceId)
         ? `${displayName} · ${tr("models.thisDevice")}`
         : displayName;
       const note = deviceModelsNote(group.device);
@@ -11751,7 +11752,7 @@ function ModelPickerList(props: {
                             textOverflow: "ellipsis",
                           }}
                         >
-                          {device().isThisDevice
+                          {isDeviceOnThisMachine(device().deviceId)
                             ? `${displayName()} · ${tr("models.thisDevice")}`
                             : displayName()}
                         </Text>

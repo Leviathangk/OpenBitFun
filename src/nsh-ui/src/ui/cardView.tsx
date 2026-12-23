@@ -28,6 +28,7 @@ import {
   type DesktopCard,
 } from "../desktopCardsStore";
 import { fleetDeviceById } from "../fleetStore";
+import { unnamedHostInline } from "../shared/deviceScope";
 import { formatDate, formatRelativeTime, formatTime } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { navigateScene, showDevice, selectSession } from "../state";
@@ -704,7 +705,7 @@ export function CardsSection(props: { deviceId: string; hideHeader?: boolean }) 
   });
   const problem = () => deviceCardsProblems()[props.deviceId];
   const list = () => deviceCards()[props.deviceId];
-  const device = () => deviceName(props.deviceId) || tr("cards.thisDevice");
+  const device = () => deviceName(props.deviceId) || unnamedHostInline();
   return (
     <StudioSection title={props.hideHeader ? undefined : tr("cards.title")} accessibilityLabel="cards-section">
       <If when={cardActionError()}>

@@ -108,26 +108,39 @@ Shared Runtime host's provider.
 ## Remote Desktop
 
 A signed-in CLI peer can share its own graphical session with another device on
-the same account. Check the host's setting with `openbitfun daemon remote-control`,
-grant the OS permissions for screen capture and input, then select the host in
-the controller's device list. A headless server has no screen to share.
+the same account. This is off by default. Turn it on in a terminal on the host:
 
-To allow automatic unlock, enable it locally in OpenBitFun Desktop on the host,
-using the same OS account and OpenBitFun profile as the CLI. The CLI does not
-accept a device password or install a privileged service. If an older helper
-needs an upgrade, enable the option again in Desktop and approve the local
-system prompt. View-only connections cannot unlock the host. Locking the screen
-again ends the session.
+```bash
+openbitfun remote-control desktop on      # confirms that it is you
+openbitfun remote-control desktop status
+openbitfun remote-control desktop off     # ends open sessions
+```
+
+The switch is shared with OpenBitFun Desktop for the same OS account and
+profile. On macOS and Linux it asks for this device's login password, typed
+without echo, checked once and not saved. It is never accepted as an argument
+or from a pipe. On Windows, approve the administrator prompt for the OpenBitFun
+remote desktop service instead.
+
+On macOS the command then prints the steps for each missing permission, opens
+the first list in System Settings and shows the file to drag into it in Finder.
+Over SSH it only prints the steps.
+
+Also check `openbitfun daemon remote-control`. Then select the host in the
+controller's device list. When the host is locked, type its password on the
+lock screen in the picture. Linux on Wayland cannot show its lock screen and
+refuses the connection until it is unlocked. A headless server has no screen to
+share.
 
 Remote desktop streaming is powered by the standalone `openbitfun-rustdesk`
 sidecar (built from `https://github.com/bobleer/rustdesk`, branch `openbitfun`),
 supporting HEVC, H.264, VP9, VP8, AV1, and JPEG fallback with adaptive
 resolution, frame rate, and bitrate over OpenBitFun Link.
 
-For a source installation with remote desktop support, build or install
-`openbitfun-rustdesk` (e.g., via `pnpm run remote-desktop:install` or
-`OPENBITFUN_RUSTDESK_BIN`) and set `OPENBITFUN_CLI_REMOTE_DESKTOP=1` before
-running `pnpm run cli:install`. When installing from a release archive, extract
+For a source installation with remote desktop support, set
+`OPENBITFUN_CLI_REMOTE_DESKTOP=1` before running `pnpm run cli:install`. The
+installer downloads the pinned `openbitfun-rustdesk` release, or uses the file
+in `OPENBITFUN_RUSTDESK_BIN`. When installing from a release archive, extract
 the full archive so the executable can find `resources/openbitfun-rustdesk/`.
 
 ## Interactive TUI

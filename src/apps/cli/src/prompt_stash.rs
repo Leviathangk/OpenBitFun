@@ -177,6 +177,7 @@ impl PromptStashStore {
         let lock_path = self.path.with_extension("jsonl.lock");
         let lock = OpenOptions::new()
             .create(true)
+            .truncate(false)
             .read(true)
             .write(true)
             .open(lock_path)?;

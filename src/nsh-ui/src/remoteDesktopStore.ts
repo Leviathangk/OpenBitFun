@@ -104,6 +104,8 @@ export interface RemoteDesktopUnlockStatus {
   hasPassword: boolean;
   supported: boolean;
   helperReady: boolean;
+  /** The installed Windows service still works, but is older than this app. */
+  updateAvailable: boolean;
   setupReason: string | null;
   username: string;
   platform: string;
@@ -146,6 +148,8 @@ interface LocalViewerOpenResponse {
   activeDisplay?: RemoteDesktopDisplayInfo | null;
   displays?: RemoteDesktopDisplayInfo[];
   unlockedAutomatically?: boolean;
+  /** The host was at its lock screen when the session opened. */
+  screenLocked?: boolean;
   allowUnlockDevice?: boolean;
   clipboardChannelConnected?: boolean;
   supportsFileTransfer?: boolean;
@@ -246,7 +250,7 @@ export const remoteDesktopTouchMode = signal<RemoteDesktopTouchMode>("pointAndDr
 export const remoteDesktopNativeTouch = signal(false);
 export const remoteDesktopShowStats = signal(false);
 
-// Local-only host setting ("Allow unlocking this device") in Settings -> Account -> Devices.
+// Local-only host setting ("Allow remote desktop control") in Settings -> Account -> Devices.
 export const remoteDesktopUnlockStatus = signal<RemoteDesktopUnlockStatus | null>(null);
 export const remoteDesktopUnlockLoaded = signal(false);
 export const remoteDesktopUnlockSaving = signal(false);
@@ -529,6 +533,7 @@ function normalizeUnlockStatus(value: RemoteDesktopUnlockStatus): RemoteDesktopU
     hasPassword: value.hasPassword === true,
     supported: value.supported !== false,
     helperReady: value.helperReady === true,
+    updateAvailable: value.updateAvailable === true,
     setupReason: typeof value.setupReason === "string" ? value.setupReason : null,
     username: typeof value.username === "string" ? value.username : "",
     platform: typeof value.platform === "string" ? value.platform : platform.os,
@@ -557,7 +562,7 @@ export async function loadRemoteDesktopUnlockStatus(): Promise<void> {
   }
 }
 
-/** Updates local-only "Allow unlocking this device" settings (encrypts locally or wipes on disable). */
+/** Switches local-only "Allow remote desktop control". The password is only checked; nothing keeps it. */
 export async function saveRemoteDesktopUnlock(input: {
   enabled: boolean;
   password?: string | null;
@@ -603,6 +608,9 @@ function inputUnavailable(error: unknown): boolean {
 export function formatRemoteDesktopError(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? "");
   if (raw.includes("view_only_unsupported")) return tr("remoteDesktop.error.viewOnlyUnsupported");
+  if (raw.includes("remote_desktop_access_disabled")) return tr("remoteDesktop.error.accessDisabled");
+  if (raw.includes("remote_desktop_locked_view_only")) return tr("remoteDesktop.error.lockedViewOnly");
+  if (raw.includes("remote_desktop_lock_screen_unreachable")) return tr("remoteDesktop.error.lockScreenUnreachable");
   if (raw.includes("remote_desktop_busy")) return tr("remoteDesktop.error.sessionsBusy");
   if (raw.includes("screen_share_consent")) return tr("devices.screenAccessPortal");
   if (
@@ -620,7 +628,7 @@ export function formatRemoteDesktopError(error: unknown): string {
   ) {
     return tr("remoteDesktop.error.streamMissing");
   }
-  if (raw.includes("permission_request_unsupported")) return tr("devices.screenAccessUnavailable");
+  if (/permission_(request|guide)_unsupported/.test(raw)) return tr("devices.screenAccessUnavailable");
   if (raw.includes("screen_recording_required") || raw.includes("macos_screen_recording_permission_required")) {
     return tr("remoteDesktop.error.screenRecordingPermission");
   }
@@ -641,17 +649,16 @@ export function formatRemoteDesktopError(error: unknown): string {
   if (raw.includes("lock_session_busy")) return tr("remoteDesktop.error.lockBusy");
   if (/\b(lock_unsupported|lock_failed|lock_not_confirmed)\b/.test(raw)) return tr("remoteDesktop.error.lockFailed");
   if (raw.includes("unlock_invalid_username")) return tr("remoteDesktop.error.unlockWrongAccount");
-  if (raw.includes("unlock_credential_unreadable")) return tr("remoteDesktop.error.unlockCredentialUnreadable");
-  if (raw.includes("unlock_reconfirmation_required")) return tr("remoteDesktop.error.unlockReconfirm");
+  // Hosts that still unlock with a stored password say why they could not.
+  if (/\bunlock_(credential_unreadable|reconfirmation_required|still_locked|macos_[a-z_]+)\b/.test(raw)) {
+    return tr("remoteDesktop.error.unlockOlderHost");
+  }
   if (raw.includes("remote_control_disabled")) return tr("remoteDesktop.error.controlDisabled");
   if (raw.includes("mobile_unsupported") || raw.includes("unsupported_controller")) {
     return tr("remoteDesktop.error.desktopControllerRequired");
   }
   if (raw.includes("unlock_password_required")) return tr("remoteDesktop.error.unlockPasswordRequired");
   if (raw.includes("unlock_invalid_password")) return tr("remoteDesktop.error.unlockInvalidPassword");
-  if (raw.includes("unlock_macos_service_required")) return tr("remoteDesktop.error.unlockMacosService");
-  if (raw.includes("unlock_macos_accessibility_required")) return tr("remoteDesktop.error.unlockMacosAccessibility");
-  if (raw.includes("unlock_macos_screen_sharing_required")) return tr("remoteDesktop.error.unlockMacosScreenSharing");
   if (raw.includes("unlock_windows_install_failed")) {
     const idx = raw.indexOf("unlock_windows_install_failed:");
     const detail = idx >= 0 ? raw.slice(idx + "unlock_windows_install_failed:".length).trim() : "";
@@ -662,7 +669,6 @@ export function formatRemoteDesktopError(error: unknown): string {
   if (raw.includes("unlock_windows_setup_required")) return tr("remoteDesktop.error.unlockWindowsSetup");
   if (raw.includes("unlock_linux_loginctl_required")) return tr("remoteDesktop.error.unlockLinuxLoginctl");
   if (raw.includes("unlock_auth_failed")) return tr("remoteDesktop.error.unlockAuthFailed");
-  if (raw.includes("unlock_still_locked")) return tr("remoteDesktop.error.unlockStillLocked");
   if (raw.includes("unlock_disabled")) return tr("remoteDesktop.error.unlockDisabled");
   if (raw.includes("unlock_unsupported_platform")) return tr("remoteDesktop.error.unlockUnsupported");
   if (raw.includes("windows_secure_desktop_active")) return tr("remoteDesktop.error.secureDesktop");
@@ -1077,7 +1083,7 @@ export async function openRemoteDesktop(
 
       if (opened.unlockedAutomatically) {
         pushToast(tr("remoteDesktop.unlockedAutomatically"), "success");
-      } else if (opened.capabilities?.screenLocked && !opened.capabilities?.allowUnlockDevice) {
+      } else if (opened.capabilities?.screenLocked) {
         pushToast(tr("remoteDesktop.lockedHint"), "info");
       }
       return;
@@ -1145,6 +1151,8 @@ export async function openRemoteDesktop(
       );
       if (res.unlockedAutomatically) {
         pushToast(tr("remoteDesktop.unlockedAutomatically"), "success");
+      } else if (res.screenLocked) {
+        pushToast(tr("remoteDesktop.lockedHint"), "info");
       }
       return;
     }
@@ -1155,6 +1163,8 @@ export async function openRemoteDesktop(
 
     if (res.unlockedAutomatically) {
       pushToast(tr("remoteDesktop.unlockedAutomatically"), "success");
+    } else if (res.screenLocked) {
+      pushToast(tr("remoteDesktop.lockedHint"), "info");
     }
   } catch (error) {
     if (!port && desktopOpeningDeviceId === deviceId) desktopOpeningDeviceId = null;

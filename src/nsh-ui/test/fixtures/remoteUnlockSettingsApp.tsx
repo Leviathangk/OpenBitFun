@@ -1,21 +1,47 @@
-// Headless harness verifying the local "Allow unlocking this device" row & password modal
+// Headless harness verifying the local "Allow remote desktop control" row & password modal
 // directly beneath "Allow other devices to control this device" in AccountDevicesPage.
-import { mount, platform, Scroll, View } from "nsh";
+import { mount, platform, Scroll, signal, View } from "nsh";
 import type { BackendConnection } from "../../src/backendConnection";
 import { installBackendConnection } from "../../src/bridge";
 import { installControllerPort } from "../../src/controller/controllerPort";
+import { installFileDragHost } from "../../src/fileDragHost";
+import { installPermissionGuideWindowHost } from "../../src/permissionGuideStore";
+import { PermissionGuideContent } from "../../src/permissionGuideWindow";
 import { AccountDevicesPage } from "../../src/scenes/AccountDevicesPage";
 import { compactLayout, layout, palette } from "../../src/theme";
 import { ToastHost } from "../../src/ui/overlays";
 
-// Windows models an enabled setting carried forward with a pre-upgrade
-// helper. Linux models a rejected credential awaiting local confirmation.
-let unlockEnabled = platform.os === "windows";
-let hasPassword = unlockEnabled || platform.os === "linux";
-let installed = false;
-let failRefresh = false;
-let captureAllowed = false;
-let inputAllowed = false;
+// macOS starts with the switch off. Windows models a switch that was on before
+// its service was installed, Linux one that is on and works.
+let unlockEnabled = platform.os !== "macos";
+// Windows also reports an older service once after the first setup.
+let updates = platform.os === "windows" ? 2 : 0;
+let installed = platform.os !== "windows";
+let failRefresh = platform.os === "linux";
+const granted = { accessibility: false, screen_recording: false };
+const opened: string[] = [];
+
+function guideStatus() {
+  const steps = (["accessibility", "screen_recording"] as const).map(list => ({
+    list, filePath: "/Applications/OpenBitFun.app", fileName: "OpenBitFun.app", granted: granted[list],
+  }));
+  const current = steps.findIndex(step => !step.granted);
+  return { steps, current: current < 0 ? null : current, settingsWindow: { x: 100, y: 80, width: 720, height: 600 } };
+}
+
+function unlockStatus() {
+  return {
+    enabled: unlockEnabled,
+    hasPassword: false,
+    supported: true,
+    helperReady: installed,
+    updateAvailable: installed && updates > 0,
+    setupReason: installed ? null : "unlock_windows_setup_required",
+    username: "alice",
+    platform: platform.os,
+    screenLocked: false,
+  };
+}
 
 const fakeConn: BackendConnection = {
   kind: "native",
@@ -45,56 +71,35 @@ const fakeConn: BackendConnection = {
       return {} as T;
     }
     if (command === "remote_desktop_local_setup") {
-      const action = (args?.request as { action: string }).action;
-      if (platform.os === "linux") return "portal_consent" as T;
-      if (platform.os !== "macos") return "ready" as T;
-      if (action === "request_screen") captureAllowed = true;
-      if (action === "request_input") inputAllowed = true;
-      return (!captureAllowed ? "needs_screen" : !inputAllowed ? "needs_input" : "ready") as T;
+      if ((args?.request as { action: string }).action !== "check") throw new Error("must not prompt");
+      return (platform.os === "linux" ? "portal_consent" : "ready") as T;
+    }
+    if (command === "permission_guide") {
+      const status = guideStatus();
+      if ((args?.request as { openSettings: boolean }).openSettings && status.current !== null) {
+        opened.push(status.steps[status.current].list);
+      }
+      return status as T;
     }
     if (command === "remote_desktop_unlock_status") {
       if (failRefresh) {
         failRefresh = false;
         throw new Error("temporarily unavailable");
       }
-      return {
-        enabled: unlockEnabled,
-        hasPassword,
-        supported: true,
-        helperReady: installed,
-        setupReason: installed ? null : platform.os === "windows"
-          ? "unlock_windows_setup_required"
-          : platform.os === "linux" ? "unlock_reconfirmation_required" : "unlock_macos_service_required",
-        username: "alice",
-        platform: platform.os,
-        screenLocked: false,
-      } as T;
+      return unlockStatus() as T;
     }
     if (command === "remote_desktop_set_unlock") {
       const req = (args?.request ?? {}) as { enabled?: boolean; password?: string | null };
-      if (!req.enabled) {
-        unlockEnabled = false;
-        hasPassword = false;
-      } else {
-        if (!req.password && !hasPassword) throw new Error("unlock_password_required");
-        // The macOS helper comes up before its Accessibility grant. A retry
-        // must only read status and never invoke an installer a second time.
-        if (platform.os === "macos" && installed && !req.password) throw new Error("unexpected reinstall");
-        failRefresh = platform.os === "macos";
-        installed = true;
-        unlockEnabled = true;
-        hasPassword = true;
+      if (req.enabled && !unlockEnabled && platform.os !== "windows" && req.password !== "my-password") {
+        throw new Error(req.password ? "unlock_invalid_password" : "unlock_password_required");
       }
-      return {
-        enabled: unlockEnabled,
-        hasPassword,
-        supported: true,
-        helperReady: !failRefresh,
-        setupReason: failRefresh ? "unlock_macos_accessibility_required" : null,
-        username: "alice",
-        platform: platform.os,
-        screenLocked: false,
-      } as T;
+      if (req.enabled && platform.os === "windows") {
+        if (req.password) throw new Error("unexpected password");
+        updates = Math.max(0, updates - 1);
+        installed = true;
+      }
+      unlockEnabled = req.enabled === true;
+      return unlockStatus() as T;
     }
     return {} as T;
   },
@@ -105,6 +110,26 @@ const fakeConn: BackendConnection = {
 
 installControllerPort(null);
 installBackendConnection(fakeConn);
+
+// The guide's window shows beside the page here; "dropping" the file grants it.
+const guideWindow = signal(false);
+if (platform.os === "macos") {
+  installPermissionGuideWindowHost({ show: () => guideWindow.set(true), close: () => guideWindow.set(false) });
+  installFileDragHost({
+    FileDrag: props => (
+      <View
+        testID={props.testID}
+        accessibilityLabel={`opened:${opened.join(",")}`}
+        style={props.style}
+        onPress={() => {
+          const list = opened[opened.length - 1] as keyof typeof granted;
+          granted[list] = true;
+          props.onDragEnd?.({ accepted: true });
+        }}
+      />
+    ),
+  });
+}
 
 function RemoteUnlockSettingsHarness() {
   return (
@@ -117,6 +142,9 @@ function RemoteUnlockSettingsHarness() {
           <AccountDevicesPage />
         </View>
       </Scroll>
+      <If when={guideWindow()}>
+        <View style={{ width: 320 }}><PermissionGuideContent /></View>
+      </If>
       <ToastHost />
     </View>
   );

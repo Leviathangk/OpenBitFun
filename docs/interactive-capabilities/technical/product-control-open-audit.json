@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "d1e855d87f0a7f5e2837fd13a5c092a2489fe81f42a5aa7ef129ed3c2d59b422",
+  "catalogDigest": "d979c12ace09a107d485f682c9b750e4d7db901321c050317eb30dd74a190023",
   "count": 151,
   "reasonCounts": {
     "externalAuth": 3,
@@ -880,7 +880,8 @@
         "pageId": "tools.execution"
       },
       "evidence": [
-        "command:computer_use_open_system_settings"
+        "command:computer_use_open_system_settings",
+        "command:permission_guide"
       ]
     },
     {
@@ -1459,6 +1460,7 @@
         "command:remote_desktop_local_viewer_open",
         "command:remote_desktop_local_viewer_close",
         "command:remote_desktop_local_setup",
+        "command:permission_guide",
         "command:remote_desktop_unlock_status",
         "command:remote_desktop_set_unlock"
       ]

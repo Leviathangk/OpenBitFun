@@ -45,7 +45,7 @@ import { fleetDeviceById, fleetDevices, refreshFleetNavigator } from "../fleetSt
 import { confirmBtwClose, setConfirmBtwClose } from "../btwStore";
 import { isCommandUnavailable } from "../hostCommands";
 import { externalBrowserAction, externalBrowserUnsupported } from "../browserControlStore";
-import { isDeviceOnThisMachine, isRemotePeerContext } from "../shared/deviceScope";
+import { isDeviceOnThisMachine, isRemotePeerContext, unnamedHostInline, unnamedHostLabel } from "../shared/deviceScope";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { errorMessageOf } from "../shared/errorUtils";
 import { SnapshotColumns, SnapshotMetrics, SnapshotWorkspaceRow, UnidentifiedSnapshots } from "./SnapshotStorageView";
@@ -621,6 +621,8 @@ import {
   loadComputerUseStatus,
   resetComputerUse,
   openComputerUseSettings,
+  computerPermissionGuideScope,
+  guideComputerPermission,
   requestComputerPermission,
   type ComputerPermissionRow,
 } from "../computerUseStore";
@@ -9661,7 +9663,7 @@ function DeviceScopeChip() {
               textOverflow: "ellipsis",
             }}
           >
-            {tr("devices.thisDevice")}
+            {unnamedHostLabel()}
           </Text>
         </View>
       }
@@ -10066,6 +10068,7 @@ function ComputerPermissionRowView(props: { row: () => ComputerPermissionRow }) 
     return key ? tr(key) : props.row().state;
   };
   const needsAction = () => props.row().state === "required" || props.row().state === "session_required";
+  const guide = () => computerPermissionGuideScope(props.row().kind);
   return (
     <SettingsRow label={label()} description={permissionDescription(props.row())}>
       <View
@@ -10075,7 +10078,19 @@ function ComputerPermissionRowView(props: { row: () => ComputerPermissionRow }) 
         <Text style={textStyle("caption", { color: needsAction() || props.row().state === "unavailable" ? stateColor("needs_you") : palette().textSecondary })}>
           {stateWord()}
         </Text>
-        <If when={needsAction() && props.row().requestable}>
+        <If when={needsAction() && guide() !== null}>
+          <Button
+            label={tr("devices.remotePermissionsGrant")}
+            variant="outline"
+            size="sm"
+            loading={computerUseBusy() === props.row().kind}
+            disabled={Boolean(computerUseBusy()) || computerUseState() === "loading"}
+            testID={`computer-use-guide-${props.row().kind}`}
+            accessibilityLabel={`${stateWord()} · ${tr("computerUse.request", { permission: label() })}`}
+            onPress={() => void guideComputerPermission(props.row().kind)}
+          />
+        </If>
+        <If when={needsAction() && guide() === null && props.row().requestable}>
           <Button
             label={tr("computerUse.requestAccess")}
             tooltip={tr("computerUse.request", { permission: label() })}
@@ -10088,7 +10103,7 @@ function ComputerPermissionRowView(props: { row: () => ComputerPermissionRow }) 
             onPress={() => void requestComputerPermission(props.row().kind)}
           />
         </If>
-        <If when={needsAction() && Boolean(props.row().settingsUrl)}>
+        <If when={needsAction() && guide() === null && Boolean(props.row().settingsUrl)}>
           <Button
             label={tr("computerUse.openSettings")}
             variant="ghost"
@@ -10282,7 +10297,7 @@ function ComputerUseSection() {
 async function exportSettingsToClipboard(): Promise<void> {
   try {
     await copyConfigExport();
-    pushToast(tr("configTransfer.copied", { device: scopeDeviceName() || tr("configTransfer.thisDevice") }), "success");
+    pushToast(tr("configTransfer.copied", { device: scopeDeviceName() || unnamedHostInline() }), "success");
   } catch (error) {
     pushToast(localizeHostError(error instanceof Error ? error.message : String(error)), "error");
   }
@@ -10314,7 +10329,7 @@ function ConfigImportDialog() {
     <ModalDialog
       open={configImportOpen()}
       title={tr("configTransfer.importTitle")}
-      subtitle={tr("configTransfer.importBody", { device: scopeDeviceName() || tr("configTransfer.thisDevice") })}
+      subtitle={tr("configTransfer.importBody", { device: scopeDeviceName() || unnamedHostInline() })}
       size="md"
       accessibilityLabel="config-import-dialog"
       onClose={() => closeConfigImport()}

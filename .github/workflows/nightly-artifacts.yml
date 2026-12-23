@@ -473,6 +473,7 @@ jobs:
           # artifacts just compiled by `Build desktop app` instead of compiling
           # the entire workspace a second time under `target/$TARGET/release/`.
           cargo build --release -p openbitfun-cli
+          node scripts/ci/install-remote-desktop.mjs --target "$TARGET" --dir target/release
           bash scripts/cli/package-unix.sh "$ASSET_VERSION" "$TARGET" target/release
 
       - name: Package Windows CLI
@@ -483,7 +484,9 @@ jobs:
           RUSTFLAGS: -C target-feature=+crt-static
         run: |
           $version = ($env:NIGHTLY_VERSION -split '\+')[0]
-          cargo build --locked --release --target $env:PACKAGE_TARGET -p openbitfun-cli
+          cargo build --locked --release --target $env:PACKAGE_TARGET -p openbitfun-cli --bin openbitfun -p openbitfun-remote-desktop --bin openbitfun-rd-service
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/ci/install-remote-desktop.mjs --target $env:PACKAGE_TARGET --dir "target/$env:PACKAGE_TARGET/release"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ./scripts/cli/package-windows.ps1 -Version $version -Target $env:PACKAGE_TARGET
 

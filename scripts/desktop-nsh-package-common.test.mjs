@@ -176,13 +176,21 @@ test('the DeepSeek Harness profile is copied when built and reported when not', 
   assert.ok(destinations.includes('resources/agent-companion-pets'));
 });
 
-test('desktop backend builds openbitfun-rd-service without compiling legacy stream crates', () => {
-  const args = backendCargoArgs({ profile: 'release' });
-  assert.ok(args.some((arg, i) => arg === '--bin' && args[i + 1] === 'openbitfun-rd-service'));
-  assert.ok(!args.includes('openbitfun-rd-stream'));
+test('desktop backend builds openbitfun-rd-service only for Windows', () => {
+  for (const [options, expected] of [
+    [{ platform: 'win32' }, true],
+    [{ platform: 'darwin' }, false],
+    [{ platform: 'linux' }, false],
+    [{ platform: 'darwin', target: 'x86_64-pc-windows-msvc' }, true],
+    [{ platform: 'win32', target: 'aarch64-apple-darwin' }, false],
+  ]) {
+    const args = backendCargoArgs({ profile: 'release', ...options });
+    assert.equal(args.some((arg, i) => arg === '--bin' && args[i + 1] === 'openbitfun-rd-service'), expected);
+    assert.ok(!args.includes('openbitfun-rd-stream'));
+  }
 });
 
-test('all native layouts verify openbitfun-rd-service and staged openbitfun-rustdesk notices', t => {
+test('native layouts verify the Windows service and staged openbitfun-rustdesk notices', t => {
   const out = mkdtempSync(join(tmpdir(), 'openbitfun-media-package-'));
   t.after(() => rmSync(out, { recursive: true, force: true }));
   for (const platform of ['linux', 'windows', 'macos']) {
@@ -195,8 +203,10 @@ test('all native layouts verify openbitfun-rd-service and staged openbitfun-rust
     const verify = (requireRustdesk = false) =>
       verifyMediaPackage(bin, { resources, helpers, windows, requireRustdesk });
     mkdirSync(bin, { recursive: true });
-    assert.throws(() => verify(false), /openbitfun-rd-service/);
-    writeFileSync(join(bin, 'openbitfun-rd-service' + suffix), 'service', { mode: 0o755 });
+    if (windows) {
+      assert.throws(() => verify(false), /openbitfun-rd-service/);
+      writeFileSync(join(bin, 'openbitfun-rd-service.exe'), 'service', { mode: 0o755 });
+    }
     verify(false);
 
     const rdDir = join(resources, 'remote-desktop', 'rustdesk');
