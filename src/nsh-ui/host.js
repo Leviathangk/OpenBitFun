@@ -1907,6 +1907,23 @@ const DEV_FIXTURES = {
     if (found && typeof req.session_name === "string") found.sessionName = req.session_name;
     return null;
   },
+  list_device_archived_sessions: args => {
+    const { filter_workspace_id: workspace, query } = payloadOf(args);
+    const term = (query || "").trim().toLowerCase();
+    const workspaces = devWorkspaces.map(w => ({ workspaceId: w.id, name: w.name, location: w.rootPath }));
+    const sessions = devSessions.filter(row => {
+      if ((row.persistedStatus || row.status) !== "archived" || (workspace && row.workspaceId !== workspace)) return false;
+      const project = workspaces.find(item => item.workspaceId === row.workspaceId);
+      return [row.sessionName, row.sessionId, project?.name].some(text => text?.toLowerCase().includes(term));
+    });
+    return { workspaces, sessions, errors: [] };
+  },
+  delete_all_archived_sessions: args => {
+    const workspace = payloadOf(args).workspace_id;
+    const before = devSessions.length;
+    devSessions = devSessions.filter(row => row.workspaceId !== workspace || (row.persistedStatus || row.status) !== "archived");
+    return before - devSessions.length;
+  },
   archive_session: args => {
     const req = payloadOf(args);
     const id = req.session_id || req.sessionId;
@@ -1917,14 +1934,14 @@ const DEV_FIXTURES = {
   unarchive_session: args => {
     const req = payloadOf(args);
     const id = req.session_id || req.sessionId;
-    const found = devSessions.find(s => s.sessionId === id);
+    const found = devSessions.find(s => s.sessionId === id && (!req.workspace_id || req.workspace_id === s.workspaceId));
     if (found) found.persistedStatus = "active";
     return null;
   },
   delete_persisted_session: args => {
     const req = payloadOf(args);
     const id = req.session_id || req.sessionId;
-    devSessions = devSessions.filter(s => s.sessionId !== id);
+    devSessions = devSessions.filter(s => s.sessionId !== id || (req.workspace_id && s.workspaceId !== req.workspace_id));
     return null;
   },
   fork_session: args => {

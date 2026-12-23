@@ -3062,6 +3062,13 @@ export function createBackend(options: BackendOptions = {}): Backend {
         );
         return { hits, truncated: false };
       }
+      case "list_device_archived_sessions":
+        return {
+          workspaces: [{ workspaceId: "workspace-1", name: "OpenBitFun", location: "/repo" }],
+          sessions: sessions.filter(item => item.status === "archived" || item.persistedStatus === "archived")
+            .map(item => ({ ...item, workspaceId: "workspace-1" })),
+          errors: [],
+        };
       case "list_archived_sessions":
         return sessions.filter(item => item.status === "archived" || item.persistedStatus === "archived");
       case "get_ai_model_catalog": {

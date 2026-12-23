@@ -487,7 +487,8 @@ import {
 import { findConfiguredTerminalShell, loadTerminalPreferences, loadTerminalShells, terminalPreferences, terminalShells } from "../terminalStore";
 import {
   cleanSnapshotStorage, inspectSnapshotStorage, setConfig, unarchiveSession,
-  type SessionSummary, type SnapshotPeriod, type SnapshotStorageOverview,
+  deletePersistedSession, listDeviceArchivedSessions, type ArchivedSession, type DeviceArchive,
+  type SnapshotPeriod, type SnapshotStorageOverview,
 } from "../api";
 import {
   TASK_MODEL_ROWS,
@@ -638,7 +639,7 @@ import {
   openConfigImport,
   pickConfigFile,
 } from "../configTransferStore";
-import { deleteSessionTarget } from "../ui/sessionActions";
+import { refreshLoadedWorkspacePage } from "../deviceTree";
 import {
   ActionButton,
   Badge,
@@ -665,20 +666,16 @@ import {
 } from "../ui/primitives";
 import {
   activeWorkspace,
-  archiveSessionRow,
   auxPaneDisplayMode,
   canGoBack,
   deviceContext,
   goBackScene,
-  isSessionArchived,
   landingScene,
   loadSessions,
   navigateScene,
   openLibrary,
   selectDeviceContext,
   registerSettingsExitGuard,
-  sessionTotal,
-  sessions,
   type AuxPaneDisplayMode,
 } from "../state";
 import {
@@ -7920,142 +7917,26 @@ function UsagePage() {
 
 // ── Device › Archived sessions ──
 
-const archivedRestoring = signal<string | null>(null);
-const archivedDeleteAllOpen = signal(false);
-const archivedDeletingAll = signal(false);
-const archivedSessionsFromHost = signal<SessionSummary[]>([]);
-const archivedSessionsLoading = signal(false);
-const archivedSessionsError = signal("");
-let archivedLoadTicket = 0;
-
-function normalizeArchivedSession(raw: unknown): SessionSummary | null {
-  if (!raw || typeof raw !== "object") return null;
-  const record = raw as Record<string, unknown>;
-  const sessionId = String(record.sessionId ?? record.session_id ?? "").trim();
-  if (!sessionId) return null;
-  const sessionName = String(record.sessionName ?? record.session_name ?? record.title ?? "");
-  const workspaceId =
-    typeof record.workspaceId === "string"
-      ? record.workspaceId
-      : typeof record.workspace_id === "string"
-        ? record.workspace_id
-        : undefined;
+async function legacyArchive(
+  workspace: ReturnType<typeof activeWorkspace>, route?: { target: string },
+): Promise<DeviceArchive> {
+  if (!workspace) return { workspaces: [], sessions: [], errors: [] };
+  const remote = isRemoteWorkspace(workspace);
+  const raw = await invokeCommand<Record<string, unknown>[]>("list_archived_sessions", {
+    workspace_id: workspace.id,
+    workspace_path: workspace.rootPath,
+    ...(remote && workspace.connectionId ? { remote_connection_id: workspace.connectionId } : {}),
+    ...(remote && workspace.sshHost ? { remote_ssh_host: workspace.sshHost } : {}),
+  }, route);
   return {
-    sessionId,
-    sessionName,
-    workspaceId,
-    status: "archived",
-    persistedStatus: "archived",
-    lastUpdated:
-      typeof record.lastActiveAt === "number"
-        ? record.lastActiveAt
-        : typeof record.lastUpdated === "number"
-          ? record.lastUpdated
-          : undefined,
-    messageCount:
-      typeof record.turnCount === "number"
-        ? record.turnCount
-        : typeof record.messageCount === "number"
-          ? record.messageCount
-          : undefined,
+    workspaces: [{ workspaceId: workspace.id, name: workspace.name || workspace.id, location: workspace.rootPath }],
+    sessions: raw.map(item => ({
+      sessionId: String(item.sessionId ?? item.session_id ?? ""),
+      sessionName: String(item.sessionName ?? item.session_name ?? item.title ?? ""),
+      workspaceId: workspace.id,
+    })).filter(item => item.sessionId),
+    errors: [],
   };
-}
-
-function archivedTargetOptions(): { target: string } | undefined {
-  const ctx = deviceContext();
-  return fleetActive() && ctx ? { target: ctx } : undefined;
-}
-
-async function loadArchivedSessions(): Promise<void> {
-  const ticket = ++archivedLoadTicket;
-  const workspace = activeWorkspace();
-  if (!workspace) {
-    archivedSessionsFromHost.set([]);
-    archivedSessionsError.set("");
-    archivedSessionsLoading.set(false);
-    return;
-  }
-  archivedSessionsLoading.set(true);
-  archivedSessionsError.set("");
-  try {
-    const remote = isRemoteWorkspace(workspace);
-    const raw = await invokeCommand<unknown[]>(
-      "list_archived_sessions",
-      {
-        workspace_id: workspace.id,
-        workspace_path: workspace.rootPath,
-        ...(remote && workspace.connectionId ? { remote_connection_id: workspace.connectionId } : {}),
-        ...(remote && workspace.sshHost ? { remote_ssh_host: workspace.sshHost } : {}),
-      },
-      archivedTargetOptions(),
-    );
-    if (ticket !== archivedLoadTicket) return;
-    const list = (Array.isArray(raw) ? raw : [])
-      .map(normalizeArchivedSession)
-      .filter((item): item is SessionSummary => item !== null);
-    archivedSessionsFromHost.set(list);
-  } catch (error) {
-    if (ticket !== archivedLoadTicket) return;
-    archivedSessionsFromHost.set([]);
-    archivedSessionsError.set(localizeHostError(errorMessageOf(error)));
-  } finally {
-    if (ticket === archivedLoadTicket) {
-      archivedSessionsLoading.set(false);
-    }
-  }
-}
-
-async function restoreArchivedSession(row: SessionSummary): Promise<void> {
-  const workspace = activeWorkspace();
-  if (!workspace || archivedRestoring() === row.sessionId) return;
-  const route = archivedTargetOptions();
-  archivedRestoring.set(row.sessionId);
-  try {
-    await unarchiveSession(row.sessionId, row.workspaceId || workspace.id, route);
-    if (activeWorkspace()?.id === workspace.id && archivedTargetOptions()?.target === route?.target) {
-      archivedSessionsFromHost.update(list => list.filter(item => item.sessionId !== row.sessionId));
-    }
-    if (fleetActive()) {
-      void refreshFleetNavigator();
-    } else {
-      await loadSessions();
-    }
-  } catch (error) {
-    pushToast(localizeHostError(errorMessageOf(error)), "error");
-  } finally {
-    if (archivedRestoring() === row.sessionId) {
-      archivedRestoring.set(null);
-    }
-  }
-}
-
-/** `delete_all_archived_sessions` for the open workspace; the catalogue is read again after. */
-async function deleteAllArchived(): Promise<void> {
-  const workspace = activeWorkspace();
-  if (!workspace || archivedDeletingAll()) return;
-  archivedDeletingAll.set(true);
-  try {
-    const remote = isRemoteWorkspace(workspace);
-    const deleted = await invokeCommand<number>(
-      "delete_all_archived_sessions",
-      {
-        workspace_id: workspace.id,
-        workspace_path: workspace.rootPath,
-        ...(remote && workspace.connectionId ? { remote_connection_id: workspace.connectionId } : {}),
-        ...(remote && workspace.sshHost ? { remote_ssh_host: workspace.sshHost } : {}),
-      },
-      archivedTargetOptions(),
-    );
-    archivedDeleteAllOpen.set(false);
-    pushToast(tr("settings.archived.deletedAll", { count: typeof deleted === "number" ? deleted : 0 }), "success");
-    archivedSessionsFromHost.set([]);
-    await loadArchivedSessions();
-    await loadSessions();
-  } catch (error) {
-    pushToast(localizeHostError(errorMessageOf(error)), "error");
-  } finally {
-    archivedDeletingAll.set(false);
-  }
 }
 
 /**
@@ -8267,90 +8148,183 @@ function SnapshotStorageSection() {
 }
 
 function ArchivedSessionsSection() {
+  const compact = ConfigFormCompactContext();
+  const filter = signal("");
+  const search = signal("");
+  const catalog = signal<DeviceArchive | null>(null);
+  const loading = signal(false);
+  const error = signal("");
+  const pending = signal("");
+  const confirming = signal(false);
+  const visible = signal(50);
+  const target = () => fleetActive() ? deviceContext() : "";
+  const legacy = computed(() => fleetActive() && !fleetDeviceById(target())?.hostCapabilities?.includes("device_archive_v1"));
+  const rows = () => catalog()?.sessions ?? [];
+  const options = () => catalog()?.workspaces ?? [];
+  const labels = computed(() => new Map(options().map(item => [item.workspaceId,
+    item.location ? item.name + " · " + item.location : item.name])));
+  const key = (row: ArchivedSession) => JSON.stringify([row.workspaceId, row.sessionId]);
+  const busy = () => loading() || !!pending();
+  // A destructive operation must have exactly one explicit project scope.
+  const bulkOwner = () => !search().trim() && !error() && rows().length > 1
+    ? filter() || (options().length === 1 ? options()[0].workspaceId : "") : "";
+  let owner = "";
+  let ticket = 0;
+  let mounted = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  cleanup(() => { mounted = false; ++ticket; clearTimeout(timer); });
+
+  async function load() {
+    if (!mounted) return;
+    clearTimeout(timer);
+    const version = ++ticket;
+    const device = target();
+    const route = device ? { target: device } : undefined;
+    confirming.set(false);
+    loading.set(true);
+    error.set("");
+    try {
+      const result = legacy()
+        ? await legacyArchive(activeWorkspace(), route)
+        : await listDeviceArchivedSessions(filter(), search().trim(), route);
+      if (version !== ticket || device !== target()) return;
+      owner = device;
+      catalog.set(result);
+      error.set(result.errors.join("\n"));
+    } catch (cause) {
+      if (version !== ticket) return;
+      catalog.update(current => current ? { ...current, sessions: [] } : null);
+      error.set(localizeHostError(errorMessageOf(cause)));
+    } finally {
+      if (version === ticket) loading.set(false);
+    }
+  }
+
   effect(() => {
-    const _device = deviceContext();
-    const _wsId = activeWorkspace()?.id ?? "";
-    const _wsPath = activeWorkspace()?.rootPath ?? "";
-    const _total = sessionTotal();
-    void _device;
-    void _wsId;
-    void _wsPath;
-    void _total;
+    target();
+    if (legacy()) void activeWorkspace()?.id;
     untracked(() => {
-      void loadArchivedSessions();
+      batch(() => {
+        catalog.set(null);
+        filter.set("");
+        search.set("");
+        visible.set(50);
+        pending.set("");
+      });
+      void load();
     });
   });
-  const rows = () => archivedSessionsFromHost();
+
+  function changeSearch(value: string) {
+    search.set(value);
+    visible.set(50);
+    confirming.set(false);
+    ++ticket;
+    clearTimeout(timer);
+    loading.set(true);
+    timer = setTimeout(() => void load(), value.trim() ? 250 : 0);
+  }
+
+  async function mutate(action: "restore" | "delete" | "all", row?: ArchivedSession) {
+    const device = owner;
+    const workspaceId = row?.workspaceId ?? bulkOwner();
+    if (busy() || device !== target() || !workspaceId) return;
+    const route = device ? { target: device } : undefined;
+    const version = ticket;
+    pending.set(row ? key(row) : "all");
+    confirming.set(false);
+    try {
+      if (action === "all") {
+        const count = await invokeCommand<number>("delete_all_archived_sessions", { workspace_id: workspaceId }, route);
+        pushToast(tr("settings.archived.deletedAll", { count: formatCount(count) }), "success");
+      } else if (row) {
+        if (action === "restore") await unarchiveSession(row.sessionId, workspaceId, route);
+        else await deletePersistedSession(row.sessionId, workspaceId, route);
+      }
+      if (fleetActive()) void refreshFleetNavigator();
+      else if (activeWorkspace()?.id === workspaceId) void loadSessions();
+      refreshLoadedWorkspacePage(device, workspaceId);
+    } catch (cause) {
+      pushToast(localizeHostError(errorMessageOf(cause)), "error");
+    } finally {
+      if (mounted && version === ticket) {
+        pending.set("");
+        void load();
+      }
+    }
+  }
+
   return (
     <View accessibilityLabel="settings-archived">
       <SettingsGroup id="archived" title={tr("settings.page.archived")} extra={<>
         <IconButton icon="refresh" size="xs" tooltip={tr("common.refresh")}
-          accessibilityLabel="settings-archived-refresh" disabled={archivedSessionsLoading()}
-          onPress={() => void loadArchivedSessions()} />
-        <If when={!archivedSessionsLoading() && rows().length > 1}>
+          accessibilityLabel="settings-archived-refresh" disabled={busy()}
+          onPress={() => void load()} />
+        <If when={!loading() && !!bulkOwner()}>
           <InlineDeleteConfirm
-            confirming={archivedDeleteAllOpen()}
-            onConfirmingChange={next => archivedDeleteAllOpen.set(next)}
+            confirming={confirming()}
+            onConfirmingChange={next => confirming.set(next)}
             label={tr("settings.archived.deleteAll")}
-            variant="ghost"
-            size="sm"
-            loading={archivedDeletingAll()}
+            variant="ghost" size="sm" loading={pending() === "all"}
             accessibilityLabel="settings-archived-delete-all"
             confirmAccessibilityLabel="settings-archived-delete-all-confirm"
-            onConfirm={() => void deleteAllArchived()}
+            onConfirm={() => void mutate("all")}
           />
         </If>
       </>}>
-        <If when={archivedSessionsLoading()} else={
-          <If when={archivedSessionsError()} else={
-            <If when={rows().length === 0}>
-              <View accessibilityLabel="settings-archived-empty">
-                <UiTheme.Provider value={componentAppearance()}>
-                  <Empty description={tr("settings.archived.empty")} icon={<Icon name="inbox" size={26} color={palette().border} />}
-                    style={{ minHeight: 118, justifyContent: "center" }} />
-                </UiTheme.Provider>
-              </View>
-            </If>
-          }>
-            {error => <InlineBanner tone="danger" message={error()} />}
-          </If>
-        }>
-          <View style={{ alignItems: "center", padding: space.xl }}><Spinner size={14} color={palette().accent} /></View>
+        <If when={!legacy()} else={<InlineBanner tone="info" message={tr("settings.archived.legacy")} />}>
+          <View style={{ flexDirection: compact() ? "column" : "row", gap: space.md, padding: space.lg }}>
+            <View style={{ flex: compact() ? undefined : 1, minWidth: 0 }}>
+              <SearchField size="sm" value={search()} onChange={changeSearch} clearTestID="settings-archived-search-clear"
+                countLabel={loading() ? undefined : formatCount(rows().length)}
+                disabled={!!pending()} placeholder={tr("settings.archived.search")} accessibilityLabel="settings-archived-search" />
+            </View>
+            <View style={{ width: compact() ? undefined : 210 }}>
+              <SelectDropdown value={filter()} size="sm" fullWidth disabled={!!pending()}
+                accessibilityLabel="settings-archived-workspace" searchable={options().length > 8}
+                options={[{ value: "", label: tr("storage.allWorkspaces"), accessibilityLabel: "archive-scope-all" },
+                  ...options().map(item => ({ value: item.workspaceId, label: item.name,
+                    description: item.location, accessibilityLabel: "archive-scope-" + item.workspaceId }))]}
+                onChange={value => { filter.set(value); visible.set(50); void load(); }} />
+            </View>
+          </View>
         </If>
-        <If when={!archivedSessionsLoading() && !archivedSessionsError()}>
-          <Each of={rows()} key={row => row.sessionId}>
+        <If when={loading()}><View style={{ alignItems: "center", padding: space.xl }}>
+          <Spinner size={14} color={palette().accent} />
+        </View></If>
+        <If when={loading() ? "" : error()}>{message => <InlineBanner tone="danger" message={message()} />}</If>
+        <If when={!loading() && !error() && !rows().length}>
+          <View accessibilityLabel="settings-archived-empty">
+            <UiTheme.Provider value={componentAppearance()}>
+              <Empty description={tr(search().trim() ? "settings.archived.noMatches" : "settings.archived.empty")}
+                icon={<Icon name="inbox" size={26} color={palette().border} />}
+                style={{ minHeight: 118, justifyContent: "center" }} />
+            </UiTheme.Provider>
+          </View>
+        </If>
+        <If when={!loading()}>
+          <Each of={rows().slice(0, visible())} key={key}>
             {(row, index) => (
-              <SettingsRow label={row().sessionName || row().sessionId} first={index() === 0}>
+              <SettingsRow label={row().sessionName || row().sessionId}
+                description={labels().get(row().workspaceId) ?? row().workspaceId} first={index() === 0}>
                 <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
-                  <InlineDeleteConfirm
-                    label={tr("session.delete")}
-                    variant="ghost"
-                    size="sm"
+                  <InlineDeleteConfirm label={tr("session.delete")} variant="ghost" size="sm"
                     accessibilityLabel={`settings-archived-delete-${row().sessionId}`}
                     confirmAccessibilityLabel="session-delete-confirm"
                     cancelAccessibilityLabel="session-delete-cancel"
-                    onConfirm={() =>
-                      void deleteSessionTarget({
-                        sessionId: row().sessionId,
-                        deviceId: deviceContext(),
-                        workspaceId: row().workspaceId || activeWorkspace()?.id || "",
-                        title: row().sessionName || row().sessionId,
-                        archived: true,
-                      }).then(() => void loadArchivedSessions())
-                    }
-                  />
-                  <Button
-                    label={tr("settings.archived.restore")}
-                    variant="secondary"
-                    size="sm"
-                    loading={archivedRestoring() === row().sessionId}
+                    onConfirm={() => void mutate("delete", row())} />
+                  <Button label={tr("settings.archived.restore")} variant="secondary" size="sm"
+                    loading={pending() === key(row())} disabled={!!pending()}
                     accessibilityLabel={`settings-archived-restore-${row().sessionId}`}
-                    onPress={() => void restoreArchivedSession(row())}
-                  />
+                    onPress={() => void mutate("restore", row())} />
                 </View>
               </SettingsRow>
             )}
           </Each>
+          <If when={rows().length > visible()}>
+            <Button label={tr("session.showMore")} variant="ghost" accessibilityLabel="settings-archived-more"
+              onPress={() => visible.update(n => n + 50)} />
+          </If>
         </If>
       </SettingsGroup>
     </View>

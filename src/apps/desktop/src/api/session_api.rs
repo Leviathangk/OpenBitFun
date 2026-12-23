@@ -10,6 +10,7 @@ use crate::startup_trace::DesktopStartupTrace;
 use openbitfun_agent_runtime::sdk::AgentSessionLineageSnapshot;
 use openbitfun_core::agentic::coordination::get_global_scheduler;
 use openbitfun_core::agentic::persistence::{SessionBranchResult, SessionMetadataPage};
+use openbitfun_core::product_runtime::archived_sessions::{DeviceArchive, DeviceArchiveRequest};
 use openbitfun_core::service::remote_ssh::normalize_remote_workspace_path;
 use openbitfun_core::service::session::{
     DialogTurnData, SessionKind, SessionMetadata, SessionStatus, SessionTranscriptExport,
@@ -955,6 +956,19 @@ pub async fn archive_all_sessions(
     }
 
     Ok(archived_count)
+}
+
+// @backend-command
+pub async fn list_device_archived_sessions(
+    request: DeviceArchiveRequest,
+    runtime: State<'_, DesktopRuntimeContext>,
+    app_state: State<'_, AppState>,
+) -> Result<DeviceArchive, String> {
+    runtime
+        .session_application()
+        .compatibility()
+        .list_device_archived_sessions(&app_state.workspace_service, request)
+        .await
 }
 
 // @backend-command

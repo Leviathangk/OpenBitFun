@@ -137,6 +137,8 @@ pub enum PeerHostCapability {
     /// Snapshot storage inspection and cleanup (`inspect_snapshot_storage` / `clean_snapshot_storage`)
     /// are proxied over OBP for this Desktop host.
     SnapshotStorageV1,
+    /// Device-wide archive enumeration and project filtering.
+    DeviceArchiveV1,
 }
 
 impl PeerHostCapability {
@@ -203,6 +205,7 @@ impl PeerHostCapability {
         Self::MiniappMarketListingIdV1,
         Self::MiniappMarketSummariesV1,
         Self::SnapshotStorageV1,
+        Self::DeviceArchiveV1,
     ];
 
     /// The wire key of this capability.
@@ -269,6 +272,7 @@ impl PeerHostCapability {
             Self::MiniappMarketListingIdV1 => "miniapp_market_listing_id_v1",
             Self::MiniappMarketSummariesV1 => "miniapp_market_summaries_v1",
             Self::SnapshotStorageV1 => "snapshot_storage_v1",
+            Self::DeviceArchiveV1 => "device_archive_v1",
         }
     }
 
@@ -341,6 +345,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::MiniappMarketListingIdV1,
     PeerHostCapability::MiniappMarketSummariesV1,
     PeerHostCapability::SnapshotStorageV1,
+    PeerHostCapability::DeviceArchiveV1,
 ];
 
 /// The CLI peer host has no MiniApp runtime,
@@ -397,6 +402,7 @@ const CLI_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::GitTrackedChangeCountV1,
     PeerHostCapability::FileTextEncodingV1,
     PeerHostCapability::FileChunkReadV1,
+    PeerHostCapability::DeviceArchiveV1,
 ];
 
 /// The capabilities a peer host of the given kind publishes.

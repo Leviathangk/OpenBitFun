@@ -575,6 +575,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("list_archived_sessions",                                     Unaudited,   Proxied,          HANDLED),
     op("list_background_command_activities",                         Unaudited,   Proxied,          HANDLED),
     op("list_cron_jobs",                                             Unaudited,   Proxied,          HANDLED),
+    op("list_device_archived_sessions",                              Agnostic,    Proxied,          HANDLED),
     op("list_directory_files",                                       Routed,      Proxied,          HANDLED),
     op("list_manageable_subagents",                                  Routed,      Proxied,          HANDLED),
     op("list_mcp_prompts",                                           Unaudited,   Proxied,          HANDLED),

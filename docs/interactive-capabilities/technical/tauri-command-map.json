@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "d979c12ace09a107d485f682c9b750e4d7db901321c050317eb30dd74a190023",
-  "commandCount": 753,
+  "catalogDigest": "9af3814139ec07501a033bd1f18807e5baab923c22aea1d9ede84c7d363473c4",
+  "commandCount": 754,
   "coverage": {
-    "commandCount": 753,
-    "documentedCommandCount": 658,
+    "commandCount": 754,
+    "documentedCommandCount": 659,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -5979,6 +5979,23 @@
       "sourceFile": "src/apps/desktop/src/api/cron_api.rs",
       "signature": "fn list_cron_jobs(request: ListCronJobsRequest) -> Result<Vec<CronJob>, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "list_device_archived_sessions",
+      "moduleId": "session",
+      "capabilityId": "setting.data.archived",
+      "capabilityIds": [
+        "setting.data.archived"
+      ],
+      "documentedItemIds": [
+        "setting.data.archived:browse",
+        "setting.data.archived:search"
+      ],
+      "visibility": "documented",
+      "rustPath": "list_device_archived_sessions",
+      "sourceFile": "src/apps/desktop/src/api/session_api.rs",
+      "signature": "fn list_device_archived_sessions( request: DeviceArchiveRequest, runtime: State<'_, DesktopRuntimeContext>, app_state: State<'_, AppState>, ) -> Result<DeviceArchive, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "list_directory_files",

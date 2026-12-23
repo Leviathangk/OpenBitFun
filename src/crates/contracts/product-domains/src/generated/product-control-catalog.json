@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "d979c12ace09a107d485f682c9b750e4d7db901321c050317eb30dd74a190023",
+  "digest": "9af3814139ec07501a033bd1f18807e5baab923c22aea1d9ede84c7d363473c4",
   "ownerDigest": "6b7e3ff34a3a8e35c5a10892053f247752d02963e535699ea4d58954aa500e0a",
   "searchAcceptance": [
     {
@@ -43784,8 +43784,8 @@
       "categoryId": "data",
       "titleZh": "已归档会话",
       "titleEn": "Archived sessions",
-      "summaryZh": "按工作区折叠分组盘点已归档的对话历史，支持一键恢复回原项目侧栏、单条删除或移除外部导入来源，以及二次确认清空全部归档。",
-      "summaryEn": "Review archived conversations grouped by collapsible workspace headers, restore sessions back to their original workspace, delete individual native or imported entries, or clear all archives.",
+      "summaryZh": "浏览当前设备各工作区的归档会话，按工作区筛选或搜索，并在原工作区恢复或删除会话。",
+      "summaryEn": "Browse archived sessions on the selected device, filter or search across workspaces, and restore or delete sessions in their original workspace.",
       "keywordsZh": [
         "已归档会话",
         "归档管理",
@@ -43803,22 +43803,20 @@
         "clean up history"
       ],
       "highlightsZh": [
-        "按项目工作区自动分组折叠（默认收起，项目再多也清爽不刷屏）",
-        "一键“恢复”：将会话、历史轮次与视图状态完整迁回原工作区活跃列表",
-        "区分原生归档会话与外部只读历史来源（如 Codex / Zcode），安全删除不伤外部原文件",
-        "支持单条删除与顶部“全部删除”，所有破坏性清理均带明确二次确认"
+        "默认按最近活跃时间展示所有工作区的归档会话",
+        "可同时按工作区和关键词查找会话",
+        "恢复和删除均作用于会话所属工作区"
       ],
       "highlightsEn": [
-        "Grouped by collapsible workspace sections (collapsed by default so multi-project lists stay tidy)",
-        "One-click Restore brings a session and its full turn history right back into its original workspace",
-        "Distinguishes native OpenBitFun sessions from imported external history views (such as Codex / Zcode) on removal",
-        "Supports both per-session deletion and Delete All, guarded by explicit confirmation dialogs"
+        "See archived sessions across workspaces, most recently active first",
+        "Combine a workspace filter with a keyword search",
+        "Restore and delete sessions in their original workspace"
       ],
       "items": [
         {
           "id": "browse",
-          "titleZh": "按可折叠的工作区分组浏览全部已归档会话与更新时间",
-          "titleEn": "Browse archived sessions and timestamps grouped by collapsible workspace sections",
+          "titleZh": "浏览设备上的归档会话",
+          "titleEn": "Browse archived sessions on this device",
           "control": {
             "kind": "direct",
             "operations": [
@@ -43852,8 +43850,8 @@
         },
         {
           "id": "delete-all",
-          "titleZh": "明确确认后一键永久清空全部已归档会话",
-          "titleEn": "Permanently delete all archived sessions at once after explicit confirmation",
+          "titleZh": "清空一个工作区的归档会话",
+          "titleEn": "Clear archived sessions in one workspace",
           "control": {
             "kind": "direct",
             "operations": [
@@ -43864,25 +43862,25 @@
         },
         {
           "id": "search",
-          "titleZh": "通过会话侧栏或聊天框 @ 引用按标题与正文检索历史会话",
-          "titleEn": "Search historical sessions by title and content from the session panel or `@` picker",
+          "titleZh": "搜索归档会话",
+          "titleEn": "Search archived sessions",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "“通过会话侧栏或聊天框 @ 引用按标题与正文检索历史会话”结合你在聊天框或会话列表输入的实时关键词进行检索；若需要按项目找回已归档记录，智能体也会为你打开已归档会话页。",
-            "reasonEn": "“Search historical sessions by title and content from the session panel or `@` picker” runs interactively as you type keywords in the session panel or `@` picker, while Archived Sessions lets you browse and restore archived threads by workspace."
+            "reasonZh": "打开已归档会话页后，可输入关键词并选择工作区。",
+            "reasonEn": "Open Archived sessions to enter a search term and select a workspace."
           }
         }
       ],
       "stepsZh": [
-        "打开设置（⌘, / Ctrl+,），进入“数据与维护 → 已归档会话”",
-        "点击任意工作区分组标题展开该项目下的已归档会话列表",
-        "对需要继续使用的会话点“恢复”，对不再保留的记录点“删除 / 移除来源”或右上角“全部删除”"
+        "打开设置中的“设备 → 已归档会话”",
+        "选择工作区或输入会话标题、ID 或工作区名称",
+        "确认会话所属工作区，点击“恢复”或“删除”"
       ],
       "stepsEn": [
-        "Open Settings (⌘, / Ctrl+,) and go to Data & Maintenance → Archived Sessions",
-        "Click any workspace header to expand the archived threads belonging to that project",
-        "Click Restore to return a session to its workspace, or click Delete / Remove Source (or Delete All) and confirm"
+        "Open Settings → Device → Archived sessions",
+        "Choose a workspace or enter a session title, ID, or workspace name",
+        "Check the workspace and choose Restore or Delete"
       ],
       "agentExamplesZh": [
         "打开已归档会话管理页",
@@ -44013,24 +44011,22 @@
         "restore session",
         "unarchive",
         "clean up history",
-        "按项目工作区自动分组折叠（默认收起，项目再多也清爽不刷屏）",
-        "一键“恢复”：将会话、历史轮次与视图状态完整迁回原工作区活跃列表",
-        "区分原生归档会话与外部只读历史来源（如 Codex / Zcode），安全删除不伤外部原文件",
-        "支持单条删除与顶部“全部删除”，所有破坏性清理均带明确二次确认",
-        "Grouped by collapsible workspace sections (collapsed by default so multi-project lists stay tidy)",
-        "One-click Restore brings a session and its full turn history right back into its original workspace",
-        "Distinguishes native OpenBitFun sessions from imported external history views (such as Codex / Zcode) on removal",
-        "Supports both per-session deletion and Delete All, guarded by explicit confirmation dialogs",
-        "按可折叠的工作区分组浏览全部已归档会话与更新时间",
-        "Browse archived sessions and timestamps grouped by collapsible workspace sections",
+        "默认按最近活跃时间展示所有工作区的归档会话",
+        "可同时按工作区和关键词查找会话",
+        "恢复和删除均作用于会话所属工作区",
+        "See archived sessions across workspaces, most recently active first",
+        "Combine a workspace filter with a keyword search",
+        "Restore and delete sessions in their original workspace",
+        "浏览设备上的归档会话",
+        "Browse archived sessions on this device",
         "一键取消归档并将选中会话连同完整轮次恢复回原工作区",
         "Unarchive and restore a selected session with all its turns back to its original workspace",
         "二次确认后永久删除单条归档会话，或移除导入的外部会话来源",
         "Permanently delete a selected archived session or remove an imported external source after confirmation",
-        "明确确认后一键永久清空全部已归档会话",
-        "Permanently delete all archived sessions at once after explicit confirmation",
-        "通过会话侧栏或聊天框 @ 引用按标题与正文检索历史会话",
-        "Search historical sessions by title and content from the session panel or `@` picker",
+        "清空一个工作区的归档会话",
+        "Clear archived sessions in one workspace",
+        "搜索归档会话",
+        "Search archived sessions",
         "打开已归档会话管理页",
         "带我恢复之前归档的一个旧会话",
         "Open Archived Sessions settings",

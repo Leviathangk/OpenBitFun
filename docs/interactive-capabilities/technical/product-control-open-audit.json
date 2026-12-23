@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "d979c12ace09a107d485f682c9b750e4d7db901321c050317eb30dd74a190023",
+  "catalogDigest": "9af3814139ec07501a033bd1f18807e5baab923c22aea1d9ede84c7d363473c4",
   "count": 151,
   "reasonCounts": {
     "externalAuth": 3,
@@ -2677,16 +2677,17 @@
     {
       "capabilityId": "setting.data.archived",
       "itemId": "search",
-      "titleZh": "通过会话侧栏或聊天框 @ 引用按标题与正文检索历史会话",
-      "titleEn": "Search historical sessions by title and content from the session panel or `@` picker",
+      "titleZh": "搜索归档会话",
+      "titleEn": "Search archived sessions",
       "reasonCode": "unstructuredInteraction",
-      "reasonZh": "“通过会话侧栏或聊天框 @ 引用按标题与正文检索历史会话”结合你在聊天框或会话列表输入的实时关键词进行检索；若需要按项目找回已归档记录，智能体也会为你打开已归档会话页。",
-      "reasonEn": "“Search historical sessions by title and content from the session panel or `@` picker” runs interactively as you type keywords in the session panel or `@` picker, while Archived Sessions lets you browse and restore archived threads by workspace.",
+      "reasonZh": "打开已归档会话页后，可输入关键词并选择工作区。",
+      "reasonEn": "Open Archived sessions to enter a search term and select a workspace.",
       "presentationTarget": {
         "kind": "settings",
         "pageId": "data.archived"
       },
       "evidence": [
+        "command:list_device_archived_sessions",
         "command:search_referenceable_sessions",
         "command:search_session_content"
       ]
