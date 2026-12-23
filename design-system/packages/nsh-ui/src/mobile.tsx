@@ -8,7 +8,7 @@ import { Avatar, Card } from "./content";
 import { Alert, type AlertTone } from "./feedback";
 import { Checkbox, Input, NumberInput, Radio, SegmentedControl, Textarea } from "./forms";
 import { StatusPill } from "./selection";
-import { MOTION_DURATION, MOTION_LINEAR, motionReduced, desktopWheelLineHeight } from "./motion";
+import { MOTION_DURATION, MOTION_EASE_OUT, MOTION_SPRING, motionReduced, desktopWheelLineHeight } from "./motion";
 import { Spinner } from "./spinner";
 import { Switch } from "./switch";
 
@@ -193,6 +193,8 @@ export function MobileDisclosure(props: { title: string; open: boolean; disabled
   metadata?: JSX.Element; children: JSX.Element; onToggle: () => void; style?: MobileStyle }) {
   return <Collapsible
     open={props.open}
+    reveal
+    revealSpring={MOTION_SPRING.reveal}
     style={props.style}
     content={props.children}
   >
@@ -201,8 +203,8 @@ export function MobileDisclosure(props: { title: string; open: boolean; disabled
         {props.metadata}<View style={{
           transform: [{ rotate: props.open ? "180deg" : "0deg" }],
           transitionProperty: motionReduced() ? "none" : "transform",
-          transitionDuration: motionReduced() ? 0 : MOTION_DURATION.fast,
-          transitionTimingFunction: MOTION_LINEAR,
+          transitionDuration: motionReduced() ? 0 : MOTION_DURATION.slow,
+          transitionTimingFunction: MOTION_EASE_OUT,
         }}><Glyph paths="chevron-down" size={16} tone="muted" /></View>
       </View>} />
   </Collapsible>;
@@ -393,7 +395,7 @@ function MobileNavigationBar(props: MobileNavigationBarProps) {
         onPress={() => item().onPress()} focusVisibleStyle={focusPaint()} activeStyle={{ transform: [{ scale: 0.96 }] }}
         style={{ flex: 1, minWidth: 0, paddingHorizontal: space(1), alignItems: "center", justifyContent: "center",
           gap: space(1) / 2, cursor: "pointer", userSelect: "none", transitionProperty: "transform",
-          transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: "linear" }}>
+          transitionDuration: MOTION_DURATION.fast, transitionTimingFunction: MOTION_EASE_OUT }}>
         <View style={{ width: iconSize(), height: iconSize(), alignItems: "center", justifyContent: "center" }}>
           {item().renderIcon(color())}
           <If when={count() > 0}>

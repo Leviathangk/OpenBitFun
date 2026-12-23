@@ -291,6 +291,7 @@ import {
   createSheetMotion,
   dockedPaneEnterMotion,
   dockedPaneEnterSpec,
+  notePress,
   paintTransition,
   pressTransition,
   tactileActiveStyle,
@@ -367,7 +368,7 @@ import {
 import { PhoneTabBar, deviceGlyphIcon, type PhoneTab } from "./src/ui/fleet";
 import { PhoneMaterial } from "./src/ui/phone/PhoneMaterial";
 import { PhoneNavigationBar } from "./src/ui/phone/PhoneNavigationBar";
-import { PhoneEdgeBackGesture } from "./src/ui/phone/PhoneEdgeBackGesture";
+import { edgeBackLanding, PhoneEdgeBackGesture } from "./src/ui/phone/PhoneEdgeBackGesture";
 import { WhiteboardRenderer } from "./src/ui/WhiteboardRenderer";
 import { BrowserPageLayer, BrowserScene } from "./src/scenes/BrowserScene";
 import type { SettingsPageId } from "./src/settingsStore";
@@ -3474,6 +3475,53 @@ function AuxPaneSheet() {
   );
 }
 
+/** Shell width when the docked sidebar last went away; null before the first time. */
+let sidebarHiddenAt: number | null = null;
+
+/** The slot takes its width at once, like `SideAuxPane`; what is in it glides in from the edge. */
+function DockedSidebarFrame(props: { handle: JSX.Element }) {
+  // Neither launch nor a window that grew wide enough is somebody opening it.
+  const enter = sidebarHiddenAt !== null && sidebarHiddenAt === untracked(shellWidth)
+    ? dockedPaneEnterMotion("left")
+    : null;
+  cleanup(() => { sidebarHiddenAt = untracked(shellWidth); });
+  return (
+    <View
+      style={{
+        position: "relative",
+        zIndex: 2,
+        flexDirection: "row",
+        height: "100%",
+        minHeight: 0,
+        maxWidth: "58%",
+        flexShrink: 0,
+      }}
+    >
+      <View
+        testID="docked-sidebar"
+        style={[{
+          // The saved sidebar width includes the window gutter so moving the
+          // sidebar inward keeps the divider and the canvas in place.
+          width: navWidth() - canvasTopInset(),
+          marginLeft: canvasTopInset(),
+          marginTop: hasWindowsTitleBar() ? space.sm : canvasTopInset(),
+          paddingBottom: platform.name === "harmonyos" ? safeArea().bottom : 0,
+          flexShrink: 1,
+          minWidth: layout.navMinWidth - canvasTopInset(),
+          maxWidth: layout.navMaxWidth - canvasTopInset(),
+          minHeight: 0,
+          flexDirection: "column",
+          backgroundColor: palette().chromeBg,
+        }, enter?.style]}
+      >
+        <If when={!hasWindowsTitleBar()}><NavBar windowInset={canvasTopInset()} /></If>
+        <NavPanel />
+      </View>
+      {props.handle}
+    </View>
+  );
+}
+
 /** The same side panel stays mounted when the workspace changes its presentation. */
 function SideAuxPane() {
   const left = () => auxPaneSide() === "left";
@@ -3897,6 +3945,11 @@ function StudioApp() {
     if (current === lastGroup) return swapDir;
     const prev = lastGroup;
     lastGroup = current;
+    // The finger already carries the page across: a second slide on top would fight it.
+    if (untracked(edgeBackLanding)) {
+      swapDir = 0;
+      return 0;
+    }
     if (!untracked(compactShell)) {
       swapDir = 0;
       return 0;
@@ -3958,6 +4011,7 @@ function StudioApp() {
           if (height > 0 && Math.abs(height - shellHeight()) > 1) shellHeight.set(height);
         });
       }}
+      onTouchStartCapture={event => notePress(event.pageX, event.pageY)}
       style={{
         flex: 1,
         minWidth: 0,
@@ -3970,59 +4024,31 @@ function StudioApp() {
       {/* Left Recessed Navigation Chrome */}
       <If when={sidebarDocked()}>
         <SurfaceContext.Provider value="chrome">
-          <View
-            style={{
-              position: "relative",
-              zIndex: 2,
-              flexDirection: "row",
-              height: "100%",
-              minHeight: 0,
-              maxWidth: "58%",
-              flexShrink: 0,
-            }}
-          >
-            <View
-              testID="docked-sidebar"
-              style={{
-                // The saved sidebar width includes the window gutter so moving the
-                // sidebar inward keeps the divider and the canvas in place.
-                width: navWidth() - canvasTopInset(),
-                marginLeft: canvasTopInset(),
-                marginTop: hasWindowsTitleBar() ? space.sm : canvasTopInset(),
-                paddingBottom: platform.name === "harmonyos" ? safeArea().bottom : 0,
-                flexShrink: 1,
-                minWidth: layout.navMinWidth - canvasTopInset(),
-                maxWidth: layout.navMaxWidth - canvasTopInset(),
-                minHeight: 0,
-                flexDirection: "column",
-                backgroundColor: palette().chromeBg,
-              }}
-            >
-              <If when={!hasWindowsTitleBar()}><NavBar windowInset={canvasTopInset()} /></If>
-              <NavPanel />
-            </View>
-            <SplitHandle
-              surface="chrome"
-              seam={false}
-              accessibilityLabel="nav-split-handle"
-              style={{ position: "absolute", top: 0, bottom: 0, right: -6, width: 12 }}
-              keyboardResize={{ value: navWidth(), min: layout.navMinWidth, max: layout.navMaxWidth, setValue: setNavWidth }}
-              onDragStateChange={dragging => {
-                navDragWidth = dragging ? navWidth() : null;
-              }}
-              onDelta={delta => {
-                // The drag follows the pointer past the minimum; far enough left, it folds.
-                navDragWidth = (navDragWidth ?? navWidth()) + delta;
-                if (navDragWidth < NAV_COLLAPSE_WIDTH) {
-                  navDragWidth = null;
-                  drawerOpen.set(false);
-                  return;
-                }
-                setNavWidth(navDragWidth);
-              }}
-              onReset={() => setNavWidth(NAV_DEFAULT_WIDTH)}
-            />
-          </View>
+          <DockedSidebarFrame
+            handle={
+              <SplitHandle
+                surface="chrome"
+                seam={false}
+                accessibilityLabel="nav-split-handle"
+                style={{ position: "absolute", top: 0, bottom: 0, right: -6, width: 12 }}
+                keyboardResize={{ value: navWidth(), min: layout.navMinWidth, max: layout.navMaxWidth, setValue: setNavWidth }}
+                onDragStateChange={dragging => {
+                  navDragWidth = dragging ? navWidth() : null;
+                }}
+                onDelta={delta => {
+                  // The drag follows the pointer past the minimum; far enough left, it folds.
+                  navDragWidth = (navDragWidth ?? navWidth()) + delta;
+                  if (navDragWidth < NAV_COLLAPSE_WIDTH) {
+                    navDragWidth = null;
+                    drawerOpen.set(false);
+                    return;
+                  }
+                  setNavWidth(navDragWidth);
+                }}
+                onReset={() => setNavWidth(NAV_DEFAULT_WIDTH)}
+              />
+            }
+          />
         </SurfaceContext.Provider>
       </If>
 

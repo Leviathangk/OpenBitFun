@@ -379,7 +379,7 @@ export const optionalDependencyFeatureOwnerRules = [
       'product-domains optional runtime dependencies must stay owned by explicit product-domain features',
     dependencies: [
       { depName: 'dirs', ownerFeatures: ['miniapp'] },
-      { depName: 'log', ownerFeatures: ['function-agents'] },
+      { depName: 'log', ownerFeatures: ['function-agents', 'miniapp'] },
       { depName: 'hex', ownerFeatures: ['external-sources', 'miniapp', 'plugin-source'] },
       { depName: 'sha2', ownerFeatures: ['external-sources', 'miniapp', 'plugin-source'] },
       { depName: 'which', ownerFeatures: ['miniapp'] },

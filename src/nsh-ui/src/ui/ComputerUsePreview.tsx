@@ -70,7 +70,7 @@ export function ComputerUsePreview(props: {
   let thumb: ViewRef | null = null;
   let mounted = true;
   const lightboxSource = () => mounted && src() ? loaded() || src() : "";
-  const enlarge = () => void openImageLightboxFromRef({ src: lightboxSource, title: title() }, thumb);
+  const enlarge = () => void openImageLightboxFromRef({ src: lightboxSource, title: title(), sourceFit: "contain" }, thumb);
   const dismiss = () => {
     if (lightboxImage()?.src === lightboxSource) closeImageLightbox();
   };

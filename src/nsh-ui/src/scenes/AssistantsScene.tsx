@@ -132,9 +132,16 @@ import {
   visualEditBlock,
   VisualEditNotice,
 } from "../ui/markdownEditor";
+import {
+  ARTWORK_PEAK,
+  ArtworkEnd,
+  artworkExtraStyle,
+  type ArtworkFlight,
+} from "../ui/artworkFlight";
 import type { MarkdownImageWorkspace } from "../ui/markdownDocumentImage";
 import {
   MOTION_DURATION,
+  createGroupEntrance,
   paintTransition,
   pressTransition,
   tactileActiveStyle,
@@ -312,7 +319,12 @@ function assistantMeta(item: AssistantWorkspaceView): string {
     .join(" · ");
 }
 
-function AssistantRow(props: { item: AssistantWorkspaceView }) {
+/** Beside each other the list and the editor show the avatar twice, so it is not one element. */
+function sharedAvatarName(id: string): string | undefined {
+  return listDetailFlow() ? `assistant-artwork-${id}` : undefined;
+}
+
+function AssistantRow(props: { item: AssistantWorkspaceView; artwork: ArtworkFlight }) {
   return (
     <ResourceRow
       title={props.item.name}
@@ -321,14 +333,18 @@ function AssistantRow(props: { item: AssistantWorkspaceView }) {
       inlineMetadata
       selected={!listDetailFlow() && selectedAssistantId() === props.item.id}
       leading={
-        <AssistantAvatar
-          avatar={props.item.identity.avatar}
-          emoji={props.item.identity.emoji}
-          name={props.item.name}
-          size={space.x3l}
-          active={selectedAssistantId() === props.item.id}
-          accessibilityLabel={`assistant-avatar-${props.item.id}`}
-        />
+        <ArtworkEnd flight={props.artwork} name={sharedAvatarName(props.item.id)} size={space.x3l}>
+          {size => (
+            <AssistantAvatar
+              avatar={props.item.identity.avatar}
+              emoji={props.item.identity.emoji}
+              name={props.item.name}
+              size={size}
+              active={selectedAssistantId() === props.item.id}
+              accessibilityLabel={`assistant-avatar-${props.item.id}`}
+            />
+          )}
+        </ArtworkEnd>
       }
       metadata={
         <If when={primaryAssistantId() === props.item.id}>
@@ -350,7 +366,7 @@ function AssistantRow(props: { item: AssistantWorkspaceView }) {
       }
       onOpen={() => {
         studioMenuOpen.set(false);
-        openAssistantConfig(props.item.id);
+        void props.artwork.change(sharedAvatarName(props.item.id), () => openAssistantConfig(props.item.id));
       }}
       actions={
         <If when={assistantsEmbedded()}>
@@ -416,7 +432,7 @@ function CreateAssistantRow() {
   );
 }
 
-function CompanionsRail() {
+function CompanionsRail(props: { enter: ReturnType<typeof createGroupEntrance>; artwork: ArtworkFlight }) {
   return (
     <View
       style={{
@@ -542,8 +558,8 @@ function CompanionsRail() {
           </If>
           <If when={assistants().length > 0}>
             <View style={{ gap: space.xs }}>
-              <ResourceList items={galleryAssistants()} keyOf={item => item.id}>
-                {item => <AssistantRow item={item()} />}
+              <ResourceList items={galleryAssistants()} keyOf={item => item.id} enter={props.enter}>
+                {item => <AssistantRow item={item()} artwork={props.artwork} />}
               </ResourceList>
               <If when={assistants().length < 3}>
                 <CreateAssistantRow />
@@ -556,7 +572,7 @@ function CompanionsRail() {
   );
 }
 
-function AssistantLibraryList() {
+function AssistantLibraryList(props: { enter: ReturnType<typeof createGroupEntrance>; artwork: ArtworkFlight }) {
   return (
     <Scroll wheelLineHeight={desktopWheelLineHeight()} smoothWheel style={{ flex: 1, minHeight: 0 }}>
       <LibraryToolbar
@@ -647,8 +663,9 @@ function AssistantLibraryList() {
           />
         </If>
         <If when={visibleGalleryAssistants().length > 0}>
-          <ResourceList items={visibleGalleryAssistants()} keyOf={item => item.id} accessibilityLabel="assistants-list">
-            {item => <AssistantRow item={item()} />}
+          <ResourceList items={visibleGalleryAssistants()} keyOf={item => item.id} accessibilityLabel="assistants-list"
+            enter={props.enter}>
+            {item => <AssistantRow item={item()} artwork={props.artwork} />}
           </ResourceList>
         </If>
       </View>
@@ -709,7 +726,7 @@ function AvatarPickerLabel(props: { label: string }) {
  * emoji presets and one custom symbol. Every choice is written into
  * IDENTITY.md at once (`chooseAvatarPreset` / `chooseAvatarEmoji`).
  */
-function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }) {
+function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number; artwork: ArtworkFlight }) {
   const selectedPreset = () => props.assistant.identity.avatar || !props.assistant.identity.emoji
     ? assistantAvatarPreset(props.assistant.identity.avatar)
     : null;
@@ -733,17 +750,22 @@ function AvatarPicker(props: { assistant: AssistantWorkspaceView; size: number }
         activeStyle={tactileActiveStyle(0.96)}
         focusVisibleStyle={focusRingStyle()}
       >
-        <AssistantAvatar
-          avatar={props.assistant.identity.avatar}
-          emoji={props.assistant.identity.emoji}
-          name={props.assistant.name}
-          size={props.size}
-        />
+        <ArtworkEnd flight={props.artwork} name={sharedAvatarName(props.assistant.id)} size={props.size}>
+          {size => (
+            <AssistantAvatar
+              avatar={props.assistant.identity.avatar}
+              emoji={props.assistant.identity.emoji}
+              name={props.assistant.name}
+              size={size}
+            />
+          )}
+        </ArtworkEnd>
         <View
           style={{
             position: "absolute",
             right: -space.hair,
             bottom: -space.hair,
+            ...artworkExtraStyle(props.artwork, sharedAvatarName(props.assistant.id)),
             width: 16,
             height: 16,
             borderRadius: radii.pill,
@@ -1076,7 +1098,7 @@ function personaImageWorkspace(assistant: AssistantWorkspaceView): MarkdownImage
   return { deviceId: deviceContext(), workspaceId: assistant.id, workspacePath: assistant.rootPath, remote: false };
 }
 
-function PersonaStudioPane() {
+function PersonaStudioPane(props: { artwork: ArtworkFlight }) {
   const modeOptions = () => [
     { value: "preview" as MarkdownDocumentMode, label: tr("common.preview"), accessibilityLabel: "persona-preview" },
     { value: "visual" as MarkdownDocumentMode, label: tr("doc.richText"), accessibilityLabel: "persona-rich-text" },
@@ -1111,8 +1133,8 @@ function PersonaStudioPane() {
               showBack={listDetailFlow()}
               backLabel={tr("assistants.title")}
               backAccessibilityLabel="assistants-back"
-              onBack={openAssistantGallery}
-              leading={<AvatarPicker assistant={assistant()} size={44} />}
+              onBack={() => void props.artwork.change(sharedAvatarName(assistant().id), openAssistantGallery)}
+              leading={<AvatarPicker assistant={assistant()} size={ARTWORK_PEAK} artwork={props.artwork} />}
               title={
                 <View style={{ flexDirection: "row", alignItems: "center", minWidth: 0, gap: space.sm }}>
                   <AssistantNameEditor assistant={assistant()} />
@@ -1619,7 +1641,7 @@ function NewAssistantModal() {
   );
 }
 
-export function AssistantsScene(props: { embedded?: boolean }) {
+export function AssistantsScene(props: { embedded?: boolean; artwork: ArtworkFlight }) {
   assistantsEmbedded.set(Boolean(props.embedded));
   cleanup(() => assistantsEmbedded.set(false));
   bindShortcutById(
@@ -1636,6 +1658,7 @@ export function AssistantsScene(props: { embedded?: boolean }) {
   studioTab.set("persona");
   personaSourceMode.set(false);
   personaPreview.set(false);
+  const enterRow = createGroupEntrance();
   let initialMount = true;
   let lastDevice = untracked(() => deviceContext());
   effect(() => {
@@ -1682,12 +1705,12 @@ export function AssistantsScene(props: { embedded?: boolean }) {
     >
       {/* Regular: list rail beside the studio. Compact: the list is the landing, the studio replaces it. */}
       <If when={!listDetailFlow() || !compactDetailOpen() || !selectedAssistant()}>
-        <If when={assistantsEmbedded()} else={<CompanionsRail />}>
-          <AssistantLibraryList />
+        <If when={assistantsEmbedded()} else={<CompanionsRail enter={enterRow} artwork={props.artwork} />}>
+          <AssistantLibraryList enter={enterRow} artwork={props.artwork} />
         </If>
       </If>
       <If when={!listDetailFlow() || (compactDetailOpen() && Boolean(selectedAssistant()))}>
-        <PersonaStudioPane />
+        <PersonaStudioPane artwork={props.artwork} />
       </If>
       <NewAssistantModal />
     </View>

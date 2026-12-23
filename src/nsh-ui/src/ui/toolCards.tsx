@@ -1315,7 +1315,7 @@ function ToolImagePreview(props: { src: string }) {
         ref={el => { thumbRef = el; }}
         role="button"
         accessibilityLabel="tool-image-preview"
-        onPress={() => void openImageLightboxFromRef({ src: props.src }, thumbRef)}
+        onPress={() => void openImageLightboxFromRef({ src: props.src, sourceFit: "contain" }, thumbRef)}
         style={{
           alignSelf: "flex-start",
           borderRadius: radii.sm,

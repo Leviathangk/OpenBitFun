@@ -214,10 +214,12 @@ impl CronService {
         }
     }
 
+    /// Every job, oldest first.
     pub async fn list_jobs(&self) -> Vec<CronJob> {
         self.refresh_from_store_when_standby().await;
-        let jobs = self.jobs.read().await;
-        jobs.values().cloned().collect::<Vec<_>>()
+        let mut jobs: Vec<_> = self.jobs.read().await.values().cloned().collect();
+        sort_jobs_oldest_first(&mut jobs);
+        jobs
     }
 
     /// Re-runs the one-time legacy workspace-ID upgrade for loaded jobs whose
@@ -1425,6 +1427,13 @@ fn now_ms() -> i64 {
     Utc::now().timestamp_millis()
 }
 
+/// The store is a hash map: without this a list would come back in another order after a restart.
+fn sort_jobs_oldest_first(jobs: &mut [CronJob]) {
+    jobs.sort_by(|left, right| {
+        (left.created_at_ms, &left.id).cmp(&(right.created_at_ms, &right.id))
+    });
+}
+
 fn generate_cron_job_id(jobs: &HashMap<String, CronJob>) -> String {
     loop {
         let uuid = Uuid::new_v4().simple().to_string();
@@ -1506,6 +1515,25 @@ mod tests {
             state: CronJobState::default(),
             report_policy: Default::default(),
         }
+    }
+
+    #[test]
+    fn listed_jobs_are_oldest_first_with_a_stable_tie_break() {
+        let mut jobs: Vec<_> = [("b", 5), ("newest", 9), ("a", 5), ("oldest", 1)]
+            .into_iter()
+            .map(|(id, created_at_ms)| {
+                let mut job = sample_job(CronSchedule::Every {
+                    every_ms: 60_000,
+                    anchor_ms: None,
+                });
+                job.id = id.to_string();
+                job.created_at_ms = created_at_ms;
+                job
+            })
+            .collect();
+        sort_jobs_oldest_first(&mut jobs);
+        let ids: Vec<_> = jobs.iter().map(|job| job.id.as_str()).collect();
+        assert_eq!(ids, ["oldest", "a", "b", "newest"]);
     }
 
     #[test]

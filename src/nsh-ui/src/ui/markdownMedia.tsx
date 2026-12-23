@@ -20,7 +20,7 @@
 //   so embedded videos and audio render natively with `<Video>` and degrade
 //   clearly when oversized or unreachable.
 
-import { effect, Image, openUrl, signal, Text, untracked, Video, View } from "nsh";
+import { effect, Image, openUrl, signal, Text, untracked, Video, View, type ViewRef } from "nsh";
 import type { TextViewImage } from "nsh/base";
 import { readFileContent } from "../api";
 import { BoundedLruCache } from "../boundedCache";
@@ -41,7 +41,8 @@ import { toolIsRemote, toolWorkspaceKey, toolWorkspaceRoot } from "../auxScope";
 import { openInAuxPane } from "../state";
 import { layout, palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
-import { openImageLightbox } from "./ImageLightbox";
+import { openImageLightboxFromRef } from "./ImageLightbox";
+import { measureViewRect, recentPress } from "./motion";
 import { resolveOpenBitFunFileUri, type SessionArtifactContext } from "./markdown";
 import { Button } from "./primitives";
 
@@ -642,6 +643,22 @@ function ImageFallbackChip(props: { label: string; failed: boolean }) {
  * remote workspace, `data:`, or `https://`) with intrinsic aspect-ratio sizing
  * so it never collapses to 0px and degrades cleanly on load errors.
  */
+/** Mounted Markdown images by the source they show. `TextView` reports a press on one without its view. */
+const markdownImageViews = new Map<string, Set<ViewRef>>();
+
+/** The image that was pressed: the one under the press when the page shows the source more than once. */
+async function pressedMarkdownImage(src: string): Promise<ViewRef | null> {
+  const views = [...(markdownImageViews.get(src) ?? [])];
+  if (views.length < 2) return views[0] ?? null;
+  const press = recentPress();
+  if (!press) return null;
+  const rects = await Promise.all(views.map(measureViewRect));
+  return views.find((_view, index) => {
+    const rect = rects[index];
+    return rect && press.x >= rect.x && press.x <= rect.x + rect.width && press.y >= rect.y && press.y <= rect.y + rect.height;
+  }) ?? null;
+}
+
 export function MarkdownImageView(props: MarkdownImageViewProps) {
   const remote = () => mediaIsRemote(props);
   const target = () => resolveMarkdownMediaTarget(props.image.src, props);
@@ -677,6 +694,19 @@ export function MarkdownImageView(props: MarkdownImageViewProps) {
     }
     return "";
   };
+
+  const view = signal<ViewRef | null>(null);
+  effect(() => {
+    const node = view();
+    const src = source();
+    if (!node || !src) return;
+    const views = markdownImageViews.get(src) ?? new Set<ViewRef>();
+    markdownImageViews.set(src, views.add(node));
+    return () => {
+      views.delete(node);
+      if (views.size === 0 && markdownImageViews.get(src) === views) markdownImageViews.delete(src);
+    };
+  });
 
   // Probe intrinsic image dimensions whenever `source()` changes.
   effect(() => {
@@ -758,6 +788,7 @@ export function MarkdownImageView(props: MarkdownImageViewProps) {
     >
       {src => (
         <Image
+          ref={node => view.set(node)}
           src={src()}
           accessibilityLabel={displayName()}
           onLoad={event => {
@@ -1122,7 +1153,7 @@ export async function openMarkdownImageInLightbox(
   const title = image.alt || image.title || undefined;
   const resolved = await loadWorkspaceImageDataUrl(image.src, options);
   if (resolved) {
-    openImageLightbox({ src: resolved, title });
+    await openImageLightboxFromRef({ src: resolved, title, sourceFit: "contain" }, await pressedMarkdownImage(resolved));
     return;
   }
   const target = resolveMarkdownMediaTarget(image.src, options);

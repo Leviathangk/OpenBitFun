@@ -594,6 +594,7 @@ import {
 import { ExternalBrowserSection } from "../ui/externalBrowser";
 // wave22-p5 settings parity: shortcut remapping, desktop control permissions, settings export/import.
 import { keymap } from "nsh";
+import { edgeBackLanding } from "../ui/phone/PhoneEdgeBackGesture";
 import { keyHintTokenGap, splitKeyHintTokens } from "../../../../design-system/packages/nsh-ui/src/selection";
 import { bindPickerNavigation } from "../ui/pickerNavigation";
 import { FieldInput, resolveTooltip, EmptyStateCard, TextField } from "../ui/primitives";
@@ -9428,6 +9429,11 @@ export function SettingsScene(props: { dockedNavigation?: boolean; shellBackButt
     if (next === lastSwapKey) return settingsSwapDir;
     const prev = lastSwapKey;
     lastSwapKey = next;
+    // A swipe back carries the page across itself.
+    if (untracked(edgeBackLanding)) {
+      settingsSwapDir = 0;
+      return 0;
+    }
     if (prev === "compact-list" && next !== "compact-list") {
       settingsSwapDir = 1;
       return 1;

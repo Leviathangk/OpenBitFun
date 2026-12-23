@@ -3,7 +3,7 @@ import { View, type JSX, type StyleProp, type ViewProps, type ViewStyle } from "
 import { ContextMenu, Menu as NativeMenu, MenuItem as NativeMenuItem, MenuSeparator as NativeMenuSeparator, Submenu } from "nsh/base";
 import { focusPaint, Glyph, sizeToken, space, TextLabel, textRecipe, token } from "./appearance";
 import { Button } from "./controls";
-import { MOTION_DURATION } from "./motion";
+import { MOTION_DURATION, MOTION_EASE_OUT } from "./motion";
 import { KeyHint } from "./selection";
 import { overlayFrameStyle } from "./surfaces";
 import { resolveTooltipElement } from "./tooltipBubble";
@@ -36,7 +36,7 @@ function PopupRow(props: RowProps & { role: "menuitem" | "option" }) {
       backgroundColor: props.highlighted && !props.disabled ? hover() : "transparent",
       cursor: props.disabled ? "not-allowed" : "pointer", userSelect: "none",
       transitionProperty: "background-color, transform", transitionDuration: MOTION_DURATION.fast,
-      transitionTimingFunction: "linear",
+      transitionTimingFunction: MOTION_EASE_OUT,
     }, props.style]}
     disabledStyle={{ opacity: 0.45 }}
     hoverStyle={props.hoverable === false ? undefined : (props.hoverStyle ?? { backgroundColor: props.disabled ? "transparent" : hover() })}

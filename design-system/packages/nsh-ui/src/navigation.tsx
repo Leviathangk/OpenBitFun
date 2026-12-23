@@ -5,7 +5,7 @@ import { focusPaint, lineBoxHeight, sizeToken, space, TextLabel, token, useAppea
 import { NumberBadge, ScrollArea } from "./content";
 import { IconButton } from "./controls";
 import { ControlBackground } from "./fieldSurface";
-import { MOTION_DURATION } from "./motion";
+import { MOTION_DURATION, MOTION_EASE_OUT } from "./motion";
 import { resolveTooltipElement } from "./tooltipBubble";
 
 const navigationSize = (name: string) => sizeToken(`layout.navigationPanel.${name}`);
@@ -411,7 +411,7 @@ export function PillTabs(props: {
           cursor: "pointer", userSelect: "none",
           transitionProperty: "background-color, transform",
           transitionDuration: MOTION_DURATION.fast,
-          transitionTimingFunction: "linear",
+          transitionTimingFunction: MOTION_EASE_OUT,
         }}
         activeStyle={{ transform: [{ scale: 0.97 }] }}
         focusVisibleStyle={focusPaint()}
@@ -692,7 +692,7 @@ export function SplitHandle(props: SplitHandleProps) {
           backgroundColor: dragging() ? activeColor() : hoverColor(),
           transitionProperty: "opacity, transform, background-color",
           transitionDuration: duration(),
-          transitionTimingFunction: "linear",
+          transitionTimingFunction: MOTION_EASE_OUT,
         }}
       />
     </View>
