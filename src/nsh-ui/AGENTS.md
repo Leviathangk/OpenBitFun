@@ -296,7 +296,10 @@ switcher in the main flow.
   Canvas `draw` callbacks instead of CSS boxes or 2-letter monograms.
 - `src/ui/motion.tsx`: layout and transition helpers (`animateLayout`,
   `enterMotion`, `SceneTransition` via NSH `<ShaderTransition>` `fallback="fade"`,
-  and animated `Spinner`).
+  `createGroupEntrance`, and animated `Spinner`); `src/ui/artworkFlight.tsx` flies a
+  picture between a list row and the page it opens. Fade and paint
+  linearly; move and resize with `MOTION_SPRING` or `MOTION_EASE_OUT`; never add bounce.
+  Give a list that remounts inside a living scene the scene's own `createGroupEntrance()`.
 - `src/ui/overlays.tsx`: Layer-4 overlay system (`ModalDialog` centered inside a
   full-bleed `<Overlay>` wrapping `ModalHeader`, bounded scrollable `ModalBody`
   `<Scroll style={{ flexShrink: 1, minHeight: 0, maxHeight: 540 }}>`, and

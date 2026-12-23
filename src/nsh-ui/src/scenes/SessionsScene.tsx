@@ -571,7 +571,10 @@ import {
   BrandSpinner,
   ElapsedDurationText,
   MOTION_DURATION,
+  MOTION_EASE_OUT_BEZIER,
   MOTION_LINEAR,
+  MOTION_SPRING,
+  createGroupEntrance,
   MorphSlot,
   REDUCED_MOTION_FADE_MS,
   SlidingRowHighlight,
@@ -4316,6 +4319,7 @@ function WelcomeStudio(props: {
         avatar={showAssistant() ? <AssistantAvatar size={narrow() ? 40 : 56} /> : undefined}
         markColor={palette().text}
         titleTestID={props.greetingTestID ?? "assistant-welcome-greeting"}
+        enter={createGroupEntrance()}
         titleStyle={showAssistant() ? textStyle("welcome") : {
           color: props.loading ? palette().textMuted : palette().text,
           fontSize: textSize(narrow() ? 18 : 22),
@@ -4396,8 +4400,8 @@ function LatestPill(props: { visible: () => boolean; onPress: () => void; access
     else if (!untracked(mounted)) return;
     activeAnim = Animated.timing(progress, {
       toValue: show ? 1 : 0,
-      duration: motionReduced() ? REDUCED_MOTION_FADE_MS : MOTION_DURATION.fast,
-      easing: MOTION_LINEAR,
+      duration: motionReduced() ? REDUCED_MOTION_FADE_MS : show ? MOTION_DURATION.popover : MOTION_DURATION.menuOut,
+      easing: motionReduced() ? MOTION_LINEAR : MOTION_EASE_OUT_BEZIER,
     });
     void activeAnim.start(({ finished }) => {
       if (seq !== ticket) return;
@@ -6751,7 +6755,7 @@ function ContextUsageRing(props: {
   const boxSize = () => props.embedded ? COMPOSER_INNER_CONTROL_SIZE : COMPOSER_CONTROL_HEIGHT;
   const animatePillMorph = () => {
     if (!props.embedded || isHeadlessMotionSync() || motionReduced()) return;
-    buttonRef?.animateLayout({ type: "linear", duration: MOTION_DURATION.fast });
+    buttonRef?.animateLayout({ type: "spring", ...MOTION_SPRING.control });
   };
   return (
     <If when={usageForPane()}>
@@ -12038,7 +12042,7 @@ function ModelParamRail(props: {
               onPress={() => {
                 if (props.disabled) return;
                 if (activeFrame() && opt().value !== props.value && !isHeadlessMotionSync() && !motionReduced()) {
-                  thumbRef()?.animateLayout({ type: "linear", duration: MOTION_DURATION.fast });
+                  thumbRef()?.animateLayout({ type: "spring", ...MOTION_SPRING.control });
                 }
                 props.onSelect(opt().value);
               }}
@@ -12568,7 +12572,7 @@ async function sendSessionPermission(prompt: FleetPrompt, answer: PromptAnswer):
  */
 function PermissionCard(props: { requests: () => PermissionRequestView[] }) {
   const contentWidth = SessionColumnWidth();
-  const motion = enterMotion("fadeInUp", MOTION_DURATION.fast);
+  const motion = enterMotion("fadeInUp", MOTION_DURATION.slow);
   const items = props.requests;
   return (
     <View

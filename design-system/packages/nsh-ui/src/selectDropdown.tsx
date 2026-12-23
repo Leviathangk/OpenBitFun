@@ -10,7 +10,7 @@ import { useFieldSurface } from "./formLayout";
 import { Icon, type LibraryIconName } from "./icon";
 import { ListboxEmpty, ListboxGroup, ListboxOption, MenuSeparator } from "./menu";
 import {
-  MOTION_DURATION, MOTION_LINEAR, SlidingRowHighlight, createRowMetrics,
+  MOTION_DURATION, MOTION_EASE_OUT, SlidingRowHighlight, createRowMetrics,
   motionReduced, paintTransition, popoverOrigin, popupMenuTransform, pressTransition, tactileActiveStyle,
   desktopWheelLineHeight,
 } from "./motion";
@@ -536,8 +536,8 @@ export function SelectDropdown<T extends string = string>(props: SelectDropdownP
             flexShrink: 0,
             transform: [{ rotate: open() ? "180deg" : "0deg" }],
             transitionProperty: motionReduced() ? "none" : "transform",
-            transitionDuration: motionReduced() ? 0 : MOTION_DURATION.fast,
-            transitionTimingFunction: MOTION_LINEAR,
+            transitionDuration: motionReduced() ? 0 : MOTION_DURATION.slow,
+            transitionTimingFunction: MOTION_EASE_OUT,
           }}
         >
           <Icon

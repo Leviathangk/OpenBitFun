@@ -1,7 +1,7 @@
 import { Text, View, type JSX, type StyleProp, type TextStyle, type ViewRef, type ViewStyle } from "nsh";
 import { Button as NativeButton, Collapsible, Radio, RadioGroup } from "nsh/base";
 import { focusPaint, Glyph, sizeToken, space, TextLabel, textRecipe, token, useAppearance, type GlyphArtwork } from "./appearance";
-import { pressTransition } from "./motion";
+import { MOTION_SPRING, pressTransition } from "./motion";
 
 export interface RadioOption<T extends string> {
   value: T;
@@ -47,7 +47,7 @@ export function Disclosure(props: {
   triggerStyle?: StyleProp<ViewStyle>;
 }) {
   return (
-    <Collapsible open={props.open} style={props.style} content={props.children}>
+    <Collapsible open={props.open} reveal revealSpring={MOTION_SPRING.reveal} style={props.style} content={props.children}>
       <NativeButton accessibilityLabel={props.label} accessibilityState={{ expanded: props.open }} disabled={props.disabled}
         onPress={() => props.onChange(!props.open)}
         focusVisibleStyle={{ outlineWidth: 2, outlineColor: token("color.focus.ring"), outlineOffset: 2 }}

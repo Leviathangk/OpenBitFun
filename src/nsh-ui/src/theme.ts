@@ -1443,14 +1443,14 @@ export const motionTiming = {
   hover: 60,
   /** A state word, mark, count or diffstat change crossfades in place. */
   crossfade: 80,
-  /** Sheets, drawers, the ⌘I Inbox sheet: in at 110, out at 90. */
-  sheetIn: 110,
+  /** Sheets, drawers, the ⌘I Inbox sheet: in at 160, out at 90. */
+  sheetIn: 160,
   sheetOut: 90,
   /** Menus and popovers: fade + 4 px rise. */
-  popover: 80,
+  popover: 140,
   popoverRise: 4,
   /** Toasts: fade + 8 px rise in, faster out. */
-  toastIn: 110,
+  toastIn: 180,
   toastOut: 80,
   toastRise: 8,
   /** The working pulse: `animationName: "pulse"`, infinite. */

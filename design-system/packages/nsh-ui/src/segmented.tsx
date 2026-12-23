@@ -1,7 +1,7 @@
 import { effect, reduceMotion, signal, untracked, View, type JSX, type StyleProp, type TextStyle, type ViewProps, type ViewRef, type ViewStyle } from "nsh";
 import { focusPaint, ink, lineBoxHeight, selectedRowFontWeight, sizeToken, space, TextLabel, token, uiFontWeight, useAppearance, type Tone } from "./appearance";
 import { Icon, type LibraryIconName } from "./icon";
-import { MOTION_DURATION, paintTransition, tactileActiveStyle } from "./motion";
+import { MOTION_DURATION, MOTION_SPRING, paintTransition, tactileActiveStyle } from "./motion";
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -74,7 +74,7 @@ export function SegmentedControl<T extends string>(props: {
   let lastAnimatedSelection = untracked(selection);
   const moveThumb = () => {
     if (untracked(frame) && !reduceMotion()) {
-      pointer()?.animateLayout({ type: "linear", duration: MOTION_DURATION.fast });
+      pointer()?.animateLayout({ type: "spring", ...MOTION_SPRING.control });
     }
   };
   // Animate controlled external `props.value` updates as smoothly as pointer presses.

@@ -72,6 +72,7 @@ import {
   GlintFlowText,
   MOTION_DURATION,
   MOTION_LINEAR,
+  staggerDelay,
   isHeadlessMotionSync,
   liveBlockEnterMotion,
   motionReduced,
@@ -361,7 +362,7 @@ function SubagentCardItem(props: {
   const phaseOffset = resolveSubagentPhaseOffset(initialSeed, props.index);
   const enterMotion =
     props.live && !isHeadlessMotionSync()
-      ? liveBlockEnterMotion({ travel: 6, duration: 240, delay: Math.min(props.index, 6) * 45 })
+      ? liveBlockEnterMotion({ travel: 6, duration: 240, delay: staggerDelay(props.index) })
       : null;
 
   const isRunningGlint = computed(() => {

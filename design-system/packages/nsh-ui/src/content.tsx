@@ -1,7 +1,7 @@
 import { cleanup, computed, createAnimatedValue, effect, Image, lifecycle, reduceMotion, Scroll, signal, Text, View,
   type AnimatedNode, type ImageProps, type JSX, type ScrollProps, type ScrollRef, type StyleProp, type TextStyle, type ViewProps, type ViewStyle } from "nsh";
 import { ink, sizeToken, space, TextLabel, token, useAppearance, uiFontWeight } from "./appearance";
-import { desktopWheelLineHeight } from "./motion";
+import { desktopWheelLineHeight, MOTION_EASE_OUT_BEZIER } from "./motion";
 import { cardFrameStyle } from "./surfaces";
 import { resolveTooltipElement } from "./tooltipBubble";
 
@@ -285,7 +285,7 @@ export function RollingText(props: { text: string; transitionKey?: string | numb
     if (reduceMotion()) return;
     offset.set(16);
     fade.set(0);
-    void offset.timing(0, { duration: 210, easing: "linear" });
+    void offset.timing(0, { duration: 210, easing: MOTION_EASE_OUT_BEZIER });
     void fade.timing(1, { duration: 210, easing: "linear" });
   });
   effect(() => {

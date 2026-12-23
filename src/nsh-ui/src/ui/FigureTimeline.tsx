@@ -9,6 +9,7 @@ import { ChoiceCheckbox } from "./ChoiceIndicator";
 import { DataTable } from "./DataTable";
 import { figurePaint } from "./figurePaint";
 import type { FigureWidget } from "./figurePreviewDocument";
+import { isHeadlessMotionSync, MOTION_SPRING } from "./motion";
 import { SelectDropdown } from "./overlays";
 import { Button, focusRingStyle, IconButton, resolveTooltip, TextField } from "./primitives";
 import { RangeSlider } from "./RangeSlider";
@@ -297,7 +298,8 @@ export function FigureTimeline(props: {
       </If>
       <If when={model().functions}>
         {functions => (
-          <Collapsible open={showFunctions()} style={{ gap: space.xs }} content={
+          <Collapsible open={showFunctions()} reveal={!isHeadlessMotionSync()} revealSpring={MOTION_SPRING.reveal}
+            style={{ gap: space.xs }} content={
             <If when={showFunctions()}>
               <DataTable columns={[tr("chat.figures.widget.functions"), tr("chat.figures.widget.total"), tr("chat.figures.widget.direct")]}
                 rows={functions().filter(item => item.name.toLowerCase().includes(query())).map(item => [item.name, ms(item.inclusive), ms(item.self)])} />

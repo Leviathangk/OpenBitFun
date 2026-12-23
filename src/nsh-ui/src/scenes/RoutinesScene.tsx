@@ -101,7 +101,7 @@ import { StateMark, stateColor, type MarkState } from "../ui/fleet";
 import {
   isHeadlessMotionSync,
   MOTION_DURATION,
-  MOTION_LINEAR,
+  MOTION_EASE_OUT_BEZIER,
   motionReduced,
   paintTransition,
   pressTransition,
@@ -649,17 +649,19 @@ function RoutinesElsewhereSection() {
 
 function CalendarGrid() {
   const gridMotion = createMotion();
-  const monthKey = () => `${calendarYear()}-${calendarMonth()}`;
+  const monthKey = () => calendarYear() * 12 + calendarMonth();
   let previousMonth = untracked(monthKey);
   effect(() => {
     const month = monthKey();
     if (month === previousMonth) return;
+    // A later month comes in from the right, an earlier one from the left.
+    const from = month > previousMonth ? space.md : -space.md;
     previousMonth = month;
     if (motionReduced() || isHeadlessMotionSync()) return;
     void gridMotion.play({
-      keyframes: { opacity: [0.86, 1] },
-      duration: MOTION_DURATION.fast,
-      easing: MOTION_LINEAR,
+      keyframes: { opacity: [0.6, 1], translateX: [from, 0] },
+      duration: MOTION_DURATION.slow,
+      easing: MOTION_EASE_OUT_BEZIER,
     });
   });
   return (
@@ -685,7 +687,7 @@ function CalendarGrid() {
           }}
         </Each>
       </LibraryCalendarGrid>
-      <LibraryCalendarGrid style={{ rowGap: space.xs, columnGap: space.hair, opacity: gridMotion.opacity }}>
+      <LibraryCalendarGrid style={{ rowGap: space.xs, columnGap: space.hair, ...gridMotion.style }}>
         {/* Each slot keeps its button across page turns. Labels and presses follow its current date. */}
         <Each of={calendarCells()} key="index">
           {cell => {

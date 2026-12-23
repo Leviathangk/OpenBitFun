@@ -217,9 +217,23 @@ all 12 scenes:
      like `Monochrome` (dark `#1c1c1f` `NavPanel` paired with `#ffffff`
      `SceneSurface`) legible across active rows. Every `fontSize` scales via
      `textSize(base)`.
-   - `src/ui/motion.tsx` and the shared NSH design system use linear timing
-     for transitions and follow the system's reduced motion preference.
-     Active macOS and iOS display links request at least 120 Hz where the
+   - `src/ui/motion.tsx` and the shared NSH design system split motion by
+     what changes. Paint, opacity and loops are linear. Position, size and
+     height use the critically damped `MOTION_SPRING` presets or
+     `MOTION_EASE_OUT`, without bounce. Springs run on 0..1 progress or on px
+     divided by `MOTION_SPRING_UNIT_PX`, because the native rest threshold is
+     0.001 value units. Start a new spring over a running one instead of
+     stopping it first: that is what keeps its velocity.
+   - An element that both ends of a transition show travels between them:
+     `src/ui/artworkFlight.tsx` for a list row and the page it opens, and the
+     lightbox for an image and its thumbnail. Both measure the two ends and
+     spring a copy between them, because NSH's `sharedElement` does not pair
+     with a row inside a virtual `<List>` and does not scale the content of
+     the element. `createGroupEntrance` staggers only the
+     first appearance of a group and adds at most 80 ms. The system's reduced
+     motion preference removes displacement, scale and stagger.
+     `NEVER_ANIMATE` in `src/theme.ts` lists what stays still.
+   - Active macOS and iOS display links request at least 120 Hz where the
      screen and configured frame rate allow it. Windows uses the compositor
      clock and requests a dynamic refresh boost while the ticker runs on
      supported systems. GTK uses the frame clock. Android uses the NSH
