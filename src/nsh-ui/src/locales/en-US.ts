@@ -4789,6 +4789,7 @@ export const enUSMessages = {
   "remoteDesktop.error.unlockDisabled": "The device is locked. Unlock it there, then reconnect.",
   "remoteDesktop.error.unlockOlderHost": "The remote device is locked and runs an older OpenBitFun. Unlock it there, or update it, then reconnect.",
   "remoteDesktop.error.lockScreenUnreachable": "The remote device is locked, and its system does not show the lock screen remotely. Unlock it there, then reconnect.",
+  "remoteDesktop.error.screenInUse": "Another account is using the screen of the remote device. Sign that account out there, or switch to yours, then reconnect.",
   "remoteDesktop.error.unlockUnsupported": "This system cannot be controlled by remote desktop.",
   "remoteDesktop.error.screenRecordingPermission": "The remote device does not allow screen recording. In its OpenBitFun Devices settings, follow the note under 'Allow remote desktop control'.",
   "remoteDesktop.error.accessibilityPermission": "Accessibility permission is not granted for OpenBitFun on the target Mac for keyboard and mouse input.",

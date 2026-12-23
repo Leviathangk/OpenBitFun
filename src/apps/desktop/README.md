@@ -238,10 +238,14 @@ executable: `openbitfun remote-control desktop on` opens the list and shows the
 file in Finder.
 
 When the host is locked, connect as usual and type its password on the lock
-screen in the picture. OpenBitFun never unlocks a computer by itself. Two kinds
-of host cannot show their lock screen and refuse the connection until someone
-unlocks them: Linux on Wayland, and a disconnected Remote Desktop Services
-session on Windows.
+screen in the picture. OpenBitFun never unlocks a computer by itself. Linux on
+Wayland cannot show its lock screen and refuses the connection until someone
+unlocks it.
+
+Windows disconnects your session when you close Remote Desktop or switch the
+user. The picture then shows the Windows sign-in screen. Sign in there with your
+account, and the picture reconnects to your session with its open programs. If
+another account is using the screen, the connection is refused.
 
 Linux X11 hosts work out of the box using the bundled `openbitfun-rustdesk`
 sidecar and its bundled runtime libraries (`lib/`). Wayland hosts need a

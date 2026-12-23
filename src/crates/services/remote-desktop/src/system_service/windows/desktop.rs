@@ -6,7 +6,8 @@
 //! and terminals back to a process running with the signed-in user's token.
 //!
 //! Only the copy in the protected service directory is ever started, only for
-//! accounts approved there, and only in the session the caller is logged in to.
+//! accounts approved there, and only in the session the caller is logged in to or,
+//! while Windows has disconnected that one, at the sign-in screen (`super::follow`).
 
 use std::fs::File;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
@@ -15,7 +16,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use tokio::io::{split, AsyncReadExt, BufReader};
+use tokio::io::{split, BufReader};
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer};
 use tokio::sync::Notify;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
@@ -34,7 +35,7 @@ use windows::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows::Win32::System::Pipes::{CreatePipe, ImpersonateNamedPipeClient};
-use windows::Win32::System::RemoteDesktop::WTSQueryUserToken;
+use windows::Win32::System::RemoteDesktop::{WTSActive, WTSQueryUserToken};
 use windows::Win32::System::Threading::{
     CreateProcessAsUserW, DeleteProcThreadAttributeList, GetCurrentProcess, GetCurrentThread,
     GetExitCodeProcess, InitializeProcThreadAttributeList, OpenProcessToken, OpenThreadToken,
@@ -44,9 +45,12 @@ use windows::Win32::System::Threading::{
     STARTUPINFOW,
 };
 
+use super::super::follow::{self, Occupant, Seat, Target};
 use super::super::{access, relay, ServiceRequest, ServiceResponse};
 use super::{installed_service_dir, ping_service, system_token_for_session};
 use crate::binaries::{packaged_rustdesk_binary, rustdesk_binary_name, sidecar_files};
+use crate::unlock::windows::{account_of, active_console, session_info};
+use crate::unlock::SCREEN_IN_USE;
 
 /// One host per Link slot, with room for hosts that are still shutting down.
 const MAX_HOSTS: usize = 8;
@@ -191,13 +195,87 @@ impl Caller {
     /// A process of the same account in the services session, or one started
     /// inside somebody else's session, has no desktop of its own.
     fn owns_session(&self) -> bool {
-        if self.session == 0 {
-            return false;
+        self.session != 0 && session_sid(self.session).as_deref() == Some(self.sid.as_str())
+    }
+}
+
+/// Account signed in to a session. `None` at a sign-in screen, and for a moment
+/// while somebody signs in.
+fn session_sid(session: u32) -> Option<String> {
+    let mut token = HANDLE::default();
+    // SAFETY: on success the token is owned and closed by `owned`.
+    unsafe { WTSQueryUserToken(session, &mut token) }.ok()?;
+    token_sid(&owned(token))
+}
+
+/// The sessions one caller may see.
+struct CallerDesk {
+    caller: Caller,
+    /// `domain\\user` of the caller, for the moment its new login has no token yet.
+    account: String,
+    follow: bool,
+}
+
+impl CallerDesk {
+    fn new(caller: Caller, follow: bool) -> Self {
+        let account = session_info(caller.session).map(|info| account_of(&info));
+        Self {
+            caller,
+            account: account.unwrap_or_default(),
+            follow,
         }
-        let mut token = HANDLE::default();
-        // SAFETY: on success the token is owned and closed by `owned`.
-        unsafe { WTSQueryUserToken(self.session, &mut token) }.is_ok()
-            && token_sid(&owned(token)).as_deref() == Some(self.sid.as_str())
+    }
+
+    fn seat(&self, id: u32) -> Option<Seat> {
+        let info = session_info(id)?;
+        let account = account_of(&info);
+        let occupant = match session_sid(id) {
+            Some(sid) if sid == self.caller.sid => Occupant::Caller,
+            Some(_) => Occupant::Other,
+            None if account.is_empty() => Occupant::Nobody,
+            None if account.eq_ignore_ascii_case(&self.account) => Occupant::Caller,
+            None => Occupant::Other,
+        };
+        Some(Seat {
+            id,
+            active: info.SessionState == WTSActive,
+            occupant,
+        })
+    }
+}
+
+impl follow::Desk for CallerDesk {
+    type Child = (OwnedHandle, OwnedHandle);
+
+    fn target(&self) -> Target {
+        if !self.follow {
+            return Target::Session(self.caller.session);
+        }
+        follow::choose(self.seat(self.caller.session), || match active_console() {
+            u32::MAX => None,
+            console => self.seat(console),
+        })
+    }
+
+    fn start(&self, session: u32) -> Result<(relay::HostStreams, Self::Child), String> {
+        let host = spawn_host(session)?;
+        let streams = relay::HostStreams {
+            stdin: Box::new(tokio::fs::File::from_std(host.stdin)),
+            stdout: Box::new(tokio::fs::File::from_std(host.stdout)),
+            stderr: Box::new(tokio::fs::File::from_std(host.stderr)),
+        };
+        Ok((streams, (host.process, host.job)))
+    }
+
+    async fn finish(&self, (process, job): Self::Child) -> Option<u32> {
+        finish(process, job).await
+    }
+
+    fn secure_attention(&self, session: u32) {
+        // The request always reaches the console, whoever is signed in there.
+        if session == active_console() {
+            tokio::task::spawn_blocking(super::invoke_send_sas_as_system);
+        }
     }
 }
 
@@ -369,7 +447,16 @@ fn refusal(error: &str) -> ServiceResponse {
     }
 }
 
-fn admit(caller: Option<Caller>) -> Result<(HostSlot, HostChild), String> {
+struct Admitted {
+    slot: HostSlot,
+    desk: CallerDesk,
+    session: u32,
+    host: (relay::HostStreams, (OwnedHandle, OwnedHandle)),
+}
+
+async fn admit(caller: Option<Caller>, follow: bool) -> Result<Admitted, String> {
+    use follow::Desk;
+
     let caller = caller.ok_or("desktop_not_authorized")?;
     if !caller.owns_session() {
         return Err("desktop_session_unavailable".into());
@@ -380,15 +467,29 @@ fn admit(caller: Option<Caller>) -> Result<(HostSlot, HostChild), String> {
     if !caller.is_authorized() {
         return Err("desktop_not_authorized".into());
     }
-    let child = spawn_host(caller.session)?;
-    Ok((slot, child))
+    let desk = CallerDesk::new(caller, follow);
+    let session = match follow::first_session(&desk).await {
+        Target::Session(id) => id,
+        Target::InUse => return Err("desktop_screen_in_use".into()),
+        Target::Changing | Target::Gone => return Err("desktop_session_unavailable".into()),
+    };
+    let host = desk.start(session)?;
+    Ok(Admitted {
+        slot,
+        desk,
+        session,
+        host,
+    })
 }
 
 /// Service side of one `HostDesktop` connection.
-pub(super) async fn serve(connection: BufReader<NamedPipeServer>, caller: Option<Caller>) {
+pub(super) async fn serve(
+    connection: BufReader<NamedPipeServer>,
+    caller: Option<Caller>,
+    follow: bool,
+) {
     let (requests, mut client) = split(connection);
-    let session = caller.as_ref().map(|caller| caller.session);
-    let admitted = admit(caller);
+    let admitted = admit(caller, follow).await;
     let response = match &admitted {
         Ok(_) => ServiceResponse {
             ok: true,
@@ -402,33 +503,22 @@ pub(super) async fn serve(connection: BufReader<NamedPipeServer>, caller: Option
         return;
     };
     let sent = relay::send_line(&mut client, &reply).await.is_ok();
-    let mut requests = BufReader::new(requests);
-    if let (true, Ok((slot, child))) = (sent, admitted) {
-        let host = relay::HostStreams {
-            stdin: tokio::fs::File::from_std(child.stdin),
-            stdout: tokio::fs::File::from_std(child.stdout),
-            stderr: tokio::fs::File::from_std(child.stderr),
-        };
-        let secure_attention = || {
-            // The request always reaches the console, whoever is signed in there.
-            if session == Some(crate::unlock::windows::active_console()) {
-                tokio::task::spawn_blocking(super::invoke_send_sas_as_system);
-            }
-        };
-        relay::run(
-            &mut requests,
+    let mut requests = relay::Requests::read(BufReader::new(requests));
+    if let (true, Ok(admitted)) = (sent, admitted) {
+        let code = follow::run(
+            &admitted.desk,
+            admitted.session,
+            admitted.host,
+            &mut requests.lines,
             &mut client,
-            host,
-            slot.stop.notified(),
-            secure_attention,
+            &admitted.slot.stop,
         )
         .await;
-        let code = finish(child.process, child.job).await;
         let _ = relay::send_line(&mut client, &relay::exit_event(code)).await;
     }
     // The last line is lost if the pipe closes before the caller has read it.
     let _ = tokio::time::timeout(Duration::from_secs(2), async {
-        while requests.read(&mut [0; 64]).await.is_ok_and(|n| n > 0) {}
+        while requests.lines.recv().await.is_some() {}
     })
     .await;
 }
@@ -460,7 +550,7 @@ pub(super) fn revoke_caller(caller: Option<Caller>) -> ServiceResponse {
 
 const SETUP_REQUIRED: &str = "unlock_windows_setup_required";
 
-/// Starts a LocalSystem desktop host in this session. The returned connection
+/// Starts a LocalSystem desktop host for this login. The returned connection
 /// carries its JSON lines and must stay open for as long as it should run.
 pub(crate) async fn open(
     allowed: &(dyn Fn() -> bool + Sync),
@@ -471,8 +561,15 @@ pub(crate) async fn open(
     if !helper.supports_desktop() {
         return Err(SETUP_REQUIRED.into());
     }
+    // A service from before it could follow the login has no picture for one that
+    // Windows disconnected.
+    if !helper.follows_session && crate::unlock::windows::disconnected() {
+        return Err(SETUP_REQUIRED.into());
+    }
     let (response, connection) = super::exchange(
-        &ServiceRequest::HostDesktop,
+        &ServiceRequest::HostDesktop {
+            follow_session: true,
+        },
         Duration::from_secs(10),
         helper.pid,
         allowed,
@@ -488,6 +585,7 @@ pub(crate) async fn open(
         "desktop_session_unavailable" => {
             "unlock_not_confirmed: interactive session unavailable".into()
         }
+        "desktop_screen_in_use" => SCREEN_IN_USE.into(),
         "" => "rustdesk_spawn_failed".into(),
         _ => error,
     })

@@ -160,6 +160,9 @@ fn hint(reason: &str) -> &'static str {
         "unlock_not_confirmed" => {
             "Unlock this device's screen, then run `openbitfun remote-control desktop on` again."
         }
+        "remote_desktop_screen_in_use" => {
+            "Another account is using this device's screen. Sign it out or switch to your account, then try again."
+        }
         "unlock_disabled" => "Remote desktop control was turned off meanwhile.",
         "unlock_windows_setup_required" => {
             "The OpenBitFun Windows service is not ready. Run `openbitfun remote-control desktop on` to install it."

@@ -74,6 +74,10 @@ const SAVED_PASSWORD_FILES: [&str; 3] = [
 /// The trailing code is what controllers from before this switch understand.
 pub(crate) const ACCESS_DISABLED: &str = "remote_desktop_access_disabled: unlock_disabled";
 
+/// Another account is signed in at the screen of a Windows host. The trailing code
+/// is the one such a host reported before it named the reason.
+pub(crate) const SCREEN_IN_USE: &str = "remote_desktop_screen_in_use: unlock_not_confirmed";
+
 /// Only a confirmed lock of this account counts as one. An inactive session or
 /// an unknown desktop belongs to nobody the switch could speak for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -83,6 +87,10 @@ pub(crate) enum ScreenState {
     /// The user's own session shows a UAC prompt. Windows only.
     #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
     Consent,
+    /// The login is disconnected and the screen belongs to another account.
+    /// Windows only.
+    #[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+    InUse,
     Unavailable,
 }
 
@@ -91,6 +99,7 @@ impl ScreenState {
         match self {
             Self::Available | Self::Consent => Ok(false),
             Self::Locked => Ok(true),
+            Self::InUse => Err(SCREEN_IN_USE.into()),
             Self::Unavailable => {
                 Err("unlock_not_confirmed: interactive session unavailable".into())
             }
@@ -312,7 +321,7 @@ impl RemoteUnlockManager {
     pub fn is_screen_locked(&self) -> bool {
         matches!(
             self.screen_state(),
-            ScreenState::Locked | ScreenState::Unavailable
+            ScreenState::Locked | ScreenState::InUse | ScreenState::Unavailable
         )
     }
 
@@ -347,7 +356,7 @@ impl RemoteUnlockManager {
                     ScreenState::Available | ScreenState::Consent => {
                         Err("lock_not_confirmed".into())
                     }
-                    ScreenState::Unavailable => Err("lock_unsupported".into()),
+                    ScreenState::InUse | ScreenState::Unavailable => Err("lock_unsupported".into()),
                 };
             }
             // Ordinary unit tests must not lock the developer's machine.
@@ -840,6 +849,9 @@ mod tests {
         mgr.screen_override = Some(std::sync::Arc::new(|| ScreenState::Unavailable));
         let error = mgr.preflight(false).await.unwrap_err();
         assert!(error.starts_with("unlock_not_confirmed"));
+        mgr.screen_override = Some(std::sync::Arc::new(|| ScreenState::InUse));
+        assert_eq!(mgr.preflight(false).await.unwrap_err(), SCREEN_IN_USE);
+        assert!(mgr.is_screen_locked());
     }
 
     #[tokio::test]

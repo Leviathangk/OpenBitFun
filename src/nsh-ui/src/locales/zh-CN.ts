@@ -4788,6 +4788,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "remoteDesktop.error.unlockDisabled": "设备已锁屏。请先在该设备上解锁，再重新连接。",
   "remoteDesktop.error.unlockOlderHost": "目标设备已锁屏，且那台设备上的 OpenBitFun 版本较旧。请先在该设备上解锁，或更新后重新连接。",
   "remoteDesktop.error.lockScreenUnreachable": "目标设备已锁屏，系统不允许远程查看锁屏界面。请先在该设备上解锁，再重新连接。",
+  "remoteDesktop.error.screenInUse": "目标设备的屏幕正由另一个账号使用。请先在该设备上注销那个账号，或切换到你的账号，再重新连接。",
   "remoteDesktop.error.unlockUnsupported": "当前系统不支持被远程桌面控制。",
   "remoteDesktop.error.screenRecordingPermission": "目标设备未允许录制屏幕。请在它的 OpenBitFun「设备」设置中，按「允许被远程桌面控制」下的提示授权。",
   "remoteDesktop.error.accessibilityPermission": "目标 macOS 设备尚未授予 OpenBitFun「辅助功能」权限，无法注入键鼠控制。",

@@ -4788,6 +4788,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "remoteDesktop.error.unlockDisabled": "裝置已鎖定。請先在該裝置上解鎖，再重新連線。",
   "remoteDesktop.error.unlockOlderHost": "目標裝置已鎖定，且那台裝置上的 OpenBitFun 版本較舊。請先在該裝置上解鎖，或更新後重新連線。",
   "remoteDesktop.error.lockScreenUnreachable": "目標裝置已鎖定，系統不允許遠端檢視鎖定畫面。請先在該裝置上解鎖，再重新連線。",
+  "remoteDesktop.error.screenInUse": "目標裝置的螢幕正由另一個帳號使用。請先在該裝置上登出那個帳號，或切換到你的帳號，再重新連線。",
   "remoteDesktop.error.unlockUnsupported": "目前的系統不支援被遠端桌面控制。",
   "remoteDesktop.error.screenRecordingPermission": "目標裝置未允許錄製螢幕。請在它的 OpenBitFun「裝置」設定中，依「允許被遠端桌面控制」下的提示授權。",
   "remoteDesktop.error.accessibilityPermission": "目標 macOS 裝置尚未授予 OpenBitFun「輔助使用」權限，無法注入鍵盤與滑鼠控制。",

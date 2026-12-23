@@ -32,7 +32,7 @@ pub(crate) fn active_console() -> u32 {
     unsafe { WTSGetActiveConsoleSessionId() }
 }
 
-fn session_info(id: u32) -> Option<WTSINFOEX_LEVEL1_W> {
+pub(crate) fn session_info(id: u32) -> Option<WTSINFOEX_LEVEL1_W> {
     // SAFETY: validate the level and returned byte count before copying the
     // fixed-size WTS record. WTSFreeMemory owns the returned allocation.
     unsafe {
@@ -56,6 +56,15 @@ fn session_info(id: u32) -> Option<WTSINFOEX_LEVEL1_W> {
 fn name(text: &[u16]) -> String {
     let end = text.iter().position(|&u| u == 0).unwrap_or(text.len());
     String::from_utf16(&text[..end]).unwrap_or_default()
+}
+
+/// `domain\\user` signed in to a session, or empty at a sign-in screen.
+pub(crate) fn account_of(info: &WTSINFOEX_LEVEL1_W) -> String {
+    let user = name(&info.UserName);
+    if user.is_empty() {
+        return user;
+    }
+    format!("{}\\{user}", name(&info.DomainName))
 }
 
 pub(super) fn current_username() -> String {
@@ -118,23 +127,26 @@ fn session_lock_ui_state(session_id: u32) -> (bool, bool) {
     }
 }
 
-fn console_owned_by_other_user(
-    session_user: &str,
-    session_id: u32,
+/// A disconnected login, for example after its Remote Desktop connection was closed,
+/// waits behind the sign-in screen of the console unless another account is
+/// signed in there. The service makes the final decision by account ID.
+fn classify_disconnected(
+    s: &WTSINFOEX_LEVEL1_W,
     console: u32,
     console_info: Option<&WTSINFOEX_LEVEL1_W>,
-) -> bool {
-    if console == u32::MAX {
-        return true;
+) -> ScreenState {
+    if console == s.SessionId {
+        return ScreenState::Locked;
     }
-    if console == session_id {
-        return false;
-    }
-    let Some(info) = console_info else {
-        return true;
+    let Some(info) = console_info.filter(|_| console != u32::MAX) else {
+        return ScreenState::Unavailable;
     };
-    let console_user = name(&info.UserName);
-    !console_user.is_empty() && !console_user.eq_ignore_ascii_case(session_user)
+    let occupant = account_of(info);
+    if occupant.is_empty() || occupant.eq_ignore_ascii_case(&account_of(s)) {
+        ScreenState::Locked
+    } else {
+        ScreenState::InUse
+    }
 }
 
 fn classify_detailed(
@@ -147,16 +159,8 @@ fn classify_detailed(
     if s.SessionId == 0 || s.UserName[0] == 0 {
         return ScreenState::Unavailable;
     }
-    // A disconnected interactive session (e.g. after closing Windows RDP / Windows App)
-    // waits behind the lock of the physical console when no other account is signed in
-    // there.
     if s.SessionState == WTSDisconnected {
-        let user = name(&s.UserName);
-        return if !console_owned_by_other_user(&user, s.SessionId, console, console_info) {
-            ScreenState::Locked
-        } else {
-            ScreenState::Unavailable
-        };
+        return classify_disconnected(s, console, console_info);
     }
     if s.SessionState != WTSActive {
         return ScreenState::Unavailable;
@@ -230,15 +234,8 @@ pub(super) fn screen_state() -> ScreenState {
         return ScreenState::Consent;
     }
     if state == ScreenState::Unavailable {
-        let other_user = info.SessionState == WTSDisconnected
-            && console_owned_by_other_user(
-                &name(&info.UserName),
-                info.SessionId,
-                console,
-                console_info.as_ref(),
-            );
         log::warn!(
-            "Windows interactive session unavailable: session_id={} console_id={} state={} flags={:#x} default_desktop={:?} logon_ui={:?} uac={:?} console_other_user={}",
+            "Windows interactive session unavailable: session_id={} console_id={} state={} flags={:#x} default_desktop={:?} logon_ui={:?} uac={:?}",
             info.SessionId,
             console,
             info.SessionState.0,
@@ -246,7 +243,6 @@ pub(super) fn screen_state() -> ScreenState {
             default_desk,
             ui_state.map(|s| s.0),
             ui_state.map(|s| s.1),
-            other_user,
         );
     }
     state
@@ -326,13 +322,22 @@ fn current_target() -> Option<(ConsoleLogin, ScreenState)> {
     )
 }
 
+/// The login is disconnected and only its password brings it back. It is locked
+/// already, and once signed in to it can be locked like any other.
+fn behind_sign_in() -> bool {
+    disconnected() && screen_state() == ScreenState::Locked && owns_window_station()
+}
+
 pub(super) fn supports_lock() -> bool {
-    current_target().is_some()
+    current_target().is_some() || behind_sign_in()
 }
 
 pub(super) async fn lock_current(allowed: &(dyn Fn() -> bool + Send + Sync)) -> Result<(), String> {
     let target = current_target();
     super::require_lock_session(allowed)?;
+    if target.is_none() && behind_sign_in() {
+        return Ok(());
+    }
     let (login, state) = target.ok_or("lock_unsupported")?;
     if state == ScreenState::Locked {
         return Ok(());
@@ -358,10 +363,16 @@ pub(super) async fn lock_current(allowed: &(dyn Fn() -> bool + Send + Sync)) -> 
     Err("lock_not_confirmed".into())
 }
 
-/// The LocalSystem host captures and types at the lock screen of this login's own
-/// session. A disconnected login is not on any screen until it is signed in to.
+/// No screen shows this login until somebody signs in to it again.
+pub(crate) fn disconnected() -> bool {
+    session_info(WTS_CURRENT_SESSION).is_some_and(|s| s.SessionState == WTSDisconnected)
+}
+
+/// The LocalSystem host captures and types at the lock screen of this login and at the
+/// sign-in screen in front of a disconnected one. An older service that cannot do the
+/// latter is reported when the host starts.
 pub(super) fn lock_screen_reachable() -> bool {
-    session_info(WTS_CURRENT_SESSION).is_some_and(|s| s.SessionState == WTSActive)
+    true
 }
 
 pub(super) async fn setup_reason() -> Option<String> {
@@ -375,9 +386,15 @@ pub(super) async fn setup_reason() -> Option<String> {
     }
 }
 
-/// An installed desktop host older than the packaged one keeps working. It is
-/// replaced only when the user asks for it, because that needs a UAC prompt.
+/// An installed service or desktop host older than the packaged one keeps working. It
+/// is replaced only when the user asks for it, because that needs a UAC prompt.
 pub(super) async fn update_available() -> bool {
+    if system_service::windows::ping_service()
+        .await
+        .is_ok_and(|s| !s.follows_session)
+    {
+        return true;
+    }
     tokio::task::spawn_blocking(system_service::windows::desktop::host_outdated)
         .await
         .unwrap_or(false)
@@ -517,12 +534,13 @@ mod tests {
             classify_detailed(&s, 2, Some(&empty_console), || false, || false),
             ScreenState::Locked
         );
-        // Disconnected session must NEVER hijack a console owned by another user.
+        // Disconnected session must NEVER hijack a console owned by another user, and
+        // the controller is told why.
         let mut other_console = empty_console;
         other_console.UserName[0] = b'b' as u16;
         assert_eq!(
             classify_detailed(&s, 2, Some(&other_console), || false, || false),
-            ScreenState::Unavailable
+            ScreenState::InUse
         );
         // Same user on console is allowed.
         other_console.UserName[0] = b'A' as u16;
@@ -530,5 +548,18 @@ mod tests {
             classify_detailed(&s, 2, Some(&other_console), || false, || false),
             ScreenState::Locked
         );
+        // The same name in another domain is another account.
+        other_console.DomainName[0] = b'd' as u16;
+        assert_eq!(
+            classify_detailed(&s, 2, Some(&other_console), || false, || false),
+            ScreenState::InUse
+        );
+        // While Windows changes the console nobody can tell yet.
+        for (console, info) in [(u32::MAX, Some(&empty_console)), (2, None)] {
+            assert_eq!(
+                classify_detailed(&s, console, info, || false, || false),
+                ScreenState::Unavailable
+            );
+        }
     }
 }
