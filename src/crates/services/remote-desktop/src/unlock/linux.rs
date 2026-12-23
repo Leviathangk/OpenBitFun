@@ -1,6 +1,6 @@
 //! Read the current logind session over D-Bus, once per sampling interval.
 //! Neither foreground transfers nor clipboard polls start operating system
-//! processes. Only a verified, active, local graphical session can be unlocked.
+//! processes.
 mod pam;
 
 use std::collections::HashMap;
@@ -11,7 +11,6 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue};
 use zbus::Connection;
-use zeroize::Zeroizing;
 
 use super::ScreenState;
 
@@ -303,80 +302,15 @@ pub(super) fn verify_local_password(username: &str, password: &str) -> Result<()
 }
 
 pub(super) async fn setup_reason() -> Option<String> {
-    if !current(Duration::from_secs(1)).is_some_and(|s| s.graphical) {
-        Some("unlock_linux_loginctl_required".into())
-    } else if !pam::available() {
-        Some("unlock_auth_failed".into())
-    } else {
-        None
-    }
+    current(Duration::from_secs(1))
+        .is_none()
+        .then(|| "unlock_linux_loginctl_required".into())
 }
 
-pub(super) async fn ensure_helper_ready(_username: &str) -> Result<(), String> {
-    refresh().await;
-    setup_reason().await.map_or(Ok(()), Err)
-}
-
-pub(super) async fn unlock_screen(
-    username: &str,
-    password: &str,
-    allowed: &(dyn Fn() -> bool + Sync),
-) -> Result<(), String> {
-    let initial = refresh_session(true)
-        .await
-        .filter(|s| s.graphical)
-        .ok_or(NEED_LOGIN)?;
-    if !initial.state.needs_unlock()? {
-        return Ok(());
-    }
-    let user = username.to_owned();
-    let pass = Zeroizing::new(password.to_owned());
-    if !allowed() {
-        return Err("unlock_disabled".into());
-    }
-    timeout(
-        Duration::from_secs(10),
-        tokio::task::spawn_blocking(move || verify_local_password(&user, &pass)),
-    )
-    .await
-    .map_err(|_| "unlock_auth_failed: PAM timeout")?
-    .map_err(|_| "unlock_auth_failed: PAM worker failed")??;
-    // PAM confirmed the password and current account policy. logind still
-    // decides whether this unprivileged process may unlock its own session.
-    if refresh_session(true).await.as_ref() != Some(&initial) {
-        return Err("unlock_not_confirmed".into());
-    }
-    let bus = BUS.lock().await.clone().ok_or(NEED_LOGIN)?;
-    if !allowed() {
-        return Err("unlock_disabled".into());
-    }
-    timeout(
-        Duration::from_secs(3),
-        bus.call_method(
-            Some(LOGIN),
-            MANAGER,
-            Some("org.freedesktop.login1.Manager"),
-            "UnlockSession",
-            &initial.id,
-        ),
-    )
-    .await
-    .map_err(|_| "unlock_not_confirmed: logind timeout")?
-    .map_err(|_| "unlock_auth_failed: logind refused to unlock this session")?;
-    for _ in 0..16 {
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        if !allowed() {
-            return Err("unlock_disabled".into());
-        }
-        let session = refresh_session(true).await.ok_or(NEED_LOGIN)?;
-        if !initial.same_desktop(&session) {
-            return Err("unlock_not_confirmed".into());
-        }
-        if session.state == ScreenState::Available {
-            return Ok(());
-        }
-    }
-    Err("unlock_still_locked: desktop did not acknowledge logind unlock".into())
+/// X11 lets the host capture and type into any locker. A Wayland compositor ends
+/// the shared screen when it locks and cannot ask for a new one meanwhile.
+pub(super) fn lock_screen_reachable() -> bool {
+    configured("DISPLAY") && !configured("WAYLAND_DISPLAY")
 }
 
 #[cfg(test)]
@@ -458,7 +392,7 @@ mod tests {
             .expect("headless logind session");
         assert_eq!(session.state, ScreenState::Available);
         assert!(!session.graphical);
-        assert!(setup_reason().await.is_some());
+        assert!(setup_reason().await.is_none());
         assert!(pam::available());
         let start = Instant::now();
         for _ in 0..10_000 {

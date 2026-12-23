@@ -892,9 +892,9 @@ enum DaemonAction {
 enum RemoteControlAction {
     /// Show or switch whether your other devices may open this desktop (off by default)
     ///
-    /// Turning it on asks for this device's login password, which stays
-    /// encrypted on this device and unlocks its screen for a remote desktop
-    /// session. The switch is shared with the desktop app on this machine.
+    /// Turning it on asks for this device's login password (macOS, Linux) or an
+    /// administrator's approval (Windows). The password is checked once and not
+    /// stored. The switch is shared with the desktop app on this machine.
     Desktop {
         #[command(subcommand)]
         action: Option<DesktopAccessAction>,
@@ -911,9 +911,9 @@ enum RemoteControlAction {
 enum DesktopAccessAction {
     /// Show whether remote desktop control is on
     Status,
-    /// Allow remote desktop control after entering this device's password
+    /// Allow remote desktop control after confirming it on this device
     On,
-    /// Refuse remote desktop control, end open sessions and delete the saved password
+    /// Refuse remote desktop control and end open sessions
     Off,
 }
 

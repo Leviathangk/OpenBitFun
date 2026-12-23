@@ -218,21 +218,30 @@ Local Network**. A blocked LAN path may require a relay.
   acknowledged position. **Cancel** stops the transfer. Closing the session
   ends it, so reconnecting in a new session requires selecting the files again.
 
-### Host permissions and unlock
+### Host permissions and the lock screen
 
 Remote desktop is off until you turn on **Allow remote desktop control** under
-**Devices** on the host. Turning it on asks for the login password of the
-current OS account. It then covers everything a session does: viewing, control
-and unlocking the screen. The password is encrypted and stays on the host.
-Turning the switch off ends open sessions and deletes the password.
+**Devices** on the host. It is the only switch for a session. On macOS and Linux
+turning it on asks for the login password of the current OS account, which only
+confirms that it is you: the password is checked once and not saved. Turning the
+switch off ends open sessions.
 
-Then check **System screen and input permissions** in the same place. Choose
-**Check again** to check screen capture and input permissions.
-On macOS, **Request recording** and **Request input** each request one
-permission. If macOS has already asked, open **System Settings → Privacy &
-Security** and check **Screen & System Audio Recording** and **Accessibility**
-for the app or helper named by macOS. Then choose **Check again**. Screen
-recording alone allows view-only fallback when input permission is unavailable.
+On macOS a small window then opens beside **System Settings**. Drag the shown
+application into the **Accessibility** list and then into **Screen & System
+Audio Recording**, and turn its switch on. The window moves on by itself and
+closes when both are granted. If a permission is removed later, the same row
+names it and offers **Grant access**. Desktop control by agents uses the same
+window for its two permissions. macOS grants access to the program that started
+OpenBitFun, so a development build started from an editor or a terminal shows
+that program instead. The CLI daemon needs its own grant for the `openbitfun`
+executable: `openbitfun remote-control desktop on` opens the list and shows the
+file in Finder.
+
+When the host is locked, connect as usual and type its password on the lock
+screen in the picture. OpenBitFun never unlocks a computer by itself. Two kinds
+of host cannot show their lock screen and refuse the connection until someone
+unlocks them: Linux on Wayland, and a disconnected Remote Desktop Services
+session on Windows.
 
 Linux X11 hosts work out of the box using the bundled `openbitfun-rustdesk`
 sidecar and its bundled runtime libraries (`lib/`). Wayland hosts need a
@@ -243,25 +252,18 @@ For local source builds, run `pnpm run remote-desktop:install` to stage the
 prebuilt `openbitfun-rustdesk` sidecar and native desktop client into
 `~/.openbitfun/remote-desktop/rustdesk`.
 
-Unlocking and, on Windows, the desktop itself use a small system service. If
-prompted, install or update it on the host and confirm the system
-authorization. An incompatible service will not receive a credential.
-
-- Windows needs the service for every session and asks for administrator
-  approval once per account. Administrator windows, UAC prompts and the lock
-  screen can then be controlled remotely. While the switch is on, other programs
-  of the same Windows account can reach the service as well. The account needs a
-  password. Windows validates the password or PIN at the first unlock. If it is
-  rejected, automatic unlock pauses and you can type it on the lock screen.
-- macOS requires the service only for unlocking, plus Accessibility permission
-  for `openbitfun-rd-service`.
-- Linux unlocking requires PAM, systemd-logind and a lock screen that supports
-  system unlock for the active local graphical session.
+Windows hosts every session with a small system service. Turning the switch on
+asks for administrator approval instead of a password. Administrator windows,
+UAC prompts and the lock screen can then be controlled remotely. While the
+switch is on, other programs of the same Windows account can reach the service
+as well. Uninstalling for the current user withdraws that account at the
+service. Uninstalling for all users removes the service.
 
 After upgrading from a version without this switch, turn it on once on each
-host. Hosts that already allowed automatic unlock stay on. On Windows, confirm
-the service update there. Uninstalling for the current user withdraws that
-account at the service. Uninstalling for all users removes the service.
+host. Hosts that already allowed automatic unlock stay on, and the saved
+password is deleted. On Windows, confirm the service update there. macOS and
+Linux no longer use a service. One installed by an earlier version stays idle
+and can be removed with administrator rights.
 
 An ordinary network interruption can reconnect within the same session.
 

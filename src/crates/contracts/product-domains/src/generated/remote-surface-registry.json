@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:72603ea214723026",
+  "digest": "fnv1a64:62b9b01efdbb265e",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -5966,6 +5966,18 @@
       },
       "cliPeer": {
         "kind": "handled"
+      }
+    },
+    {
+      "id": "permission_guide",
+      "surface": "tauri_command",
+      "remoteWorkspace": "LocalOnly",
+      "peer": {
+        "kind": "controller_local"
+      },
+      "cliPeer": {
+        "kind": "unsupported",
+        "reason": "the controller keeps this command; peer hosts refuse it before dispatch"
       }
     },
     {
@@ -12458,6 +12470,12 @@
         "kind": "by_owner",
         "entity": "workspace",
         "path": "request.workspaceId"
+      }
+    },
+    {
+      "id": "permission_guide",
+      "route": {
+        "kind": "entry_local"
       }
     },
     {

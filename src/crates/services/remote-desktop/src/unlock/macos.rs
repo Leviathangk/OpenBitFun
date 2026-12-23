@@ -1,17 +1,14 @@
-//! macOS lock-screen detection, in-process OpenDirectory password verification,
-//! and native `LaunchDaemon` + `LaunchAgent` (`Aqua`) automatic unlock.
+//! macOS lock-screen detection, display wake-up and in-process OpenDirectory
+//! password verification.
 
 use std::ffi::c_void;
 use std::ptr;
-use std::time::Duration;
 
 use core_foundation::base::{CFAllocatorRef, CFRelease, CFType, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::error::CFErrorRef;
 use core_foundation::string::{CFString, CFStringRef};
-
-use crate::system_service;
 
 #[link(name = "CoreGraphics", kind = "framework")]
 extern "C" {
@@ -80,7 +77,7 @@ fn session_state(on_console: Option<bool>, locked: bool) -> ScreenState {
     }
 }
 
-/// A switched-out Aqua session is neither visible nor an unlock target.
+/// A switched-out Aqua session is not visible.
 pub(crate) fn screen_state() -> ScreenState {
     // SAFETY: a query without arguments. The result may be null.
     let raw = unsafe { CGSessionCopyCurrentDictionary() };
@@ -172,49 +169,40 @@ fn password_result(verified: bool) -> Result<(), String> {
     }
 }
 
+/// The desktop host runs in the user's own session. The lock screen belongs to
+/// that session as well, so it can be captured and takes the host's key events.
+pub(super) fn lock_screen_reachable() -> bool {
+    true
+}
+
+/// Nothing to install. The grants in System Settings are guided separately.
 pub(super) async fn setup_reason() -> Option<String> {
-    match system_service::macos::ping_service().await {
-        Ok(s) if s.has_aqua_agent() && s.accessibility_trusted => None,
-        Ok(s) if s.has_aqua_agent() => Some("unlock_macos_accessibility_required".into()),
-        _ => Some("unlock_macos_service_required".into()),
-    }
+    None
 }
 
-/// Installs and starts OpenBitFun's native macOS `LaunchDaemon` + `LaunchAgent` (`Aqua`) via one standard macOS administrator authorization prompt.
-pub(super) async fn ensure_helper_ready(username: &str) -> Result<(), String> {
-    system_service::ensure_service_installed(username).await
+#[link(name = "IOKit", kind = "framework")]
+extern "C" {
+    fn IOPMAssertionDeclareUserActivity(
+        name: CFStringRef,
+        user_type: u32,
+        assertion_id: *mut u32,
+    ) -> i32;
 }
 
-/// Requests the native macOS `LaunchDaemon` + `Aqua` `LaunchAgent` to unlock the
-/// locked Mac with strict bounded timeout (never hangs in "Connecting").
-pub(super) async fn unlock_screen(
-    username: &str,
-    password: &str,
-    allowed: &(dyn Fn() -> bool + Sync),
-) -> Result<(), String> {
-    if !screen_state().needs_unlock()? {
-        return Ok(());
+/// Turns a sleeping display on. The host only keeps an awake one from sleeping,
+/// and a sleeping display delivers no picture.
+pub(crate) fn wake_display() {
+    const LOCAL_USER: u32 = 0;
+    let name = CFString::from_static_string("OpenBitFun remote desktop");
+    let mut assertion = 0;
+    // SAFETY: the name and the out-parameter outlive the call. macOS releases
+    // this kind of assertion itself when the display idle time has passed.
+    let status = unsafe {
+        IOPMAssertionDeclareUserActivity(name.as_concrete_TypeRef(), LOCAL_USER, &mut assertion)
+    };
+    if status != 0 {
+        log::warn!("Could not wake the display for remote desktop: {status}");
     }
-    if !allowed() || screen_state() != ScreenState::Locked {
-        return Err("unlock_disabled".into());
-    }
-    system_service::unlock_via_service(username, password, allowed).await?;
-
-    for _ in 0..20 {
-        if !allowed() {
-            return Err("unlock_disabled".into());
-        }
-        if screen_state() == ScreenState::Available {
-            log::info!("macOS remote unlock succeeded via system LaunchDaemon/LaunchAgent");
-            return Ok(());
-        }
-        tokio::time::sleep(Duration::from_millis(200)).await;
-    }
-
-    Err(
-        "unlock_still_locked: macOS did not unlock after submitting the saved password; check Accessibility permission for openbitfun-rd-service and verify your password in Settings"
-            .to_string(),
-    )
 }
 
 #[cfg(test)]

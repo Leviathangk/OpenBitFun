@@ -1,9 +1,5 @@
-//! Native system-level service executable for OpenBitFun Remote Desktop.
-//!
-//! Runs as:
-//! - Windows: `OpenBitFunRemoteDesktopService` (`NT AUTHORITY\SYSTEM`, Session 0)
-//! - macOS: `LaunchDaemon` (`root`) + `LaunchAgent` (`LoginWindow` & `Aqua`)
-//! - Linux: `systemd` system service (`root`)
+//! `OpenBitFunRemoteDesktopService` (`NT AUTHORITY\SYSTEM`, Session 0) for Windows.
+//! Other systems need no service and refuse to run it.
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 

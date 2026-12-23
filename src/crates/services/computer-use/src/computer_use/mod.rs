@@ -32,6 +32,8 @@ mod macos_bg_input;
 #[cfg(target_os = "macos")]
 mod macos_capture;
 #[cfg(target_os = "macos")]
+pub mod macos_grant;
+#[cfg(target_os = "macos")]
 mod macos_input_focus;
 #[cfg(target_os = "macos")]
 mod macos_list_apps;

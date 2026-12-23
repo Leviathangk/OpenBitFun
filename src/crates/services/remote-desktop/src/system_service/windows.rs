@@ -1,14 +1,12 @@
 //! Native Windows System Service (`OpenBitFunRemoteDesktopService`, `NT AUTHORITY\SYSTEM`).
 //!
 //! Installed via an explicit local UAC prompt, which also approves the account
-//! that may start the desktop host (see [`desktop`]). An unlock request is
-//! accepted only from the logged-in console account for its own confirmed lock
-//! screen. The client verifies that the pipe owner is the service registered
-//! with SCM. It launches no caller-specified executable and changes no policy
+//! that may start the desktop host (see [`desktop`]). The service takes no
+//! password: a locked screen is unlocked by typing there. The client verifies
+//! that the pipe owner is the service registered with SCM. It launches no caller-specified executable and changes no policy
 //! beyond the moment described at [`SasPermission`].
 
 use std::ffi::c_void;
-use std::io::BufRead;
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -21,32 +19,27 @@ use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient, ServerOpti
 use tokio::sync::Notify;
 use windows::core::{w, HSTRING, PCSTR, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{
-    CloseHandle, FreeLibrary, LocalFree, SetHandleInformation, ERROR_CALL_NOT_IMPLEMENTED,
-    ERROR_CANCELLED, ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SERVICE_ALREADY_RUNNING,
-    ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HANDLE_FLAGS, HANDLE_FLAG_INHERIT, HLOCAL, HWND,
-    NO_ERROR, WAIT_OBJECT_0,
+    CloseHandle, FreeLibrary, LocalFree, ERROR_CALL_NOT_IMPLEMENTED, ERROR_CANCELLED,
+    ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY, ERROR_SERVICE_ALREADY_RUNNING,
+    ERROR_SERVICE_DOES_NOT_EXIST, HANDLE, HLOCAL, HWND, NO_ERROR, WAIT_OBJECT_0,
 };
 use windows::Win32::Security::Authorization::{
     ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
 };
 use windows::Win32::Security::{
     DuplicateTokenEx, GetTokenInformation, SecurityImpersonation, SetTokenInformation,
-    TokenElevation, TokenPrimary, TokenSessionId, TokenStatistics, PSECURITY_DESCRIPTOR,
-    SECURITY_ATTRIBUTES, TOKEN_ALL_ACCESS, TOKEN_ELEVATION, TOKEN_QUERY, TOKEN_STATISTICS,
+    TokenElevation, TokenPrimary, TokenSessionId, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
+    TOKEN_ALL_ACCESS, TOKEN_ELEVATION, TOKEN_QUERY,
 };
-use windows::Win32::Storage::FileSystem::{MoveFileExW, WriteFile, MOVEFILE_DELAY_UNTIL_REBOOT};
+use windows::Win32::Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT};
 use windows::Win32::System::Com::{
     CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
 };
 use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
-use windows::Win32::System::Pipes::{
-    CreatePipe, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
-    GetNamedPipeServerProcessId,
-};
+use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
 use windows::Win32::System::Registry::{
     RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_DWORD, RRF_RT_ANY,
 };
-use windows::Win32::System::RemoteDesktop::{WTSConnectSessionW, WTSQueryUserToken};
 use windows::Win32::System::Services::{
     ChangeServiceConfig2W, ChangeServiceConfigW, CloseServiceHandle, ControlService,
     CreateServiceW, DeleteService, OpenSCManagerW, OpenServiceW, QueryServiceStatus,
@@ -61,21 +54,14 @@ use windows::Win32::System::Services::{
     SERVICE_WIN32_OWN_PROCESS,
 };
 use windows::Win32::System::Threading::{
-    CreateProcessAsUserW, GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
-    TerminateProcess, WaitForSingleObject, CREATE_NO_WINDOW, PROCESS_INFORMATION,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
-    STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOW,
-};
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
-    VIRTUAL_KEY, VK_A, VK_BACK, VK_CONTROL, VK_RETURN, VK_SPACE,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken, TerminateProcess,
+    WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::Shell::{
     FOLDERID_ProgramFiles, SHGetKnownFolderPath, ShellExecuteExW, KF_FLAG_DEFAULT,
     SEE_MASK_NOASYNC, SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, SW_SHOWNORMAL};
-use zeroize::{Zeroize, Zeroizing};
 
 use super::{find_service_binary, ServiceRequest, ServiceResponse, SERVICE_BINARY_BASENAME};
 
@@ -165,8 +151,7 @@ async fn exchange(
     expected_pid: Option<u32>,
     allowed: &(dyn Fn() -> bool + Sync),
 ) -> Result<(ServiceResponse, BufReader<NamedPipeClient>), String> {
-    let mut payload =
-        Zeroizing::new(serde_json::to_vec(req).map_err(|_| "service_ipc_encode_failed")?);
+    let mut payload = serde_json::to_vec(req).map_err(|_| "service_ipc_encode_failed")?;
     payload.push(b'\n');
     tokio::time::timeout(timeout, async move {
         let mut client = None;
@@ -423,55 +408,12 @@ fn run_elevated_install(service_exe: &Path, account: &str, log_path: &Path) -> R
     }
 }
 
-pub(super) async fn unlock(
-    username: &str,
-    password: &str,
-    allowed: &(dyn Fn() -> bool + Sync),
-) -> Result<(), String> {
-    let helper = ping_service()
-        .await
-        .map_err(|_| "unlock_windows_setup_required")?;
-    if !helper.supports_unlock() {
-        return Err("unlock_windows_setup_required".into());
-    }
-    if crate::unlock::windows::current_session_is_disconnected()
-        && !helper.disconnected_session_unlock
-    {
-        return Err(
-            "unlock_windows_setup_required: reconfigure device unlock in Settings to update the Windows service for disconnected sessions"
-                .into(),
-        );
-    }
-    if !crate::unlock::windows::current_console_locked() {
-        return Err("unlock_not_confirmed".into());
-    }
-    let resp = send_request(
-        &Zeroizing::new(ServiceRequest::Unlock {
-            username: username.to_string(),
-            password: password.to_string(),
-        }),
-        Duration::from_secs(12),
-        helper.pid,
-        allowed,
-    )
-    .await
-    .map_err(|e| super::service_error("unlock_windows_setup_required", e))?;
-    if resp.ok {
-        Ok(())
-    } else {
-        Err(resp.error.unwrap_or_else(|| {
-            "unlock_still_locked: Windows system service unlock failed".to_string()
-        }))
-    }
-}
-
 // ---------------------------------------------------------------------------
-// Service executable CLI (`--install`, `--service`, `--winlogon-worker`, `--revoke`, `--remove`)
+// Service executable CLI (`--install`, `--service`, `--revoke`, `--remove`)
 // ---------------------------------------------------------------------------
 
 pub fn run_cli(args: &[String]) -> Result<(), String> {
     let mut log_path: Option<PathBuf> = None;
-    let mut target_session: Option<u32> = None;
     let mut account: Option<&str> = None;
     let mut i = 0;
     while i < args.len() {
@@ -484,12 +426,6 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         } else if args[i] == "--authorize" {
             if let Some(sid) = args.get(i + 1) {
                 account = Some(sid);
-                i += 2;
-                continue;
-            }
-        } else if args[i] == "--target-session" {
-            if let Some(raw) = args.get(i + 1) {
-                target_session = raw.parse::<u32>().ok();
                 i += 2;
                 continue;
             }
@@ -509,7 +445,6 @@ pub fn run_cli(args: &[String]) -> Result<(), String> {
         // Uninstalling for all users, as administrator, takes the service along.
         "--remove" => remove_windows_service(),
         "--service" => run_windows_service_dispatcher(),
-        "--winlogon-worker" => run_winlogon_worker(target_session),
         other => Err(format!("unknown argument: {other}")),
     };
 
@@ -1072,50 +1007,6 @@ async fn run_pipe_server(stop_notify: Arc<Notify>) {
     }
 }
 
-fn login_id(token: HANDLE) -> Option<windows::Win32::Foundation::LUID> {
-    let mut stats = TOKEN_STATISTICS::default();
-    let mut bytes = 0;
-    // SAFETY: the output matches the size passed for this class.
-    unsafe {
-        GetTokenInformation(
-            token,
-            TokenStatistics,
-            Some(std::ptr::from_mut(&mut stats).cast()),
-            std::mem::size_of::<TOKEN_STATISTICS>() as u32,
-            &mut bytes,
-        )
-        .ok()?;
-    }
-    Some(stats.AuthenticationId)
-}
-
-/// A session ID alone is insufficient: run-as processes may share a desktop
-/// with another login. Compare the OS-assigned logon IDs, not supplied names.
-fn authenticated_console_client(pipe: HANDLE, username: &str) -> Option<u32> {
-    let (mut session, mut pid) = (0, 0);
-    // SAFETY: `pipe` stays open for the call. Every handle opened here is closed here.
-    unsafe {
-        GetNamedPipeClientSessionId(pipe, &mut session).ok()?;
-        GetNamedPipeClientProcessId(pipe, &mut pid).ok()?;
-        if !crate::unlock::windows::locked_console_for(session, username) {
-            return None;
-        }
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut client = HANDLE::default();
-        let opened = OpenProcessToken(process, TOKEN_QUERY, &mut client);
-        let _ = CloseHandle(process);
-        opened.ok()?;
-        let identity = login_id(client);
-        let _ = CloseHandle(client);
-        let identity = identity?;
-        let mut console = HANDLE::default();
-        WTSQueryUserToken(session, &mut console).ok()?;
-        let expected = login_id(console);
-        let _ = CloseHandle(console);
-        (expected == Some(identity)).then_some(session)
-    }
-}
-
 async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServer) {
     let mut reader = BufReader::new(pipe);
     let Ok(Ok(line)) =
@@ -1132,40 +1023,14 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
             ok: true,
             as_system: true,
             pid: Some(std::process::id()),
+            // Clients from before this version look for both before they open a
+            // desktop. An unlock request of theirs is refused as unsupported.
             session_bound_unlock: true,
             disconnected_session_unlock: true,
             desktop_host: desktop::installed_host().is_file(),
             desktop_authorized: caller.is_some_and(|caller| caller.is_authorized()),
             ..Default::default()
         },
-        Ok(ServiceRequest::Unlock { username, password }) => {
-            let password = Zeroizing::new(password);
-            let id =
-                authenticated_console_client(HANDLE(reader.get_ref().as_raw_handle()), &username);
-            let res = tokio::task::spawn_blocking(move || {
-                let id = id.ok_or("unlock_auth_failed")?;
-                crate::unlock::check_password(&password)?;
-                if !crate::unlock::windows::locked_console_for(id, &username) {
-                    return Err("unlock_not_confirmed".into());
-                }
-                perform_system_unlock(id, &password)
-            })
-            .await
-            .unwrap_or_else(|e| Err(format!("unlock worker panicked: {e}")));
-            match res {
-                Ok(()) => ServiceResponse {
-                    ok: true,
-                    as_system: true,
-                    ..Default::default()
-                },
-                Err(err) => ServiceResponse {
-                    ok: false,
-                    error: Some(err),
-                    as_system: true,
-                    ..Default::default()
-                },
-            }
-        }
         _ => ServiceResponse {
             ok: false,
             error: Some("unsupported_service_operation".into()),
@@ -1186,14 +1051,6 @@ async fn handle_pipe_client(pipe: tokio::net::windows::named_pipe::NamedPipeServ
             let _ = tokio::time::timeout(Duration::from_secs(2), pipe.read(&mut [0])).await;
         }
     }
-}
-
-fn duplicate_system_token_for_console_session() -> Result<HANDLE, String> {
-    let session_id = crate::unlock::windows::active_console();
-    if session_id == u32::MAX {
-        return Err("no active Windows console session".to_string());
-    }
-    system_token_for_session(session_id)
 }
 
 /// This service's own LocalSystem token, moved into an interactive session.
@@ -1235,7 +1092,7 @@ const SAS_POLICY_VALUE: PCWSTR = w!("SoftwareSASGeneration");
 ///
 /// Windows silently ignores the request from a service unless this policy allows
 /// it, and most computers never set it. Those that require the keys before
-/// sign-in could then not be unlocked. A value chosen by an administrator is
+/// sign-in could then not be signed in to remotely. A value chosen by an administrator is
 /// respected, even when it forbids the request.
 struct SasPermission {
     restore: bool,
@@ -1309,282 +1166,6 @@ fn invoke_send_sas_as_system() {
     std::thread::sleep(Duration::from_millis(500));
 }
 
-fn try_wts_connect_session(
-    target_session_id: u32,
-    console_session_id: u32,
-    password: &str,
-) -> Result<(), windows::core::Error> {
-    let mut pwd_wide: Vec<u16> = password.encode_utf16().chain(std::iter::once(0)).collect();
-    // SAFETY: the password is NUL-terminated and outlives the call.
-    let res = unsafe {
-        WTSConnectSessionW(
-            target_session_id,
-            console_session_id,
-            PCWSTR(pwd_wide.as_ptr()),
-            true,
-        )
-    };
-    pwd_wide.zeroize();
-    res
-}
-
-fn perform_system_unlock(target_session_id: u32, password: &str) -> Result<(), String> {
-    let console_id = crate::unlock::windows::active_console();
-    if crate::unlock::windows::session_is_disconnected(target_session_id)
-        && console_id != u32::MAX
-        && target_session_id != console_id
-    {
-        match try_wts_connect_session(target_session_id, console_id, password) {
-            Ok(()) => {
-                log::info!(
-                    "Windows disconnected session {} reattached to console {} via WTSConnectSessionW",
-                    target_session_id,
-                    console_id
-                );
-                return Ok(());
-            }
-            Err(err) => {
-                // WTSConnectSessionW requires an account password (Windows Hello PINs
-                // fail with ERROR_LOGON_FAILURE); fall back to Winlogon credential entry.
-                log::debug!(
-                    "WTSConnectSessionW({} -> {}) failed (HRESULT {:#010x}); falling back to Winlogon worker",
-                    target_session_id,
-                    console_id,
-                    err.code().0
-                );
-            }
-        }
-    }
-
-    invoke_send_sas_as_system();
-
-    let dup_token = duplicate_system_token_for_console_session()?;
-    let self_exe = std::env::current_exe().unwrap_or_else(|_| installed_service_exe());
-
-    let inherit = desktop::INHERITED_HANDLES
-        .lock()
-        .unwrap_or_else(|e| e.into_inner());
-    // SAFETY: the command line, desktop name and startup information outlive process
-    // creation. Each handle is closed after its last use.
-    unsafe {
-        let sa = SECURITY_ATTRIBUTES {
-            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: std::ptr::null_mut(),
-            bInheritHandle: true.into(),
-        };
-        let mut h_read = HANDLE::default();
-        let mut h_write = HANDLE::default();
-        if let Err(e) = CreatePipe(&mut h_read, &mut h_write, Some(&sa), 0) {
-            let _ = CloseHandle(dup_token);
-            return Err(format!("CreatePipe failed: {e}"));
-        }
-        let _ = SetHandleInformation(h_write, HANDLE_FLAG_INHERIT.0, HANDLE_FLAGS(0));
-
-        let mut payload = Vec::with_capacity(password.len() + 1);
-        payload.extend_from_slice(password.as_bytes());
-        payload.push(b'\n');
-        let mut written = 0u32;
-        let _ = WriteFile(h_write, Some(&payload), Some(&mut written), None);
-        payload.zeroize();
-        let _ = CloseHandle(h_write);
-
-        let mut desktop_wide: Vec<u16> = "WinSta0\\Winlogon\0".encode_utf16().collect();
-        let exe_wide = HSTRING::from(self_exe.as_os_str());
-        let mut cmd_wide: Vec<u16> = format!(
-            "\"{}\" --winlogon-worker --target-session {}\0",
-            self_exe.to_string_lossy(),
-            target_session_id
-        )
-        .encode_utf16()
-        .collect();
-
-        let si = STARTUPINFOW {
-            cb: std::mem::size_of::<STARTUPINFOW>() as u32,
-            lpDesktop: PWSTR(desktop_wide.as_mut_ptr()),
-            dwFlags: STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW,
-            wShowWindow: 0,
-            hStdInput: h_read,
-            ..Default::default()
-        };
-        let mut pi = PROCESS_INFORMATION::default();
-        let ok = CreateProcessAsUserW(
-            Some(dup_token),
-            PCWSTR(exe_wide.as_ptr()),
-            Some(PWSTR(cmd_wide.as_mut_ptr())),
-            None,
-            None,
-            true,
-            CREATE_NO_WINDOW,
-            None,
-            PCWSTR::null(),
-            &si,
-            &mut pi,
-        );
-        let _ = CloseHandle(h_read);
-        let _ = CloseHandle(dup_token);
-        drop(inherit);
-
-        if let Err(e) = ok {
-            return Err(format!("CreateProcessAsUserW(Winlogon) failed: {e}"));
-        }
-        let wait = WaitForSingleObject(pi.hProcess, 8_000);
-        let mut exit = 1;
-        let finished = wait == WAIT_OBJECT_0
-            && GetExitCodeProcess(pi.hProcess, &mut exit).is_ok()
-            && exit == 0;
-        let _ = CloseHandle(pi.hThread);
-        let _ = CloseHandle(pi.hProcess);
-        if !finished {
-            return Err("unlock_not_confirmed".into());
-        }
-    }
-    Ok(())
-}
-
-fn run_winlogon_worker(target_session: Option<u32>) -> Result<(), String> {
-    let stdin = std::io::stdin();
-    let mut line = Zeroizing::new(String::new());
-    let _ = stdin.lock().read_line(&mut line);
-    let password = line.trim_end_matches(['\r', '\n']);
-    crate::unlock::check_password(password)?;
-    let check = || {
-        let ok = match target_session {
-            Some(id) => crate::unlock::windows::target_session_locked_on_current_console(id),
-            None => crate::unlock::windows::current_console_locked(),
-        };
-        if ok {
-            Ok(())
-        } else {
-            Err("unlock_not_confirmed".to_string())
-        }
-    };
-    check()?;
-
-    // Dismiss any lock-screen curtain (`VK_SPACE`), then clear the password/PIN input (`Ctrl+A`
-    // + `Backspace`) in case `SendSAS` had already focused the input box and `VK_SPACE` inserted
-    // a leading space.
-    send_vk(VK_SPACE);
-    std::thread::sleep(Duration::from_millis(550));
-    check()?;
-    send_ctrl_a();
-    std::thread::sleep(Duration::from_millis(30));
-    send_vk(VK_BACK);
-    std::thread::sleep(Duration::from_millis(50));
-    for unit in password.encode_utf16() {
-        check()?;
-        send_unicode_unit(unit);
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    std::thread::sleep(Duration::from_millis(60));
-    check()?;
-    send_vk(VK_RETURN);
-    Ok(())
-}
-
-fn send_ctrl_a() {
-    let inputs = [
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_CONTROL,
-                    ..Default::default()
-                },
-            },
-        },
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_A,
-                    ..Default::default()
-                },
-            },
-        },
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_A,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    ..Default::default()
-                },
-            },
-        },
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: VK_CONTROL,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    ..Default::default()
-                },
-            },
-        },
-    ];
-    // SAFETY: the array and the element size describe the same structures.
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
-fn send_vk(vk: VIRTUAL_KEY) {
-    let inputs = [
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    ..Default::default()
-                },
-            },
-        },
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    dwFlags: KEYEVENTF_KEYUP,
-                    ..Default::default()
-                },
-            },
-        },
-    ];
-    // SAFETY: the array and the element size describe the same structures.
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
-fn send_unicode_unit(unit: u16) {
-    let inputs = [
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE,
-                    ..Default::default()
-                },
-            },
-        },
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wScan: unit,
-                    dwFlags: KEYEVENTF_UNICODE | KEYEVENTF_KEYUP,
-                    ..Default::default()
-                },
-            },
-        },
-    ];
-    // SAFETY: the array and the element size describe the same structures.
-    unsafe {
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1614,7 +1195,7 @@ mod tests {
         .unwrap()
         .unwrap();
         let status: ServiceResponse = serde_json::from_str(&reply).unwrap();
-        assert!(status.supports_unlock());
+        assert!(status.is_service());
         assert_eq!(status.pid, Some(std::process::id()));
         drop(reader);
         tokio::time::timeout(Duration::from_secs(1), handler)
@@ -1636,7 +1217,7 @@ mod tests {
     #[ignore = "read-only; requires an isolated Windows VM with the current service installed"]
     async fn installed_service_identity_and_cancellation_on_real_pipe() {
         let helper = ping_service().await.unwrap();
-        assert!(helper.supports_unlock());
+        assert!(helper.is_service());
         assert_eq!(helper.pid, verified_service_pid());
         for (expected, allowed, error) in [
             (Some(0), true, "unverified remote desktop service"),

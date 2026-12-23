@@ -65,10 +65,10 @@ function navigator(extraDevices: Array<Record<string, unknown>> = []) {
   };
 }
 
-async function openFleet(nav = navigator(), viewport: Record<string, unknown> = DESKTOP) {
+async function openFleet(nav = navigator(), viewport: Record<string, unknown> = DESKTOP, viewer = "desktop") {
   const backend = createBackend();
   const host = fleetObpHost(backend, { fleet: ENTRY, navigator: nav });
-  const app = await open("./fixtures/obpApp.tsx", { ...viewport, host: { handlers: host.handlers } });
+  const app = await open("./fixtures/obpApp.tsx", { ...viewport, host: { handlers: host.handlers, params: { viewer } } });
   await showDevices(app);
   return { app, host, backend };
 }
@@ -108,7 +108,7 @@ test("a peer update stays in the sidebar, including while the CLI reconnects", a
   backend.handlers["openbitfun.invoke"] = (data: unknown) =>
     (data as { action?: string }).action === "fleet_update_peer" ? { ok: true } : baseInvoke(data);
   const host = fleetObpHost(backend, { fleet: ENTRY, navigator: nav });
-  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers } });
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, host: { handlers: host.handlers, params: { viewer: "desktop" } } });
   await showDevices(app);
   await app.waitFor("id:sidebar-session-session-5");
 
@@ -709,6 +709,30 @@ test("this-device marker renders as an inverted pill capsule on the chrome surfa
   expect(pillStyle?.backgroundColor).toBeDefined();
   expect(textStyleVal.color).toBeDefined();
   expect(pillStyle?.backgroundColor).not.toBe(textStyleVal.color);
+});
+
+test("a browser or a phone never marks a device as this device", async () => {
+  for (const [viewer, viewport] of [["browser", DESKTOP], ["phone", PHONE]] as const) {
+    const { app } = await openFleet(navigator(), viewport, viewer);
+    // The entry is listed and unfolded like before, just not as the viewer's own machine.
+    await app.waitFor("id:sidebar-device-row-dev-a");
+    await app.waitFor("id:sidebar-session-session-1");
+    expect([viewer, app.shows("id:sidebar-device-this-device-dev-a")]).toEqual([viewer, false]);
+    expect([viewer, app.shows("text:This device")]).toEqual([viewer, false]);
+  }
+});
+
+test("a path without a measured latency shows its mode alone, never 1ms", async () => {
+  const nav = navigator();
+  nav.devices = nav.devices.map(device =>
+    // An older host sends 0 until the first ping of a fresh direct connection.
+    (device as { deviceId?: string }).deviceId === "dev-b"
+      ? { ...device, route: { kind: "direct_ipv4", latencyMs: 0 } }
+      : device);
+  const { app } = await openFleet(nav);
+  await app.waitFor("id:sidebar-device-dev-route-dev-b");
+  expect(app.shows("text:P2P")).toBe(true);
+  expect(app.texts().some(text => /\d+ms/.test(text))).toBe(false);
 });
 
 test("temporary dev route tag shows LAN/P2P/Relay and latency on the right side of peer device headers", async () => {

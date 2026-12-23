@@ -496,6 +496,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("open_workspace", NativeCommandSupport::Native),
     ("paste_controller_files", NativeCommandSupport::Native),
     ("paste_files", NativeCommandSupport::Native),
+    ("permission_guide", NativeCommandSupport::Native),
     ("plan_external_hook_import_command", NativeCommandSupport::Native),
     ("plan_external_mcp_import_command", NativeCommandSupport::Native),
     ("predownload_acp_client_adapter", NativeCommandSupport::Native),
@@ -1260,6 +1261,7 @@ pub(super) fn dispatch<'a>(
         "open_workspace" => command_open_workspace(host, args),
         "paste_controller_files" => command_paste_controller_files(host, args),
         "paste_files" => command_paste_files(host, args),
+        "permission_guide" => command_permission_guide(host, args),
         "plan_external_hook_import_command" => command_plan_external_hook_import_command(host, args),
         "plan_external_mcp_import_command" => command_plan_external_mcp_import_command(host, args),
         "predownload_acp_client_adapter" => command_predownload_acp_client_adapter(host, args),
@@ -6363,6 +6365,16 @@ fn command_paste_files(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_
         let result = crate::paste_files(
             HostHandle::new(Arc::clone(host)),
             arg(&args, "request", "paste_files")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_permission_guide(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::api::permission_guide_api::permission_guide(
+            arg(&args, "request", "permission_guide")?,
         ).await;
         CommandResponse(result).finish()
     })

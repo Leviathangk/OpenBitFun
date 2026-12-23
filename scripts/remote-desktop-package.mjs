@@ -1,6 +1,6 @@
 // Verifies staged Remote Desktop sidecar packages (`openbitfun-rustdesk` + AGPL-3.0 notices
-// for CLI and Desktop, plus `openbitfun-rd-service`: next to the Desktop executable on every
-// platform, and inside the CLI unit on Windows, where only the service can host a desktop).
+// for CLI and Desktop, plus `openbitfun-rd-service` on Windows, where only the service can host
+// a desktop: next to the Desktop executable and inside the CLI unit).
 import { lstatSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -31,10 +31,9 @@ export function verifyMediaPackage(bin, {
   windows = process.platform === 'win32',
   requireRustdesk = cli,
 } = {}) {
-  const suffix = windows ? '.exe' : '';
   const executable = !windows && process.platform !== 'win32';
-  if (!cli || windows) {
-    requireFile(join(bin, 'openbitfun-rd-service' + suffix), executable);
+  if (windows) {
+    requireFile(join(bin, WINDOWS_SERVICE), executable);
   }
   const rustdeskDir = cli ? bin : join(resources, 'remote-desktop', 'rustdesk');
   const hasRustdeskDir = lstatSync(rustdeskDir, { throwIfNoEntry: false })?.isDirectory();

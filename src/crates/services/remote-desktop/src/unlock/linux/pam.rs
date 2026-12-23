@@ -121,6 +121,7 @@ fn library() -> Result<Library, String> {
     unsafe { Library::new("libpam.so.0") }.map_err(|_| UNAVAILABLE.into())
 }
 
+#[cfg(test)]
 pub(super) fn available() -> bool {
     library().is_ok()
 }

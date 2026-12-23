@@ -79,7 +79,7 @@ pub fn stream_package_entry(path: &Path) -> std::io::Result<std::fs::Metadata> {
     Ok(entry)
 }
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", any(windows, test)))]
 fn media_entry(path: &Path, development: bool) -> Option<std::fs::Metadata> {
     if development {
         std::fs::metadata(path).ok()
@@ -88,7 +88,7 @@ fn media_entry(path: &Path, development: bool) -> Option<std::fs::Metadata> {
     }
 }
 
-#[cfg(feature = "host")]
+#[cfg(all(feature = "host", any(windows, test)))]
 pub(crate) fn packaged_executable(path: &Path, development: bool) -> bool {
     media_entry(path, development).is_some_and(|entry| {
         #[cfg(unix)]

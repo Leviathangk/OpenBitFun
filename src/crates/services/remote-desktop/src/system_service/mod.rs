@@ -1,16 +1,13 @@
-//! Native system-level Remote Desktop service (`openbitfun-rd-service`).
+//! Native system-level Remote Desktop service (`openbitfun-rd-service`), Windows only.
 //!
-//! The privileged helper unlocks the local, verified, locked console. On Windows
-//! it also starts the remote desktop host as LocalSystem inside the requesting
-//! user's own session, because a user-level process cannot reach administrator
-//! windows, UAC prompts or the lock screen. Only the copy of the host stored in
-//! the protected service directory is started, only for accounts an
-//! administrator approved there, and never with a caller-supplied path.
-//! macOS capture and input remain in the interactive user's process.
-//! Older IPC shapes are tolerated, but a helper must explicitly advertise
-//! session-bound unlock before a saved credential is transmitted.
-//! Linux uses non-privileged logind D-Bus and Linux-PAM without this helper.
+//! It starts the remote desktop host as LocalSystem inside the requesting user's
+//! own session, because a user-level process cannot reach administrator windows,
+//! UAC prompts or the lock screen. Only the copy of the host stored in the
+//! protected service directory is started, only for accounts an administrator
+//! approved there, and never with a caller-supplied path.
+//! macOS and Linux capture and input run in the interactive user's process.
 
+#[cfg(any(target_os = "windows", test))]
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -24,36 +21,6 @@ mod relay;
 pub mod windows;
 #[cfg(target_os = "windows")]
 pub(crate) use relay::CLOSE_LINE;
-#[cfg(target_os = "windows")]
-use windows as platform;
-
-#[cfg(target_os = "macos")]
-pub mod macos;
-#[cfg(target_os = "macos")]
-use macos as platform;
-
-#[cfg(target_os = "linux")]
-pub mod linux;
-#[cfg(target_os = "linux")]
-use linux as platform;
-
-#[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
-mod platform {
-    use super::*;
-
-    pub fn is_running() -> bool {
-        false
-    }
-    pub async fn ensure_installed(_username: &str) -> Result<(), String> {
-        Err("unlock_unsupported_platform: system remote desktop service is not supported on this OS".to_string())
-    }
-    pub async fn unlock(_username: &str, _password: &str) -> Result<(), String> {
-        Err("unlock_unsupported_platform: system remote desktop service is not supported on this OS".to_string())
-    }
-    pub fn run_cli(_args: &[String]) -> Result<(), String> {
-        Err("system remote desktop service is not supported on this OS".to_string())
-    }
-}
 
 pub const SERVICE_BINARY_BASENAME: &str = if cfg!(windows) {
     "openbitfun-rd-service.exe"
@@ -66,42 +33,14 @@ pub const SERVICE_BINARY_BASENAME: &str = if cfg!(windows) {
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum ServiceRequest {
     Ping,
-    Unlock {
-        username: String,
-        password: String,
-    },
-    SpawnSunshine {
-        executable: String,
-        work_dir: String,
-        conf_path: String,
-        creds_user: String,
-        creds_pass: String,
-    },
-    StopSunshine,
-    AgentHello {
-        uid: u32,
-        accessibility_trusted: bool,
-    },
-    /// Windows: start the protected host in the caller's session. The reply is
+    /// Start the protected host in the caller's session. The reply is
     /// followed by the host's own JSON lines on the same connection.
     HostDesktop,
-    /// Windows: withdraw the calling account's approval and end its hosts.
+    /// Withdraw the calling account's approval and end its hosts.
     RevokeDesktop,
 }
 
-// The client owns an additional copy until the IPC future is released.
-// Wipe it on completion, cancellation, and early returns before a write.
-impl zeroize::Zeroize for ServiceRequest {
-    fn zeroize(&mut self) {
-        match self {
-            Self::Unlock { password, .. } => password.zeroize(),
-            Self::SpawnSunshine { creds_pass, .. } => creds_pass.zeroize(),
-            _ => {}
-        }
-    }
-}
-
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 fn service_error(code: &str, error: String) -> String {
     if error.starts_with("unlock_") {
         error
@@ -118,8 +57,7 @@ pub struct ServiceResponse {
     pub error: Option<String>,
     pub as_system: bool,
     pub pid: Option<u32>,
-    pub agent_connected: bool,
-    pub accessibility_trusted: bool,
+    /// Marks a complete service. The name is from when it also unlocked the screen.
     pub session_bound_unlock: bool,
     pub disconnected_session_unlock: bool,
     /// The service holds its own protected copy of the remote desktop host.
@@ -128,9 +66,9 @@ pub struct ServiceResponse {
     pub desktop_authorized: bool,
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
+#[cfg(any(target_os = "windows", test))]
 impl ServiceResponse {
-    pub(crate) fn supports_unlock(&self) -> bool {
+    pub(crate) fn is_service(&self) -> bool {
         self.ok
             && self.as_system
             && self.session_bound_unlock
@@ -139,19 +77,17 @@ impl ServiceResponse {
 
     #[cfg(any(target_os = "windows", test))]
     pub(crate) fn supports_desktop(&self) -> bool {
-        self.supports_unlock() && self.desktop_host && self.desktop_authorized
+        self.is_service() && self.desktop_host && self.desktop_authorized
     }
 }
 
 /// Bound request and reply memory before decoding local IPC. Missing newlines
 /// and partial frames (including EOF after a valid-looking prefix) are errors.
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
-async fn read_frame<R: tokio::io::AsyncBufRead + Unpin>(
-    reader: &mut R,
-) -> Result<zeroize::Zeroizing<String>, String> {
+#[cfg(any(target_os = "windows", test))]
+async fn read_frame<R: tokio::io::AsyncBufRead + Unpin>(reader: &mut R) -> Result<String, String> {
     use tokio::io::{AsyncBufReadExt, AsyncReadExt};
     const MAX: usize = 8192;
-    let mut line = zeroize::Zeroizing::new(String::new());
+    let mut line = String::new();
     let bytes = reader
         .take((MAX + 1) as u64)
         .read_line(&mut line)
@@ -163,36 +99,28 @@ async fn read_frame<R: tokio::io::AsyncBufRead + Unpin>(
     Ok(line)
 }
 
-/// Returns `true` when the native privileged system service is installed and answering pings.
-pub fn is_service_running() -> bool {
-    platform::is_running()
-}
-
-/// Installs (via one-time OS admin elevation) and starts the native system-level service if not
-/// already running.
+/// Installs and starts the service after one administrator prompt, unless a current
+/// one is already running.
+#[cfg(target_os = "windows")]
 pub async fn ensure_service_installed(username: &str) -> Result<(), String> {
-    platform::ensure_installed(username).await
-}
-
-/// If the local opt-in or device control is revoked during the capability
-/// handshake, no credential may depart on the IPC connection.
-#[cfg(any(target_os = "windows", target_os = "macos"))]
-pub(crate) async fn unlock_via_service(
-    username: &str,
-    password: &str,
-    allowed: &(dyn Fn() -> bool + Sync),
-) -> Result<(), String> {
-    platform::unlock(username, password, allowed).await
+    windows::ensure_installed(username).await
 }
 
 /// Entrypoint invoked by `src/bin/openbitfun-rd-service.rs`.
 pub fn run_service_cli(args: &[String]) -> Result<(), String> {
-    platform::run_cli(args)
+    #[cfg(target_os = "windows")]
+    return windows::run_cli(args);
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = args;
+        Err("unlock_unsupported_platform: only Windows needs the remote desktop service".into())
+    }
 }
 
 /// A locally confirmed install may elevate this executable. Only use the
 /// helper shipped next to this application. An already installed daemon is
 /// never an upgrade source, nor is the repository currently open in the UI.
+#[cfg(target_os = "windows")]
 pub fn find_service_binary() -> Option<PathBuf> {
     bundled_service_binary(&crate::binaries::package_entrypoint()?)
 }
@@ -352,6 +280,7 @@ where
     ))
 }
 
+#[cfg(any(target_os = "windows", test))]
 fn bundled_service_binary(executable: &Path) -> Option<PathBuf> {
     let dir = executable.parent()?;
     #[cfg(debug_assertions)]
@@ -407,31 +336,30 @@ mod tests {
     }
 
     #[test]
-    fn cancellation_is_not_an_install_prompt_and_an_ipc_copy_can_be_wiped() {
-        use zeroize::Zeroize;
+    fn a_known_code_is_kept_and_other_errors_get_one() {
         assert_eq!(
             service_error("unlock_windows_setup_required", "unlock_disabled".into()),
             "unlock_disabled"
         );
         assert_eq!(
-            service_error("unlock_macos_service_required", "offline".into()),
-            "unlock_macos_service_required: offline"
+            service_error("rustdesk_spawn_failed", "offline".into()),
+            "rustdesk_spawn_failed: offline"
         );
-        let mut request = ServiceRequest::Unlock {
-            username: "fixture".into(),
-            password: "sample".into(),
-        };
-        request.zeroize();
-        assert!(matches!(request, ServiceRequest::Unlock {password,..} if password.is_empty()));
     }
 
     #[test]
-    fn older_helper_never_receives_stored_credentials() {
+    fn an_unlock_request_of_an_older_client_is_unknown() {
+        let request = r#"{"op":"unlock","username":"fixture","password":"sample"}"#;
+        assert!(serde_json::from_str::<ServiceRequest>(request).is_err());
+    }
+
+    #[test]
+    fn older_service_is_updated_before_it_hosts_a_desktop() {
         let mut old: ServiceResponse =
             serde_json::from_str(r#"{"ok":true,"asSystem":true,"pid":78}"#).unwrap();
-        assert!(!old.supports_unlock());
+        assert!(!old.is_service());
         old.session_bound_unlock = true;
-        assert!(old.supports_unlock());
+        assert!(old.is_service());
         assert!(
             !old.supports_desktop(),
             "a service from before desktop hosting must be updated first"
@@ -441,13 +369,13 @@ mod tests {
         old.desktop_authorized = true;
         assert!(old.supports_desktop());
         old.as_system = false;
-        assert!(!old.supports_unlock() && !old.supports_desktop());
+        assert!(!old.is_service() && !old.supports_desktop());
     }
 
     #[tokio::test]
     async fn ipc_rejects_overlong_or_partial_frames() {
         let mut input: &[u8] = b"test\npartial";
-        assert_eq!(read_frame(&mut input).await.unwrap().as_str(), "test\n");
+        assert_eq!(read_frame(&mut input).await.unwrap(), "test\n");
         assert!(read_frame(&mut input).await.is_err());
         let oversized = "x".repeat(8192) + "\n";
         assert!(read_frame(&mut oversized.as_bytes()).await.is_err());

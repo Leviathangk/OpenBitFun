@@ -640,6 +640,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     target_because("open_workspace",                                            OPENS_ON_CHOSEN_DEVICE),
     local("paste_controller_files"),
     owner("paste_files",                                               Workspace, "request.workspaceId"),
+    local("permission_guide"),
     owner("plan_external_hook_import_command",                         Workspace, "request.workspaceId"),
     owner("plan_external_mcp_import_command",                          Workspace, "request.workspaceId"),
     target("predownload_acp_client_adapter"),

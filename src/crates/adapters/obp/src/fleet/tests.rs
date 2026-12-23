@@ -1086,6 +1086,7 @@ async fn router_never_sends_local_unlock_settings_to_a_peer() {
             "remote_desktop_set_unlock",
             "remote_desktop_unlock_status",
             "remote_desktop_local_setup",
+            "permission_guide",
         ] {
             let request = FleetCallRequest {
                 target: Some("dev-b".into()),

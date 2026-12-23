@@ -5,6 +5,7 @@ import { UiTheme } from "../../../../design-system/packages/nsh-ui/src/appearanc
 import { OverflowText } from "../../../../design-system/packages/nsh-ui/src/content";
 import { DocumentTabTrigger, onMiddleClick } from "../../../../design-system/packages/nsh-ui/src/navigation";
 import { fleetDeviceById } from "../fleetStore";
+import { unnamedHostLabel } from "../shared/deviceScope";
 import { formatCount } from "../format";
 import { localizeHostError, tr } from "../i18n";
 import { terminalFocused } from "../shortcutsStore";
@@ -739,7 +740,7 @@ export function TerminalScene(props: { compact?: boolean } = {}) {
 
   const scopeDevice = () => fleetDeviceById(deviceContext());
   const deviceOffline = () => deviceException(scopeDevice()?.state) === "offline";
-  const deviceLabel = () => scopeDevice()?.name || tr("device.thisDevice");
+  const deviceLabel = () => scopeDevice()?.name || unnamedHostLabel();
 
   // The host resolves a terminal through its workspace, and the workspace list
   // arrives after this scene mounts: create the shell when the workspace is known

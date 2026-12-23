@@ -48,8 +48,12 @@ nsh-engine = { version = "=0.10.1", default-features = false, optional = true }
 nsh-macos-app = { version = "=0.10.1", default-features = false, optional = true }
 nsh-platform-macos = { version = "=0.10.1", default-features = false, optional = true }
 objc2 = { version = "0.6", optional = true }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"], optional = true }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSWindow"], optional = true }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSGeometry", "NSObject", "NSString", "NSURL"], optional = true }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+    "std", "NSApplication", "NSControl", "NSCursor", "NSDragging", "NSDraggingItem", "NSDraggingSession",
+    "NSEvent", "NSImage", "NSImageView", "NSOpenPanel", "NSPanel", "NSPasteboard", "NSResponder",
+    "NSSavePanel", "NSView", "NSWindow", "NSWorkspace",
+], optional = true }
 dispatch = { version = "0.2", optional = true }
 
 [target.'cfg(windows)'.dependencies]

@@ -226,8 +226,11 @@ entry and the foreground session. Desktop and CLI hosts use the same
 [remote desktop service](../../src/crates/services/remote-desktop/AGENTS.md). The host needs the
 signed-in user's graphical desktop, the local grant to allow remote control, and **Allow remote
 desktop control**. That second switch is off by default, is turned on only on the host with the
-password of its OS account, and is the single permission for desktop sessions: viewing, input,
-automatic unlock and, on Windows, the LocalSystem host. A headless process,
+password of its OS account (an administrator's approval on Windows), and is the single permission for
+desktop sessions: viewing, input, the lock screen and, on Windows, the LocalSystem host. The password
+is checked once and never stored. A locked host shows its lock screen and the controller types the
+password there. A view-only session, a Wayland session and a disconnected Windows session cannot
+start while the host is locked, and the error says so. A headless process,
 SSH host, bot, browser gateway or detached job cannot substitute its own screen or receive automatic
 permission. The browser gateway carries OBP but has no native viewer tunnel.
 
@@ -244,7 +247,7 @@ permission. The browser gateway carries OBP but has no native viewer tunnel.
    the caller's session. An administrator approves each OS account once. The service never accepts a
    program or path from a client, and ends the host when the client disconnects. Files, clipboard and
    terminals are handled by a companion process with the signed-in user's token. There is no
-   user-level fallback. The password for automatic unlock stays encrypted on the controlled device.
+   user-level fallback. macOS and Linux install no privileged helper.
 3. A native controller opens a loopback tunnel to the selected Link service port. Link supplies
    account membership, path selection, direct connection and relay. Local HTTP carries the viewer
    assets and a WebSocket carries video, audio, presentation feedback and input. The session token

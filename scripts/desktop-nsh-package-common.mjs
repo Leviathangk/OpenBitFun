@@ -471,18 +471,17 @@ export function runnerCargoArgs({ profile, target, devServer = false, env = proc
   ];
 }
 
-export function backendCargoArgs({ profile, target }) {
+export function backendCargoArgs({ profile, target, platform = process.platform }) {
   const targetArgs = target ? ["--target", target] : [];
   const profileArgs = profile && profile !== "dev" ? ["--profile", profile] : [];
+  // Only Windows hosts a remote desktop through a system service.
+  const windows = target ? target.includes("-windows-") : platform === "win32";
   return [
     "build",
     "-p",
     "openbitfun-desktop",
     "--lib",
-    "-p",
-    "openbitfun-remote-desktop",
-    "--bin",
-    "openbitfun-rd-service",
+    ...(windows ? ["-p", "openbitfun-remote-desktop", "--bin", "openbitfun-rd-service"] : []),
     ...profileArgs,
     ...targetArgs,
   ];

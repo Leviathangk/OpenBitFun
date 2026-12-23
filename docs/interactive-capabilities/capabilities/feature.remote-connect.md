@@ -32,8 +32,8 @@ Follow sessions, approve permissions, and keep working from the OpenBitFun phone
   - Why & how: Switch this in the Devices & Connections overview. When off, this device appears offline and can still control other online devices.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 同账号低延迟远程桌面
   - Low-latency Remote Desktop over OpenBitFun Link
-  - 说明：在桌面或手机端的设备菜单打开远程桌面，通过 OpenBitFun Link 连接同账号设备。支持仅查看、键鼠控制、剪贴板同步和文件传输，功能随两端能力提供。被控端默认关闭：需在它的设备设置中开启「允许被远程桌面控制」并输入电脑密码，之后锁屏时也能自动解锁。可随时在被控端关闭。
-  - Why & how: Open Remote Desktop from a device menu on desktop or mobile to reach another device on your account over OpenBitFun Link. View-only sessions, keyboard and mouse input, clipboard sync, and file transfers depend on the capabilities of both devices. Hosts are off by default: turn on “Allow remote desktop control” in the device settings there and enter the computer’s password. This also unlocks its screen for a session. You can turn it off there at any time.
+  - 说明：在桌面或手机端的设备菜单打开远程桌面，通过 OpenBitFun Link 连接同账号设备。支持仅查看、键鼠控制、剪贴板同步和文件传输，功能随两端能力提供。被控端默认关闭：需在它的设备设置中开启「允许被远程桌面控制」，用电脑密码（Windows 为管理员授权）确认身份，密码不会保存；macOS 会接着引导授予所需的系统权限。被控端锁屏时，在画面中输入它的密码即可进入。可随时在被控端关闭。
+  - Why & how: Open Remote Desktop from a device menu on desktop or mobile to reach another device on your account over OpenBitFun Link. View-only sessions, keyboard and mouse input, clipboard sync, and file transfers depend on the capabilities of both devices. Hosts are off by default: turn on “Allow remote desktop control” in the device settings there and confirm with the computer’s password (administrator approval on Windows). The password is not saved. macOS then guides you through the system permissions it needs. If the host is locked, type its password in the picture. You can turn it off there at any time.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 经 OpenBitFun Link 在任何网络连接你的设备
   - Reach your devices on any network over OpenBitFun Link
   - 说明：同账号设备登录后自动加入账号设备网络：同一网络直连，跨网络打洞或经服务器中继，端到端加密；OpenBitFun 1.x 的中继与配对邀请在 2.0 中已下线。

@@ -175,6 +175,7 @@ impl PointerMap {
 
     /// Map strict window-relative thousandths (`0..=999`) to global coordinates
     /// against the full bound window frame (not just a zoomed sub-rect).
+    #[cfg(test)]
     pub(super) fn map_rel_thousandths_to_global_f64(
         &self,
         x: u16,
@@ -185,6 +186,7 @@ impl PointerMap {
             .map_err(OpenBitFunError::tool)
     }
 
+    #[cfg(test)]
     pub(super) fn window_global_bounds(&self) -> ComputerUseImageGlobalBounds {
         let b = self.geometry.bounds();
         ComputerUseImageGlobalBounds {

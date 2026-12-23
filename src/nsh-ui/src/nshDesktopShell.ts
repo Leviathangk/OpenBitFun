@@ -9,6 +9,7 @@ import { Application, isAvailable, Menu, Tray, Window, windows, type MenuItem, t
 import { CARD_WINDOW_PREFIX, PET_WINDOW_ID, startDesktopPresence } from "./desktopPresence";
 import { startMiniAppWindows } from "./miniAppWindows";
 import { COMPACT_CHAT_WINDOW_ID, startCompactChatWindow } from "./compactChatWindow";
+import { startPermissionGuideWindow } from "./permissionGuideWindow";
 import { remoteDesktopWindowFocused, startRemoteDesktopWindow } from "./remoteDesktopWindow";
 import { compactChatMode, compactChatOpen } from "./miniAppChatBridge";
 import { tr } from "./i18n";
@@ -423,6 +424,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
         mainWindowBounds: () => mainWindow()?.state()?.bounds ?? null,
       });
       const stopRemoteDesktopWindow = startRemoteDesktopWindow();
+      const stopPermissionGuide = startPermissionGuideWindow();
       // In NSH window model v2, clicking the macOS Dock icon (or a second launch
       // on Windows/Linux) dispatches `reopen` instead of showing a hidden window
       // implicitly; restore and focus the main window (or active compact chat).
@@ -431,6 +433,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       // The secondary windows belong to the application. Its main UI can
       // remount while they are still open, including when it is hidden.
       const stopQuit = Application.on("quit", () => {
+        stopPermissionGuide();
         stopRemoteDesktopWindow();
         stopCompactChat();
         stopMiniAppWindows();

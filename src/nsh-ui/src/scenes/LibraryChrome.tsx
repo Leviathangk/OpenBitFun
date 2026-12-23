@@ -11,6 +11,7 @@ import { ActionCard } from "../../../../design-system/packages/nsh-ui/src/action
 import { SelectTrigger } from "../../../../design-system/packages/nsh-ui/src/controls";
 import { fleetActive } from "../bridge";
 import { fleetDeviceById, fleetDevices } from "../fleetStore";
+import { unnamedHostLabel } from "../shared/deviceScope";
 import type { FleetDevice } from "../fleetTypes";
 import { formatRelativeTime } from "../format";
 import { tr } from "../i18n";
@@ -73,7 +74,7 @@ export function LibraryScopeChip() {
   const current = () => fleetDeviceById(deviceContext());
   const label = () => {
     const name = current()?.name;
-    return name ? tr("library.on", { device: name }) : tr("library.thisDevice");
+    return name ? tr("library.on", { device: name }) : unnamedHostLabel();
   };
   const menuEnabled = () => fleetActive() && scopeDevices().length > 0;
 

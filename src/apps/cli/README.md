@@ -111,21 +111,26 @@ A signed-in CLI peer can share its own graphical session with another device on
 the same account. This is off by default. Turn it on in a terminal on the host:
 
 ```bash
-openbitfun remote-control desktop on      # asks for this device's login password
+openbitfun remote-control desktop on      # confirms that it is you
 openbitfun remote-control desktop status
-openbitfun remote-control desktop off     # ends open sessions, deletes the password
+openbitfun remote-control desktop off     # ends open sessions
 ```
 
 The switch is shared with OpenBitFun Desktop for the same OS account and
-profile. The password is typed without echo, checked and encrypted on this
-device, and used to unlock its screen for a session. It is never accepted as an
-argument or from a pipe. On Windows, approve the administrator prompt for the
-OpenBitFun remote desktop service. On macOS, set up automatic unlock in Desktop.
+profile. On macOS and Linux it asks for this device's login password, typed
+without echo, checked once and not saved. It is never accepted as an argument
+or from a pipe. On Windows, approve the administrator prompt for the OpenBitFun
+remote desktop service instead.
 
-Also check `openbitfun daemon remote-control` and grant the OS permissions for
-screen capture and input. Then select the host in the controller's device list.
-A headless server has no screen to share. View-only connections cannot unlock
-the host.
+On macOS the command then prints the steps for each missing permission, opens
+the first list in System Settings and shows the file to drag into it in Finder.
+Over SSH it only prints the steps.
+
+Also check `openbitfun daemon remote-control`. Then select the host in the
+controller's device list. When the host is locked, type its password on the
+lock screen in the picture. Linux on Wayland cannot show its lock screen and
+refuses the connection until it is unlocked. A headless server has no screen to
+share.
 
 Remote desktop streaming is powered by the standalone `openbitfun-rustdesk`
 sidecar (built from `https://github.com/bobleer/rustdesk`, branch `openbitfun`),

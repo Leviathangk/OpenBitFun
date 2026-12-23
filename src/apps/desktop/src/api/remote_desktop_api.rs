@@ -333,6 +333,7 @@ pub async fn remote_desktop_local_viewer_open(
         displays: opened.displays,
         unlocked_automatically: opened.unlocked_automatically,
         allow_unlock_device: opened.capabilities.allow_unlock_device,
+        screen_locked: opened.capabilities.screen_locked,
         clipboard_channel_connected: opened_viewer.native_clipboard,
         supports_lock_and_disconnect: opened.transport_mode
             == RemoteDesktopTransportMode::RustdeskLink

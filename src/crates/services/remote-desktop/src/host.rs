@@ -3,10 +3,10 @@
 //!
 //! Security & privacy invariants:
 //! - Enforces `remote_control_allowed` and the local "Allow remote desktop control" switch
-//!   (`RemoteUnlockManager`) on every `open_session`, `control_session`, and unlock/lock
+//!   (`RemoteUnlockManager`) on every `open_session`, `control_session`, and lock
 //!   attempt. Withdrawing either one ends open sessions, also from another process.
-//! - Auto-unlocks a locked host only for an interactive session (`!view_only`). Passwords stay
-//!   strictly local.
+//! - Never unlocks a locked host. An interactive session shows the lock screen, where the
+//!   controller types the password. A view-only session is refused there.
 //! - Never spawns public RustDesk rendezvous/relay traffic; all media, clipboard, input,
 //!   and file-transfer traffic rides over OpenBitFun Link's encrypted P2P tunnel.
 
@@ -435,7 +435,6 @@ impl RemoteDesktopHostManager {
         _include_displays: bool,
     ) -> RemoteDesktopCapabilities {
         self.unlock.refresh().await;
-        let allow_unlock = self.unlock.can_unlock().await;
         let screen_locked = self.unlock.is_screen_locked();
         let supports_lock = self.unlock.supports_lock();
         let active_sessions = self.sessions.active.lock().await.len() as u32;
@@ -451,7 +450,7 @@ impl RemoteDesktopHostManager {
                 platform: host_platform().to_string(),
                 engine: "rustdesk".to_string(),
                 active_sessions,
-                allow_unlock_device: allow_unlock,
+                allow_unlock_device: false,
                 screen_locked,
                 ..Default::default()
             };
@@ -510,7 +509,7 @@ impl RemoteDesktopHostManager {
                     supports_rustdesk_link: true,
                     supports_file_transfer: true,
                     supports_lock_and_disconnect: supports_lock,
-                    allow_unlock_device: allow_unlock,
+                    allow_unlock_device: false,
                     screen_locked,
                 }
             }
@@ -524,7 +523,7 @@ impl RemoteDesktopHostManager {
                 platform: host_platform().to_string(),
                 engine: "rustdesk".to_string(),
                 active_sessions,
-                allow_unlock_device: allow_unlock,
+                allow_unlock_device: false,
                 screen_locked,
                 ..Default::default()
             },
@@ -545,27 +544,12 @@ impl RemoteDesktopHostManager {
             );
         }
 
-        // The local switch covers viewing as well. A locked host is unlocked for an
-        // interactive session. View-only sessions never unlock.
+        // The local switch covers viewing as well. A locked host stays locked: the
+        // controller sees the lock screen and types the password there.
         let permitted = self.permitted(remote_control_allowed);
-        let locked = self.unlock.preflight(request.config.view_only).await?;
-        let unlocked_automatically = if locked {
-            match self
-                .unlock
-                .unlock_guarded(request.config.view_only, permitted.clone())
-                .await
-            {
-                Ok(unlocked) => unlocked,
-                // The controller can still type the password at the lock screen.
-                Err(error) if permitted() && self.unlock.lock_screen_reachable() => {
-                    log::warn!("Opening the remote desktop at the lock screen: {error}");
-                    false
-                }
-                Err(error) => return Err(error),
-            }
-        } else {
-            false
-        };
+        self.unlock.preflight(request.config.view_only).await?;
+        #[cfg(target_os = "macos")]
+        crate::unlock::macos::wake_display();
 
         let link = link_provider.and_then(|p| p.link());
         let mut controller_peer_id = None;
@@ -820,7 +804,7 @@ impl RemoteDesktopHostManager {
             supports_rustdesk_link: true,
             supports_file_transfer: !request.config.view_only,
             supports_lock_and_disconnect: self.unlock.supports_lock(),
-            allow_unlock_device: self.unlock.can_unlock().await,
+            allow_unlock_device: false,
             screen_locked: self.unlock.is_screen_locked(),
         };
 
@@ -846,7 +830,7 @@ impl RemoteDesktopHostManager {
             },
             clipboard_port: None,
             clipboard_token: None,
-            unlocked_automatically,
+            unlocked_automatically: false,
             codec: negotiated_codec,
             chroma_444: false,
             active_display: None,
@@ -856,7 +840,7 @@ impl RemoteDesktopHostManager {
         })
     }
 
-    /// Handles control RPCs (live stats, explicit unlock, explicit lock-and-disconnect).
+    /// Handles control RPCs (live stats, explicit lock-and-disconnect).
     pub async fn control_session(
         &self,
         request: RemoteDesktopControlRequest,
@@ -941,27 +925,9 @@ impl RemoteDesktopHostManager {
                     ..Default::default()
                 })
             }
+            // Only offered by controllers when a host announces `allow_unlock_device`.
             RemoteDesktopControlAction::Unlock => {
-                let view_only = {
-                    let guard = self.sessions.active.lock().await;
-                    guard
-                        .get(&request.session_id)
-                        .ok_or_else(|| "remote_desktop_session_not_found".to_string())?
-                        .view_only
-                };
-                if view_only {
-                    return Err("view_only_session".to_string());
-                }
-                let unlocked = self.unlock.unlock_guarded(false, permitted).await?;
-                Ok(RemoteDesktopControlResponse {
-                    ok: true,
-                    notice: Some(if unlocked {
-                        "unlocked".to_string()
-                    } else {
-                        "already_unlocked".to_string()
-                    }),
-                    ..Default::default()
-                })
+                Err("unlock_unsupported_platform: type the password at the lock screen".into())
             }
             RemoteDesktopControlAction::LockAndDisconnect => {
                 let closing = self.sessions.closing.read().await;
@@ -1124,6 +1090,13 @@ pub async fn local_setup(
     Ok(RemoteDesktopLocalSetupStatus::Ready)
 }
 
+/// Whether a session started now could capture the screen and control input.
+/// Asked in a new process, so it also sees grants this process does not yet.
+pub async fn local_access() -> Result<(bool, bool), String> {
+    let probe = run_sidecar_probe(false, false).await?;
+    Ok((probe.screen, probe.input))
+}
+
 async fn run_sidecar_probe(
     request_screen: bool,
     request_input: bool,
@@ -1276,7 +1249,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn open_rejects_locked_host_when_auto_unlock_disabled_or_view_only() {
+    async fn open_needs_access_and_refuses_to_only_view_a_locked_host() {
         let tmp = tempfile::tempdir().unwrap();
         let mut unlock = RemoteUnlockManager::with_dir(tmp.path().to_path_buf());
         let locked = Arc::new(AtomicBool::new(true));
@@ -1309,23 +1282,14 @@ mod tests {
         )
         .unwrap();
         let err = open(true).await.unwrap_err();
-        assert!(
-            err.starts_with("remote_desktop_locked_view_only"),
-            "view_only must never unlock: {err}"
-        );
-        // Without a usable password only the Windows host can wait at the lock screen.
-        if cfg!(not(windows)) {
-            assert_eq!(
-                open(false).await.unwrap_err().split(':').next(),
-                Some("unlock_reconfirmation_required")
-            );
-        }
+        assert!(err.starts_with("remote_desktop_locked_view_only"), "{err}");
     }
 
-    /// A real host process and the switch a second OpenBitFun process turns off.
+    /// A real host process at the lock screen, and the switch a second OpenBitFun
+    /// process turns off.
     #[cfg(unix)]
     #[tokio::test]
-    async fn withdrawing_access_ends_an_open_session() {
+    async fn a_locked_host_opens_and_withdrawing_access_ends_the_session() {
         use std::os::unix::fs::PermissionsExt;
 
         let tmp = tempfile::tempdir().unwrap();
@@ -1345,7 +1309,7 @@ mod tests {
         std::env::set_var("OPENBITFUN_RUSTDESK_BIN", &host);
 
         let mut unlock = RemoteUnlockManager::with_dir(tmp.path().to_path_buf());
-        unlock.screen_override = Some(Arc::new(|| ScreenState::Available));
+        unlock.screen_override = Some(Arc::new(|| ScreenState::Locked));
         let mgr = RemoteDesktopHostManager::with_unlock(Arc::new(unlock), || true);
         for by_this_process in [false, true] {
             std::fs::write(&marker, "1").unwrap();
@@ -1354,6 +1318,7 @@ mod tests {
                 .open_session(RemoteDesktopOpenRequest::default(), true, None)
                 .await
                 .unwrap();
+            assert!(opened.capabilities.screen_locked && !opened.unlocked_automatically);
             assert_eq!(mgr.host_status(true).active_sessions.len(), 1);
             if by_this_process {
                 let request = RemoteDesktopSetUnlockRequest::default();

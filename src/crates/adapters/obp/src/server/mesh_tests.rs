@@ -231,6 +231,7 @@ async fn account_devices_call_and_stream_with_the_device_handshake() {
         "remote_desktop_set_unlock",
         "remote_desktop_unlock_status",
         "remote_desktop_local_setup",
+        "permission_guide",
     ] {
         let refused = connection.call(command, json!({})).await.unwrap_err();
         assert_eq!(refused.code, -32003);

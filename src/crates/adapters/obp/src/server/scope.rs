@@ -497,6 +497,7 @@ mod tests {
             "remote_desktop_host_status",
             "remote_desktop_unlock_status",
             "remote_desktop_local_setup",
+            "permission_guide",
             "remote_desktop_set_unlock",
             "remote_desktop_local_viewer_open",
             "remote_desktop_local_viewer_close",

@@ -709,6 +709,13 @@ fn role_sort_key(role: NodeRole) -> u8 {
     }
 }
 
+/// The latency of a direct connection, or `None` before its first ping came
+/// back: EasyTier reports a connection without a sample as 0 us, which is not
+/// a measurement and must never be shown as one.
+fn measured_latency_ms(latency_us: u64) -> Option<f64> {
+    (latency_us > 0).then(|| latency_us as f64 / 1000.0)
+}
+
 fn latency_rank_us(latency_ms: Option<f64>) -> (bool, u64) {
     match latency_ms {
         Some(ms) if ms.is_finite() && ms > 0.0 => (false, (ms * 1000.0).round() as u64),
@@ -796,7 +803,8 @@ fn collect_direct_by_peer(
                 peer.peer_id,
                 (
                     route_kind,
-                    conn.stats.map(|stats| stats.latency_us as f64 / 1000.0),
+                    conn.stats
+                        .and_then(|stats| measured_latency_ms(stats.latency_us)),
                     f64::from(conn.loss_rate),
                     tunnel,
                 ),
@@ -1113,6 +1121,13 @@ mod tests {
         assert_eq!(deduped[1].hostname, "dev-b");
         assert_eq!(deduped[1].peer_id, "400");
         assert_eq!(deduped[1].latency_ms, Some(27.3));
+    }
+
+    #[test]
+    fn a_connection_without_a_ping_sample_has_no_latency() {
+        assert_eq!(measured_latency_ms(0), None);
+        assert_eq!(measured_latency_ms(300), Some(0.3));
+        assert_eq!(measured_latency_ms(35_000), Some(35.0));
     }
 
     #[test]

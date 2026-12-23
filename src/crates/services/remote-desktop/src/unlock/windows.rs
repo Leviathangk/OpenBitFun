@@ -1,5 +1,5 @@
-//! Windows lock-screen detection and system-level unlock backed by the native
-//! `OpenBitFunRemoteDesktopService` (`NT AUTHORITY\SYSTEM`, Session 0 Windows Service).
+//! Windows lock-screen detection and the `OpenBitFunRemoteDesktopService`
+//! (`NT AUTHORITY\SYSTEM`, Session 0 Windows Service) that hosts the desktop.
 
 use std::ffi::c_void;
 use std::time::Duration;
@@ -118,11 +118,6 @@ fn session_lock_ui_state(session_id: u32) -> (bool, bool) {
     }
 }
 
-fn logon_ui_without_uac(session_id: u32) -> bool {
-    let (logon_ui, consent) = session_lock_ui_state(session_id);
-    logon_ui && !consent
-}
-
 fn console_owned_by_other_user(
     session_user: &str,
     session_id: u32,
@@ -153,8 +148,8 @@ fn classify_detailed(
         return ScreenState::Unavailable;
     }
     // A disconnected interactive session (e.g. after closing Windows RDP / Windows App)
-    // can be reattached and unlocked on the physical console only when no other account
-    // is signed in on that console.
+    // waits behind the lock of the physical console when no other account is signed in
+    // there.
     if s.SessionState == WTSDisconnected {
         let user = name(&s.UserName);
         return if !console_owned_by_other_user(&user, s.SessionId, console, console_info) {
@@ -255,92 +250,6 @@ pub(super) fn screen_state() -> ScreenState {
         );
     }
     state
-}
-
-pub(crate) fn locked_console_for(id: u32, username: &str) -> bool {
-    let console = active_console();
-    if id == 0 || id == u32::MAX || console == u32::MAX || username.is_empty() {
-        return false;
-    }
-    session_info(id).is_some_and(|s| {
-        if s.SessionId != id || !username.eq_ignore_ascii_case(&name(&s.UserName)) {
-            return false;
-        }
-        let console_info = (s.SessionState == WTSDisconnected && console != id)
-            .then(|| session_info(console))
-            .flatten();
-        classify_detailed(
-            &s,
-            console,
-            console_info.as_ref(),
-            || false,
-            || logon_ui_without_uac(s.SessionId),
-        ) == ScreenState::Locked
-    })
-}
-
-pub(crate) fn current_console_locked() -> bool {
-    let console = active_console();
-    session_info(WTS_CURRENT_SESSION).is_some_and(|s| {
-        let console_info =
-            (s.SessionState == WTSDisconnected && console != u32::MAX && console != s.SessionId)
-                .then(|| session_info(console))
-                .flatten();
-        classify_detailed(
-            &s,
-            console,
-            console_info.as_ref(),
-            || false,
-            || logon_ui_without_uac(s.SessionId),
-        ) == ScreenState::Locked
-    })
-}
-
-pub(crate) fn session_is_disconnected(id: u32) -> bool {
-    session_info(id).is_some_and(|s| s.SessionState == WTSDisconnected)
-}
-
-pub(crate) fn current_session_is_disconnected() -> bool {
-    session_is_disconnected(WTS_CURRENT_SESSION)
-}
-
-/// Verifies inside `--winlogon-worker` (running on the active console's `WinSta0\Winlogon`)
-/// that `target_id` is still an eligible locked/disconnected session on this exact console.
-pub(crate) fn target_session_locked_on_current_console(target_id: u32) -> bool {
-    let console = active_console();
-    if target_id == 0 || console == u32::MAX {
-        return false;
-    }
-    let Some(my_session) = session_info(WTS_CURRENT_SESSION) else {
-        return false;
-    };
-    if my_session.SessionId != console {
-        return false;
-    }
-    let Some(target) = session_info(target_id) else {
-        return false;
-    };
-    if target.SessionId != target_id || target.UserName[0] == 0 {
-        return false;
-    }
-    if target_id == console {
-        classify_detailed(
-            &target,
-            console,
-            None,
-            || false,
-            || logon_ui_without_uac(console),
-        ) == ScreenState::Locked
-    } else {
-        target.SessionState == WTSDisconnected
-            && !console_owned_by_other_user(
-                &name(&target.UserName),
-                target_id,
-                console,
-                Some(&my_session),
-            )
-            && logon_ui_without_uac(console)
-    }
 }
 
 // WTS_CURRENT_SESSION also works for a process launched as a different user
@@ -449,14 +358,10 @@ pub(super) async fn lock_current(allowed: &(dyn Fn() -> bool + Send + Sync)) -> 
     Err("lock_not_confirmed".into())
 }
 
-/// Accepts non-empty Windows passwords and Windows Hello PINs (since LogonUserW cannot
-/// verify a Windows Hello PIN offline without false negatives).
-pub(super) fn verify_local_password(username: &str, password: &str) -> Result<(), String> {
-    super::check_account(username, &current_username())?;
-    if password.is_empty() || password.encode_utf16().count() > 256 {
-        return Err("unlock_password_required: enter your Windows password or PIN".to_string());
-    }
-    Ok(())
+/// The LocalSystem host captures and types at the lock screen of this login's own
+/// session. A disconnected login is not on any screen until it is signed in to.
+pub(super) fn lock_screen_reachable() -> bool {
+    session_info(WTS_CURRENT_SESSION).is_some_and(|s| s.SessionState == WTSActive)
 }
 
 pub(super) async fn setup_reason() -> Option<String> {
@@ -484,49 +389,15 @@ pub(super) async fn revoke_access() -> Result<(), String> {
     system_service::windows::desktop::revoke().await
 }
 
-/// Installs and starts `OpenBitFunRemoteDesktopService` (`LocalSystem`) via one-time native Win32
-/// `ShellExecuteExW("runas")` anchored to OpenBitFun's active window.
-pub(super) async fn ensure_helper_ready(username: &str) -> Result<(), String> {
+/// Installs and starts the service. Windows shows one administrator prompt, which
+/// is also the confirmation for turning the switch on.
+pub(super) async fn ensure_service(username: &str) -> Result<(), String> {
     system_service::ensure_service_installed(username).await
-}
-
-/// Requests `OpenBitFunRemoteDesktopService` (`NT AUTHORITY\SYSTEM`) to unlock `WinSta0\Winlogon`
-/// and waits until Windows leaves the lock screen.
-pub(super) async fn unlock_screen(
-    username: &str,
-    password: &str,
-    allowed: &(dyn Fn() -> bool + Sync),
-) -> Result<(), String> {
-    if !screen_state().needs_unlock()? {
-        return Ok(());
-    }
-
-    if !allowed() || !current_console_locked() {
-        return Err("unlock_disabled".into());
-    }
-    system_service::unlock_via_service(username, password, allowed).await?;
-
-    for _ in 0..24 {
-        if !allowed() {
-            return Err("unlock_disabled".into());
-        }
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        if screen_state() == ScreenState::Available {
-            log::info!("Windows remote unlock succeeded via OpenBitFunRemoteDesktopService");
-            return Ok(());
-        }
-    }
-
-    Err(
-        "unlock_still_locked: Windows did not unlock after submitting the saved password/PIN; verify it in Settings"
-            .to_string(),
-    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use openbitfun_product_domains::remote_desktop::RemoteDesktopSetUnlockRequest;
 
     #[test]
     fn lock_only_targets_the_active_console_login_of_the_process_user() {
@@ -559,7 +430,6 @@ mod tests {
     async fn missing_interactive_session_refuses_both_open_modes() {
         assert!(current_username().is_empty());
         assert_eq!(screen_state(), ScreenState::Unavailable);
-        assert!(!current_console_locked());
         let dir = tempfile::tempdir().unwrap();
         let mgr = super::super::RemoteUnlockManager::with_dir(dir.path().into());
         for view_only in [false, true] {
@@ -572,44 +442,8 @@ mod tests {
         assert!(std::fs::read_dir(dir.path()).unwrap().next().is_none());
     }
 
-    #[tokio::test]
-    #[ignore = "locks and unlocks the screen; requires an isolated Windows VM with the service installed and OPENBITFUN_RD_TEST_PASSWORD"]
-    async fn stored_password_unlocks_the_real_lock_screen() {
-        let password = std::env::var("OPENBITFUN_RD_TEST_PASSWORD").unwrap();
-        // The switch can only be changed on an unlocked screen.
-        let prepare = |password: String| async move {
-            let dir = tempfile::tempdir().unwrap();
-            let mgr = super::super::RemoteUnlockManager::with_dir(dir.path().into());
-            mgr.configure(RemoteDesktopSetUnlockRequest {
-                enabled: true,
-                password: Some(password),
-                username: None,
-            })
-            .await
-            .unwrap();
-            (dir, mgr)
-        };
-        let (_wrong_dir, wrong) = prepare("not-the-password".into()).await;
-        let (_dir, mgr) = prepare(password).await;
-
-        lock_current(&|| true).await.unwrap();
-        let rejected = wrong.unlock_if_locked(true).await.unwrap_err();
-        assert!(rejected.starts_with("unlock_still_locked"), "{rejected}");
-        assert_eq!(screen_state(), ScreenState::Locked);
-        // The permission stays. Only the rejected password is no longer replayed.
-        assert!(wrong.is_enabled());
-        assert_eq!(
-            wrong.unlock_if_locked(true).await.unwrap_err(),
-            "unlock_reconfirmation_required"
-        );
-
-        assert!(mgr.unlock_if_locked(true).await.unwrap());
-        assert_eq!(screen_state(), ScreenState::Available);
-        assert!(!mgr.unlock_if_locked(true).await.unwrap());
-    }
-
     #[test]
-    fn uac_disconnect_and_other_consoles_cannot_receive_credentials() {
+    fn uac_disconnect_and_other_consoles_are_not_this_logins_lock() {
         let mut s = WTSINFOEX_LEVEL1_W {
             SessionId: 2,
             SessionState: WTSActive,

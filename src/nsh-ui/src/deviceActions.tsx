@@ -8,6 +8,7 @@
 import { Clipboard, signal, Text, View, type JSX } from "nsh";
 import { entryDeviceId, fleetActive, invokeCommand } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
+import { isViewerMachine } from "./shared/deviceScope";
 import { isCommandUnavailable } from "./hostCommands";
 import { localizeHostError, tr } from "./i18n";
 import { removeAccountDevice, saveDeviceAlias } from "./accountDevicesStore";
@@ -121,8 +122,7 @@ async function checkDeviceUpdate(deviceId: string): Promise<void> {
 export function deviceMenuItems(node: DeviceTreeNode): DropdownMenuItem[] {
   const id = node.deviceId || "local";
   const unreachable = deviceException(node.state) !== null;
-  const controller = controllerPort();
-  const thisDesktop = !controller && node.isClient;
+  const thisDesktop = isViewerMachine(node.isClient);
   const desktopAvailable = canOpenRemoteDesktop();
   const desktopId = remoteDesktopDeviceId(id);
   const desktopDisabled = !desktopAvailable || !desktopId || unreachable || thisDesktop;

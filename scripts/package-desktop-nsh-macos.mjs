@@ -81,10 +81,8 @@ for (const dir of ["MacOS", "Frameworks", "Resources/nsh"]) {
 const backendDir = cargoOutDir(options, backendEnv(productEnv));
 const runner = join(cargoOutDir(options), "openbitfun-nsh");
 const dylib = join(backendDir, "libopenbitfun_desktop_lib.dylib");
-const rdService = join(backendDir, "openbitfun-rd-service");
-requireFiles([runner, dylib, rdService, join(nshOut, "bundle.nshc")]);
+requireFiles([runner, dylib, join(nshOut, "bundle.nshc")]);
 cpSync(runner, join(contents, "MacOS", executable));
-cpSync(rdService, join(contents, "MacOS", "openbitfun-rd-service"));
 // Upgrade bridge from the retired Tauri desktop: an installed Tauri build reads
 // `platforms["darwin-<arch>"]` and installs this same bundle. Its installer
 // (`update_maintenance/macos.rs` of that release) requires

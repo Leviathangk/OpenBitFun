@@ -56,6 +56,8 @@ function fleetNavigator(peerCapabilities: string[] = ["fleet_v1"]) {
 interface SettingsOptions {
   /** The cloud agent's `superagent_status`; `null` makes it a node without the commands. */
   superagent?: Record<string, unknown> | null;
+  /** Who looks at the host (`installObpSocket.ts`); a browser tab by default. */
+  viewer?: "desktop" | "browser" | "phone";
   /** Opens the harness with the Super Agent UI gate on. */
   superAgentUi?: boolean;
   /** Optional custom invoke override run before default fixture dispatch. */
@@ -89,7 +91,9 @@ async function openSettings(options: SettingsOptions = {}, size: typeof DESKTOP 
     fleet: { protocol: 1, cursorState: {}, deviceId: "dev-a" },
     navigator: fleetNavigator(options.peerCapabilities),
   });
-  const app = await open(options.superAgentUi ? HARNESS_SUPER_AGENT : HARNESS, { ...size, host: { handlers: host.handlers } });
+  const app = await open(options.superAgentUi ? HARNESS_SUPER_AGENT : HARNESS, {
+    ...size, host: { handlers: host.handlers, params: { viewer: options.viewer ?? "browser" } },
+  });
   return { app, host, backend, superagentCalls };
 }
 
@@ -861,7 +865,7 @@ test("Devices renders five rows per page and folds offline devices, including a 
 });
 
 test("Account › Devices and chat apps lists the account's devices, this device's switch and one phone row", async () => {
-  const { app } = await openSettings();
+  const { app } = await openSettings({ viewer: "desktop" });
   await app.press("nav-settings-page-devices");
   await app.waitFor("account-device-dev-b");
   expect(app.shows("text:linux-box")).toBe(true);
@@ -880,6 +884,13 @@ test("Account › Devices and chat apps lists the account's devices, this device
   expect(app.shows("text:Allow other devices to control this device")).toBe(true);
   await app.press("account-open-on-phone");
   await app.waitFor("account-phone-sheet");
+  // The same page in a browser or on a phone: no row is the viewer's own machine.
+  for (const viewer of ["browser", "phone"] as const) {
+    const remote = await openSettings({ viewer });
+    await remote.app.press("nav-settings-page-devices");
+    await remote.app.waitFor("account-device-dev-a");
+    expect([viewer, remote.app.shows("text:This device")]).toEqual([viewer, false]);
+  }
 });
 
 test("Account › Devices places a rename button right next to each device name and renames via the shared dialog", async () => {
