@@ -340,6 +340,7 @@ export default function kit() {
         <Input
           value={props.value}
           placeholder={props.placeholder}
+          autoCorrect={false}
           onChange={(event: { value: string }) => props.onChange?.(event.value)}
           onSubmit={() => props.onSubmit?.(props.value)}
           style={{

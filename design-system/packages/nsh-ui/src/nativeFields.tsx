@@ -137,7 +137,6 @@ export function TextField(props: TextFieldProps) {
           autoFocus={autoFocus}
           keyboardType={props.content === "email" ? "email-address" : props.content ? "number-pad" : undefined}
           autoCapitalize={props.content ? "none" : undefined}
-          autoCorrect={props.content ? false : undefined}
           autoComplete={props.content === "number" ? undefined : props.content}
           accessibilityLabel={props.accessibilityLabel ?? props.label ?? props.placeholder}
           accessibilityDescription={props.accessibilityDescription}

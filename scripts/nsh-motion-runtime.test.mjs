@@ -119,7 +119,6 @@ test('a partial or outdated web component is not reused, and explicit NSH_RUNTIM
 
 test('.gitattributes pins patch files and patches/ assets to LF', () => {
   const checked = [
-    `${PATCH_DIR}/base.patch`,
     `${PATCH_DIR}/web.patch`,
     `${PATCH_DIR}/macos.patch`,
     `${PATCH_DIR}/windows.patch`,

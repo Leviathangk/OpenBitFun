@@ -7592,7 +7592,8 @@ function ComposerAttachmentStrip(props: {
               </If>
               <View
                 role="button"
-                hitSlop={compactLayout() ? 6 : 4}
+                // Not to the left: the slop would reach the middle of the thumbnail, whose press opens it.
+                hitSlop={{ top: 4, right: 4, bottom: compactLayout() ? 6 : 4 }}
                 accessibilityLabel={`${prefix}remove-attachment-${entry().id}`}
                 onPress={() => props.onRemoveImage(entry().id)}
                 style={{
@@ -12497,6 +12498,7 @@ function ModelConfigPanelContent(props: {
                 autoFocus={true}
                 placeholder={tr("models.contextCustomPlaceholder")}
                 accessibilityLabel="context-custom-input"
+                autoCorrect={false}
                 onChange={event => {
                   modelCustomContextText.set(event.value);
                   if (modelCustomContextError()) modelCustomContextError.set("");

@@ -21,23 +21,21 @@ export interface SessionLinkContext extends WorkspaceKey {
   pane: 0 | 1;
 }
 
-// linkSchemes is a desktop-only TextView extension in the pinned NSH patch.
-// An empty scheme includes relative paths and Windows drive letters.
-type LinkMenuItem = TextViewMenuItem & { linkSchemes?: string[] };
-const fileSchemes = ["", "file", "computer", "openbitfun"];
+// "path" is NSH's name for links without a scheme: relative paths and Windows drive letters.
+const fileSchemes = ["path", "file", "computer", "openbitfun"];
 
 // Keep the native TextView prop stable while replies stream. No paths or
 // workspace identifiers live in the menu. Selection resolves the clicked URL.
-const menus = new Map<string, { locale: AppLocale; items: LinkMenuItem[] }>();
+const menus = new Map<string, { locale: AppLocale; items: TextViewMenuItem[] }>();
 
-export function sessionLinkMenu(context: SessionLinkContext | null): LinkMenuItem[] {
+export function sessionLinkMenu(context: SessionLinkContext | null): TextViewMenuItem[] {
   const kind = !desktopMenusAvailable || !context ? "links" : canUseLocalFileActions(context) ? "local" : "paths";
   const downloadMode = kind !== "links" ? fileDownloadMode() : null;
   const cacheKey = `${kind}:${downloadMode ?? "none"}`;
   const locale = currentLocale();
   const cached = menus.get(cacheKey);
   if (cached?.locale === locale) return cached.items;
-  const items: LinkMenuItem[] = [{ id: "openLink", label: tr("files.openLink") }];
+  const items: TextViewMenuItem[] = [{ id: "openLink", label: tr("files.openLink") }];
   if (kind === "local") {
     items.push(
       { id: "revealFile", label: tr("files.revealInFinder"), linkSchemes: fileSchemes },

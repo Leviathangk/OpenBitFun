@@ -12,9 +12,10 @@
 //! One runner for the three desktops: NSH's release runner of each platform
 //! (`nsh-macos-app` / AppKit, `nsh-windows-app` / Win32 + WebView2,
 //! `nsh-linux-app` / GTK) with the same backend library and native module.
-//! The JS bundle comes from `NSH_APP_DIR`, else the package layout of the
-//! platform: `<App>.app/Contents/Resources/nsh` on macOS, `nsh\` next to
-//! the executable on Windows and `nsh/` next to it on Linux.
+//! The JS bundle comes from the package layout of the platform:
+//! `<App>.app/Contents/Resources/nsh` on macOS, `nsh\` next to the
+//! executable on Windows and `nsh/` next to it on Linux. A development build
+//! (debug assertions on) runs the one in `NSH_APP_DIR` instead when it is set.
 //! `desktop:dev` streams the UI into this same host over NSH's dev connection.
 
 // Launch packaged Windows builds from Explorer without allocating a console.
@@ -24,15 +25,10 @@
 mod backend_library;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
 mod bridge;
-#[cfg(all(
-    feature = "dev-server",
-    any(target_os = "macos", windows, target_os = "linux")
-))]
-mod dev_server;
+#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
+mod development;
 #[cfg(target_os = "macos")]
 mod file_drag;
-#[cfg(any(target_os = "macos", windows, target_os = "linux"))]
-mod folder_picker;
 #[cfg(target_os = "macos")]
 mod genui_card;
 #[cfg(any(target_os = "macos", windows, target_os = "linux"))]
@@ -191,7 +187,10 @@ fn main() -> ExitCode {
 fn run_ui() -> ExitCode {
     #[cfg(feature = "dev-server")]
     if let Ok(url) = std::env::var("OPENBITFUN_NSH_DEV_SERVER") {
-        return dev_server::run(url);
+        return development::run_server(url);
+    }
+    if let Some(dir) = development::app_dir() {
+        return development::run_bundle(&dir);
     }
     platform::run()
 }

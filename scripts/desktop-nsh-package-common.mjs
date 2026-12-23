@@ -63,7 +63,7 @@ import {
   rustdeskBinaryCandidates,
   targetTripleToPlatformArch,
 } from "./ci/install-remote-desktop.mjs";
-import { baseSource, platformSource } from "./nsh-motion-runtime.mjs";
+import { platformSource } from "./nsh-motion-runtime.mjs";
 import { buildWithCargoInventory, isManagedBuildDirCargo } from "./cargo-build-inventory.mjs";
 import { runGcBestEffort } from "./cargo-target-gc.mjs";
 import { prepareWhiteboardRendererAsset, syncVendorAssets } from "./sync-nsh-vendor-assets.mjs";
@@ -504,7 +504,7 @@ export function buildDesktopCargo({ runner = false, profile, target, devServer =
   if (runner) {
     const os = target || process.platform;
     const platform = os.includes("darwin") ? "macos" : os.includes("win") ? "windows" : "linux";
-    args.push("--config", `paths = ${JSON.stringify([baseSource(env), platformSource(platform, env)])}`);
+    args.push("--config", `paths = ${JSON.stringify([platformSource(platform, env)])}`);
   }
   return buildWithCargoInventory(args, {
     cwd: root, env, profileDir: cargoOutDir({ profileDir, target }, outEnv),

@@ -5,7 +5,7 @@
 //
 // The NSH crates of the desktop runner (`src/apps/desktop-nsh/native/Cargo.toml`)
 // and mobile native module (`src/apps/mobile-nsh/native/Cargo.toml`) are pinned
-// to the same version (`nsh-* = "=0.10.1"`): bump them together and follow the
+// to the same version (`nsh-* = "=0.11.0"`): bump them together and follow the
 // full checklist in `docs/architecture/nsh-frontend.md#upgrading-nsh` (CLI
 // checksums, motion runtime checksums, mobile `nsh.json`/`nsh.lock`, patches,
 // and docs). `pnpm-workspace.yaml` sets `optimisticRepeatInstall: false` so
@@ -49,11 +49,11 @@ import { isManagedBuildDirCargo } from '../cargo-build-inventory.mjs';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-export const NSH_VERSION = 'v0.10.1';
+export const NSH_VERSION = 'v0.11.0';
 
 export const NSH_WEB_ASSET = {
   asset: 'nsh-web.tar.gz',
-  sha256: 'e116f1238110b28cc9418fbd09a467998222819ac1ed259925b755b9c8b9c79f',
+  sha256: 'f40b0face8d8f6cbe5e2f0a1a9aa76c3906d915b2d586dafd8b25ce10572b10d',
   url: `https://github.com/longbridge/nsh/releases/download/${NSH_VERSION}/nsh-web.tar.gz`,
 };
 
@@ -62,12 +62,12 @@ export const NSH_RUST_APPS = ['src/apps/desktop-nsh', 'src/apps/mobile-nsh'];
 const DESCRIBE_BINARY_PATTERN = /^nsh-app-.*-describe(?:\.exe)?$/i;
 
 export const NSH_ASSETS = {
-  'darwin-arm64': { asset: 'nsh-macos-arm64.tar.gz', sha256: 'cc5d47a2b914517ccf87d1077562daf8c4f1849ae2bd5a885290642f1aa50678' },
-  'darwin-x64': { asset: 'nsh-macos-x86_64.tar.gz', sha256: 'c30785be36c32b79ab788fd0aa60a2b316a4bb188a43daf3311490b36f7835e3' },
-  'linux-x64': { asset: 'nsh-linux-x86_64.tar.gz', sha256: '2db39dbf996459f477d34d7ab95e730ec4af1902965fd0b6cb9ea34bc1a18ed6' },
-  'linux-arm64': { asset: 'nsh-linux-arm64.tar.gz', sha256: '5930aa77a4ad1d809f06dabf4dafd65f474e6ac0e751d51923c14e68a4e3acbf' },
-  'win32-x64': { asset: 'nsh-windows-x86_64.zip', sha256: '85f8fd4be215834b92863a0fe882bab6fd4a35873017730331e6d3f253d0b896' },
-  'win32-arm64': { asset: 'nsh-windows-arm64.zip', sha256: '925eee18999207fdc5fec95db7b54af9003e67ba26c4bd89baf33cb0905fac76' },
+  'darwin-arm64': { asset: 'nsh-macos-arm64.tar.gz', sha256: '0a226c02f5fed9f2259394f8aabd0ffb5bbdbdf226711ea4be429639ca91761c' },
+  'darwin-x64': { asset: 'nsh-macos-x86_64.tar.gz', sha256: 'dea350654299c81bfbaf2bfbad4a9bbc870e565da49b327f8e489cd38c0370b2' },
+  'linux-x64': { asset: 'nsh-linux-x86_64.tar.gz', sha256: '518c8536ce9c4bbcf47b5827af70404027a2bb7d287c05f1537d0dbbdd4dc287' },
+  'linux-arm64': { asset: 'nsh-linux-arm64.tar.gz', sha256: 'c2b75bdb91ee7eb65af74b26f2a74f7e446e73c6675ef7db9666caea1b7040de' },
+  'win32-x64': { asset: 'nsh-windows-x86_64.zip', sha256: '3872f4cb9644823488c3324f5f98fb683cda577813d0f3163d3d110a228822f6' },
+  'win32-arm64': { asset: 'nsh-windows-arm64.zip', sha256: '425ea7ea32e07f5eeb23071ad9d3536fe89c641dca3e382cf2bea0f8783706ed' },
 };
 
 export function nshAsset(platform = process.platform, arch = process.arch) {
