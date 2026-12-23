@@ -1165,14 +1165,14 @@ pub(crate) async fn create_session(state: &PeerHostState, args: &Value) -> Resul
             .sessions_created
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
-    if let Some(id) = session.workspace_id {
-        response["workspaceId"] = Value::String(id);
+    if let Some(id) = session.workspace_id.as_ref() {
+        response["workspaceId"] = Value::String(id.clone());
     }
     if let Some(path) = session.workspace_path {
         response["workspacePath"] = Value::String(path);
     }
     if !session.reused {
-        crate::fleet_host::refresh_local_now().await;
+        crate::fleet_host::refresh_workspace_now(session.workspace_id.as_deref()).await;
     }
     Ok(response)
 }
@@ -1180,11 +1180,12 @@ pub(crate) async fn create_session(state: &PeerHostState, args: &Value) -> Resul
 pub(crate) async fn delete_session(state: &PeerHostState, args: &Value) -> Result<Value, String> {
     let request = request_value(args);
     let session_id = validated_session_id(request)?;
+    let workspace_id = optional_string(request, "workspaceId");
     let workspace_path = optional_string(request, "workspacePath").unwrap_or_default();
     state
         .agent_runtime
         .delete_session(AgentSessionDeleteRequest {
-            workspace_id: optional_string(request, "workspaceId"),
+            workspace_id: workspace_id.clone(),
             workspace_path,
             session_id: session_id.clone(),
             remote_connection_id: optional_string(request, "remoteConnectionId"),
@@ -1196,7 +1197,7 @@ pub(crate) async fn delete_session(state: &PeerHostState, args: &Value) -> Resul
         acp_service.forget_session_recovery(&session_id);
         acp_service.release_openbitfun_session(&session_id).await;
     }
-    crate::fleet_host::refresh_local_now().await;
+    crate::fleet_host::refresh_workspace_now(workspace_id.as_deref()).await;
     Ok(Value::Null)
 }
 
@@ -2651,7 +2652,8 @@ mod tests {
             .split_once("pub(crate) async fn delete_session(")
             .expect("CLI peer create_session boundary")
             .0;
-        assert!(create.contains("crate::fleet_host::refresh_local_now().await"));
+        assert!(create
+            .contains("crate::fleet_host::refresh_workspace_now(session.workspace_id.as_deref())"));
 
         let branch = source
             .split_once("async fn branch_session(")

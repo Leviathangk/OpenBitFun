@@ -26,8 +26,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock, Weak};
 
 use openbitfun_core::service::fleet::{
-    is_digest_relevant_event, CoreFleetDigestSource, FleetDigestProducer, FleetDispatchPrompt,
-    FleetDispatchPromptSource,
+    CoreFleetDigestSource, FleetDigestProducer, FleetDispatchPrompt, FleetDispatchPromptSource,
 };
 use openbitfun_link::session::Link;
 use openbitfun_obp::client::cloud::{self, CloudStreamOpener};
@@ -424,10 +423,8 @@ pub(crate) fn start(start: CliFleetStart) {
     crate::self_update::start_peer_update_checks(&digest);
     // The digest follows model changes too (its catalog).
     spawn_model_config_follower(&digest);
-    let on_local_event: LocalEventHook = Arc::new(move |event: &str| {
-        if is_digest_relevant_event(event) {
-            digest.notify_changed();
-        }
+    let on_local_event: LocalEventHook = Arc::new(move |event, payload| {
+        digest.notify_event(event, payload);
         if event == openbitfun_product_domains::fleet::FLEET_INDEX_CHANGED_EVENT {
             schedule_model_sync();
         }
@@ -643,12 +640,17 @@ pub(crate) fn notify_digest_changed() {
 /// immediately after explicit mutations such as `mark_session_seen` or
 /// `save_session_metadata`.
 pub(crate) async fn refresh_local_now() {
+    refresh_workspace_now(None).await;
+}
+
+/// Publish a session mutation before the controller reads the navigator again.
+pub(crate) async fn refresh_workspace_now(workspace_id: Option<&str>) {
     let digest = DIGEST
         .read()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
     if let Some(digest) = digest {
-        if let Err(error) = digest.refresh_and_announce().await {
+        if let Err(error) = digest.refresh_workspace_and_announce(workspace_id).await {
             tracing::debug!("Immediate CLI fleet digest refresh failed: {error}");
         }
     }
