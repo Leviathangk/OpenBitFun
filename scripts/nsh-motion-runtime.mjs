@@ -19,10 +19,9 @@ const version = NSH_VERSION.slice(1);
 const patches = path.join(root, 'patches', `nsh-${version}`);
 const cache = path.join(root, 'target', 'nsh-runtime', version);
 const checksum = {
-  base: '265ec0e2f37cf71719f59a79d64e295cdf4e4adfbb34c2911d938d3713ee2059',
-  macos: 'f2e187e48d44cab9f73ca41b2f68c8f531d268358be4c1ccd54adc73a6d12fe0',
-  windows: '284c5b95833ae3dc81a8bd19579da5c2649fe59919dad9bd1fdc3e84cf9efe8f',
-  linux: 'f5eee2b4d013b1859e8ba19232bda05c1e4c22b3f7b91b622d1830ffd5a3aa8a',
+  macos: 'bf871d70af90339be4b008449a386ed380cac71a38fa83e9e1435fa89bf9eea5',
+  windows: '1aee8da78da814e4e4c302709c1fa8004aff486861c35dc3ef38de46c1298855',
+  linux: '6dab20d8031ca495521818935f4657e7b1c5e681332c4c363a30a866a0880a9c',
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -86,11 +85,6 @@ function crateSource(crate, digest, sourcePatches, env) {
 
 export function platformSource(platform, env = process.env) {
   return crateSource(`nsh-platform-${platform}`, checksum[platform], [path.join(patches, `${platform}.patch`)], env);
-}
-
-// Only the desktop runner needs scheme-scoped TextView menu items.
-export function baseSource(env = process.env) {
-  return crateSource('nsh-base', checksum.base, [path.join(patches, 'base.patch')], env);
 }
 
 function pinnedNsh(env) {
@@ -161,7 +155,7 @@ export async function webRuntimeEnvAsync(env = process.env, development = false,
   return stageWebRuntime(source, archive, env, development);
 }
 
-// Upstream NSH 0.10.1 covers all previous iOS and Android patches.
+// Upstream NSH 0.11.0 covers all previous iOS and Android patches.
 export function iosRuntimeEnv(env = process.env) {
   return { ...env };
 }

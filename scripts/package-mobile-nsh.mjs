@@ -7,7 +7,7 @@
 //   ios            a signed `.ipa` (`--sign "Apple Distribution: ..." --profile x.mobileprovision`),
 //                  or an unsigned `.app` without `--sign`
 //   android        an `.apk` (`--keystore`, `--key-alias` for release; the debug key otherwise);
-//                  needs the Android SDK (platform 35), the NDK (ANDROID_NDK_HOME), a JDK and
+//                  needs the Android SDK (platform 36), the NDK (ANDROID_NDK_HOME), a JDK and
 //                  the Rust targets of its ABIs (default arm64-v8a and armeabi-v7a; `--abi`)
 //   harmonyos      a signed `.hap`; needs the OpenHarmony NDK, DevEco Studio's hvigorw/ohpm/hdc,
 //                  a JDK and the aarch64-unknown-linux-ohos Rust target

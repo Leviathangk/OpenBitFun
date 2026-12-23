@@ -17,6 +17,8 @@ use tokio::sync::watch;
 
 #[cfg(feature = "runner")]
 mod desktop_pointer;
+#[cfg(feature = "runner")]
+mod file_dialogs;
 
 /// A boxed, sendable future.
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;
@@ -59,30 +61,6 @@ pub trait BackendBridge: Send + Sync + 'static {
 
     /// Writes one frontend log line into the backend log.
     fn log(&self, level: &str, message: &str);
-
-    /// The local folder picker; `None` when the host has none.
-    fn pick_directory(&self, options_json: String) -> Option<BoxFuture<Result<String, String>>> {
-        let _ = options_json;
-        None
-    }
-
-    /// The local file open/save dialog; `None` when the host has none.
-    fn pick_file_dialog(&self, options_json: String) -> Option<BoxFuture<Result<String, String>>> {
-        let _ = options_json;
-        None
-    }
-
-    /// Shows a controller-local Save dialog and writes the text after selection.
-    fn save_text_file(&self, options_json: String) -> Option<BoxFuture<Result<bool, String>>> {
-        let _ = options_json;
-        None
-    }
-
-    /// Shows a controller-local Save dialog for an export's original bytes.
-    fn save_binary_file(&self, options_json: String) -> Option<BoxFuture<Result<bool, String>>> {
-        let _ = options_json;
-        None
-    }
 }
 
 /// Readiness of the backend as seen by the module.
@@ -160,6 +138,12 @@ async fn ready_bridge() -> Result<(Arc<dyn BackendBridge>, String), String> {
             return Err("the backend bootstrap was abandoned".to_string());
         }
     }
+}
+
+/// Without the runner this crate is only the module NSH reads its types from.
+#[cfg(not(feature = "runner"))]
+fn unsupported_dialog<T>(_options_json: &str, operation: &str) -> Result<T, String> {
+    Err(format!("{UNSUPPORTED_IN_NATIVE_HOST}: {operation}"))
 }
 
 async fn next_events_from(
@@ -274,40 +258,36 @@ impl Backend {
     /// `{ "title": "...", "defaultPath"?: "..." }`; resolves with the JSON of
     /// the chosen absolute path, or `null` when cancelled.
     pub async fn pick_directory(options_json: String) -> Result<String, String> {
-        let (bridge, _) = ready_bridge().await?;
-        match bridge.pick_directory(options_json) {
-            Some(pick) => pick.await,
-            None => Err(format!("{UNSUPPORTED_IN_NATIVE_HOST}: pick_directory")),
-        }
+        #[cfg(feature = "runner")]
+        return file_dialogs::pick_directory(&options_json).await;
+        #[cfg(not(feature = "runner"))]
+        unsupported_dialog(&options_json, "pick_directory")
     }
 
     /// The local file open/save dialog. `optionsJson` is
     /// `{ "mode": "open" | "save", "title"?: "...", "defaultPath"?: "...", "multiple"?: bool, "directory"?: bool, "filters"?: [{ "name": "...", "extensions": ["..."] }] }`;
     /// resolves with JSON (`string | string[] | null`).
     pub async fn pick_file_dialog(options_json: String) -> Result<String, String> {
-        let (bridge, _) = ready_bridge().await?;
-        match bridge.pick_file_dialog(options_json) {
-            Some(pick) => pick.await,
-            None => Err(format!("{UNSUPPORTED_IN_NATIVE_HOST}: pick_file_dialog")),
-        }
+        #[cfg(feature = "runner")]
+        return file_dialogs::pick_file_dialog(&options_json).await;
+        #[cfg(not(feature = "runner"))]
+        unsupported_dialog(&options_json, "pick_file_dialog")
     }
 
     /// Saves a text document on the controller. Returns false when cancelled.
     pub async fn save_text_file(options_json: String) -> Result<bool, String> {
-        let (bridge, _) = ready_bridge().await?;
-        match bridge.save_text_file(options_json) {
-            Some(save) => save.await,
-            None => Err(format!("{UNSUPPORTED_IN_NATIVE_HOST}: save_text_file")),
-        }
+        #[cfg(feature = "runner")]
+        return file_dialogs::save_text_file(&options_json).await;
+        #[cfg(not(feature = "runner"))]
+        unsupported_dialog(&options_json, "save_text_file")
     }
 
     /// Saves a binary file on the controller. Returns false when cancelled.
     pub async fn save_binary_file(options_json: String) -> Result<bool, String> {
-        let (bridge, _) = ready_bridge().await?;
-        match bridge.save_binary_file(options_json) {
-            Some(save) => save.await,
-            None => Err(format!("{UNSUPPORTED_IN_NATIVE_HOST}: save_binary_file")),
-        }
+        #[cfg(feature = "runner")]
+        return file_dialogs::save_binary_file(&options_json).await;
+        #[cfg(not(feature = "runner"))]
+        unsupported_dialog(&options_json, "save_binary_file")
     }
 }
 

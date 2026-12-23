@@ -198,7 +198,7 @@ pnpm run mobile-nsh:package:harmonyos     # needs DevEco Studio, its signing con
 ```
 
 Output goes to `target/mobile-nsh/<target>/` (or `-o <dir>`). Android needs
-`ANDROID_HOME` (with `platforms/android-35`), `ANDROID_NDK_HOME` (r27c is
+`ANDROID_HOME` (with `platforms/android-36`), `ANDROID_NDK_HOME` (r27c is
 known to work) and `JAVA_HOME`; the APK holds arm64-v8a and armeabi-v7a
 unless `--abi` says otherwise. For development, run `node scripts/nsh-motion-runtime.mjs run
 src/apps/mobile-nsh/App.tsx --target ios` (or `--target android`).
@@ -209,7 +209,7 @@ The package script attaches `android/res/xml/openbitfun_loopback.xml` before
 NSH signs the APK or App Bundle. It permits HTTP and WebSocket connections
 to `127.0.0.1` only. The temporary build directory links to the installed
 SDK and is removed after packaging. NSH's development host already allows
-loopback. A direct `nsh package` with NSH 0.10.1 skips this step and can
+loopback. A direct `nsh package` with NSH 0.11.0 skips this step and can
 produce `ERR_CLEARTEXT_NOT_PERMITTED` on the first frame.
 
 Standard Cargo builds keep the caller's `CARGO_TARGET_DIR`. With the
@@ -228,8 +228,11 @@ debug.openbitfun.mesh_disable_p2p 1` turns P2P off (relay only, like
 
 HarmonyOS packaging uses the community
 [`nsh-platform-harmonyos`](https://github.com/huacnlee/nsh-platform-harmonyos) module,
-pinned in `nsh.json` and `nsh.lock` to the NSH 0.9 update from
-[adapter PR #79](https://github.com/huacnlee/nsh-platform-harmonyos/pull/79). Install the Rust target
+pinned in `nsh.json` and `nsh.lock` to its NSH 0.10 release line.
+`patches/nsh-0.11.0/harmonyos.patch` ports that revision to NSH 0.11, so the
+adapter and OpenBitFun's own crates build against one NSH version. Always package
+through `pnpm run mobile-nsh:package:harmonyos`, which stages the patched
+adapter; a direct `nsh package` uses the unpatched one. Install the Rust target
 and DevEco Studio's command-line tools before building:
 
 ```sh

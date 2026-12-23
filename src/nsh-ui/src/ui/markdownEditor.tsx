@@ -1972,6 +1972,7 @@ function VisualEditorBody(props: { owner: MarkdownDocumentEditorProps }) {
                 <Input
                   value={frontmatterYaml()}
                   accessibilityLabel="doc-frontmatter-input"
+                  autoCorrect={false}
                   multiline={true}
                   submitBehavior="newline"
                   style={{

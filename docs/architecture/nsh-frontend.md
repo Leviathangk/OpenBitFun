@@ -161,7 +161,7 @@ process.
   display language orders installed Simplified and Traditional Chinese fallback
   families. Chinese text requires a system font with those glyphs, such as
   Microsoft YaHei UI / Microsoft JhengHei UI on Windows or Noto Sans CJK on
-  Linux. On Windows, `patches/nsh-0.10.1/windows.patch` keeps DirectWrite in
+  Linux. On Windows, `patches/nsh-0.11.0/windows.patch` keeps DirectWrite in
   `DWRITE_RENDERING_MODE_DEFAULT` through 125% (`scale < 1.49`) so 100% and
   125% execute each font's `gasp` and TrueType hinting bytecode before
   switching to `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC` at 150%+. Windows
@@ -570,13 +570,13 @@ not offer, and how it says so:
 
 The native desktop runner (`src/apps/desktop-nsh/native/Cargo.toml`) and mobile
 native module (`src/apps/mobile-nsh/native/Cargo.toml`) pin the `nsh-*` crates
-to `=0.10.1` (`v0.10.1`) and declare `rust-version = "1.97"`. The matching
+to `=0.11.0` (`v0.11.0`) and declare `rust-version = "1.97"`. The matching
 pinned NSH CLI (`scripts/ci/install-nsh.mjs`) is downloaded (SHA-256 verified)
 and installed automatically by `pnpm install`:
 
 - `pnpm install` runs `node scripts/ci/install-nsh.mjs --postinstall`, which
-  reuses an existing matching `v0.10.1` installation if present or downloads
-  the pinned `v0.10.1` release archive into `~/.nsh/bin`, then links/shims it
+  reuses an existing matching `v0.11.0` installation if present or downloads
+  the pinned `v0.11.0` release archive into `~/.nsh/bin`, then links/shims it
   into `node_modules/.bin/nsh`. `pnpm-workspace.yaml` sets
   `optimisticRepeatInstall: false` so `pnpm install` still runs `postinstall`
   on existing checkouts after pulling an NSH bump even when `pnpm-lock.yaml` is
@@ -610,8 +610,10 @@ generated `.d.ts` contracts. Check every item below in the same change:
    - Keep `optimisticRepeatInstall: false` in `pnpm-workspace.yaml` so existing
      checkouts upgrade NSH on `pnpm install` even without a `pnpm-lock.yaml`
      change.
-   - Update the pinned version text in `README.md`, `CONTRIBUTING.md`,
-     `src/nsh-ui/AGENTS.md`, and this document.
+   - Update the pinned version text in `README.md`, `README.zh-CN.md`,
+     `README.ja.md`, `CONTRIBUTING.md`, `CONTRIBUTING_CN.md`,
+     `src/nsh-ui/AGENTS.md`, `src/apps/mobile-nsh/README.md`,
+     `patches/README.md`, and this document.
 2. **Rust crates, manifests, and lockfiles**:
    - Bump `nsh-*` `version` (and `rust-version` if upstream raised MSRV) in
      `src/apps/desktop-nsh/native/Cargo.toml` and refresh its `Cargo.lock`.
@@ -629,18 +631,21 @@ generated `.d.ts` contracts. Check every item below in the same change:
      **before** rebasing. Drop any patch or workaround that upstream has
      already shipped instead of carrying dead patches forward.
    - Rebase remaining minimal patches (`OPENBITFUN_NSH_DEV_SERVER` exit code
-     `75`, Windows 125% DirectWrite hinting threshold and UTS #51 emoji
-     segmentation `#6510`, macOS `ShaderEffect` / `GpuView` leaf-boxing fix
-     `#6480`, `TextViewMenuItem.link_schemes` `#6495`, `web.patch` native input
-     guard, and `harmonyos.patch`) into `patches/nsh-<version>/`, and delete
-     the previous `patches/nsh-<old>/` directory.
+     `75`, Windows 125% DirectWrite hinting threshold and file-dialog working
+     directory, `web.patch` native input guard, and `harmonyos.patch`) into
+     `patches/nsh-<version>/`, and delete the previous `patches/nsh-<old>/`
+     directory. Prefer an adapter revision that supports the new NSH over the
+     version port in `harmonyos.patch`, and drop that part once there is one.
    - Re-check tracked upstream workarounds and platform shims against the new
      NSH source to retire any that upstream has resolved:
      - `src/nsh-ui/src/ui/PromptReferenceEditor.tsx` (macOS initial sink priming
-       on `autoFocus` with non-empty text — still required on `0.10.1`)
-     - `src/apps/desktop-nsh/native/src/runner/folder_picker.rs` (native
-       directory/save dialogs returning host paths without granting JS `fs.write`
-       — `Picker.pickFolder()` in `0.10.1` reads file bytes instead of paths)
+       on `autoFocus` with non-empty text — still required on `0.11.0`)
+     - `src/apps/desktop-nsh/native/src/file_dialogs.rs` (the bridge's
+       directory, file and export dialogs, over NSH's `file_dialog()`: exports
+       are written by Rust, so JS needs no `fs.write` grant)
+     - `src/apps/desktop-nsh/native/src/runner/development.rs` (runs the
+       development server or `NSH_APP_DIR`; packaged runners ignore the
+       variable since `0.11`)
      - `src/apps/desktop-nsh/native/src/runner/genui_card.rs` (nested `AppView`
        cards across macOS/Windows/Linux)
      - `src/nsh-ui/src/browserStore.ts` (cross-platform `injectJavaScript` +
@@ -648,7 +653,7 @@ generated `.d.ts` contracts. Check every item below in the same change:
        on real macOS hardware before retiring)
      - `src/nsh-ui/src/ui/terminalColors.ts` (ANSI 16-color SGR rewriter with
        separate `foreground` / `foregroundOnColor` / `background` palettes +
-       DEC 2004 bracketed paste tracker — `nsh-base 0.10.1` ships a flat
+       DEC 2004 bracketed paste tracker — `nsh-base 0.11.0` ships a flat
        `Terminal.palette` prop `#6306`, so the contrast-preserving split and
        bracketed paste tracker remain required)
 4. **Refresh `.nsh/types` & audit API/behavior changes**:
