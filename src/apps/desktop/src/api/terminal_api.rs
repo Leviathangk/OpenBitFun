@@ -354,7 +354,7 @@ pub async fn terminal_get_shells(
 async fn is_remote_session(session_id: &str) -> bool {
     if let Some(manager) = get_remote_workspace_manager() {
         if let Some(terminal_manager) = manager.get_terminal_manager().await {
-            return terminal_manager.get_session(session_id).await.is_some();
+            return terminal_manager.has_session(session_id).await;
         }
     }
     false

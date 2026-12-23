@@ -1545,6 +1545,15 @@ impl SessionManager {
         sessions.get(session_id).cloned()
     }
 
+    /// Reads a session in place, without cloning its retained PTY history.
+    pub async fn read_session<R>(
+        &self,
+        session_id: &str,
+        read: impl FnOnce(&TerminalSession) -> R,
+    ) -> Option<R> {
+        self.sessions.read().await.get(session_id).map(read)
+    }
+
     /// Cursor notifications must not clone the retained PTY history.
     pub async fn replay_cursor(&self, session_id: &str) -> Option<u64> {
         self.sessions
@@ -1576,10 +1585,18 @@ impl SessionManager {
         })
     }
 
-    /// List all sessions
+    /// Every session, oldest first, without its retained output (`read_session` has it).
     pub async fn list_sessions(&self) -> Vec<TerminalSession> {
-        let sessions = self.sessions.read().await;
-        sessions.values().cloned().collect()
+        let mut sessions: Vec<_> = self
+            .sessions
+            .read()
+            .await
+            .values()
+            .map(TerminalSession::summary)
+            .collect();
+        sessions
+            .sort_by(|left, right| (left.created_at, &left.id).cmp(&(right.created_at, &right.id)));
+        sessions
     }
 
     /// Write data to a session
@@ -1799,7 +1816,9 @@ impl Drop for SessionManager {
 
 #[cfg(test)]
 mod tests {
-    use super::{compute_stream_output_delta, CommandCompletionReason, SessionManager};
+    use super::{
+        compute_stream_output_delta, CommandCompletionReason, SessionManager, TerminalSession,
+    };
     use crate::config::TerminalConfig;
     use crate::shell::ShellType;
     use std::collections::HashMap;
@@ -1848,6 +1867,40 @@ mod tests {
                 .contains(path.to_str().unwrap()));
             assert!(manager.get_session("cwd-test").await.is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn listed_sessions_are_oldest_first_and_leave_their_output_behind() {
+        let (_scripts, manager) = test_manager(TerminalConfig::default());
+        let opened = chrono::Utc::now();
+        {
+            let mut sessions = manager.sessions.write().await;
+            for (id, age_secs) in [("b", 10), ("newest", 0), ("a", 10), ("oldest", 60)] {
+                let mut session = TerminalSession::new(
+                    id.to_string(),
+                    id.to_string(),
+                    ShellType::Sh,
+                    "/".to_string(),
+                    80,
+                    24,
+                    Default::default(),
+                );
+                session.created_at = opened - chrono::Duration::seconds(age_secs);
+                session.add_output("retained output");
+                sessions.insert(id.to_string(), session);
+            }
+        }
+
+        let listed = manager.list_sessions().await;
+        let ids: Vec<_> = listed.iter().map(|session| session.id.as_str()).collect();
+        assert_eq!(ids, ["oldest", "a", "b", "newest"]);
+        assert!(listed.iter().all(|session| session.history_size() == 0));
+
+        let kept = manager
+            .read_session("a", TerminalSession::get_history)
+            .await;
+        assert_eq!(kept.as_deref(), Some("retained output"));
+        assert!(manager.read_session("gone", |_| ()).await.is_none());
     }
 
     #[tokio::test]
