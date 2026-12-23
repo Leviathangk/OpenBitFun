@@ -19,6 +19,7 @@ import { codeReviewReport } from "../codeReviewReport";
 import { isRemoteWorkspace } from "../shared/workspaceUtils";
 import { sessionFileTarget, showSessionFileMenu, type SessionLinkContext } from "./sessionFileLinks";
 import { fleetActive } from "../bridge";
+import { getOperationDiff, type OperationDiffResult } from "../api";
 import { sessionToolImagePreview, type AttachmentPreviewOwner } from "../attachmentStore";
 import { computerActionLabel, computerActionTarget, computerReceiptLabel } from "../computerUsePresentation";
 import { fleetDeviceById } from "../fleetStore";
@@ -31,7 +32,6 @@ import {
   diffOf,
   formatDuration,
   formatPlural,
-  lineCountOf,
   pathOf,
   todosOf,
   type FoldedProcessItem,
@@ -342,59 +342,18 @@ function readRangeOf(call: ToolCallView): string {
   return to !== undefined ? `L${from}–${to}` : `L${from}+`;
 }
 
-const MAX_EXACT_DIFF_STATS_CHARS = 100_000;
-
-function diffStatsOf(call: ToolCallView): { added: number; removed: number } | null {
-  // The host counted from the whole input; this call's input may be a preview.
-  if (call.diffStats) return call.diffStats;
-  const diff = diffOf(call.input);
-  if (diff) {
-    if ("patch" in diff) {
-      let added = 0;
-      let removed = 0;
-      const patch = diff.patch;
-      let start = 0;
-      while (start <= patch.length) {
-        const end = patch.indexOf("\n", start);
-        const stop = end === -1 ? patch.length : end;
-        if (stop > start) {
-          const ch = patch.charCodeAt(start);
-          if (ch === 43 /* + */ && !(stop >= start + 3 && patch.startsWith("+++", start))) {
-            added += 1;
-          } else if (ch === 45 /* - */ && !(stop >= start + 3 && patch.startsWith("---", start))) {
-            removed += 1;
-          }
-        }
-        if (end === -1) break;
-        start = end + 1;
-      }
-      return { added, removed };
-    }
-    if (diff.oldText.length + diff.newText.length > MAX_EXACT_DIFF_STATS_CHARS) {
-      const oldCount = lineCountOf(diff.oldText);
-      const newCount = lineCountOf(diff.newText);
-      return {
-        added: Math.max(0, newCount - oldCount),
-        removed: Math.max(0, oldCount - newCount),
-      };
-    }
-    const oldLines = diff.oldText ? diff.oldText.split("\n") : [];
-    const newLines = diff.newText ? diff.newText.split("\n") : [];
-    const oldSet = new Map<string, number>();
-    for (const line of oldLines) oldSet.set(line, (oldSet.get(line) ?? 0) + 1);
-    let common = 0;
-    for (const line of newLines) {
-      const count = oldSet.get(line) ?? 0;
-      if (count > 0) {
-        common += 1;
-        oldSet.set(line, count - 1);
-      }
-    }
-    return { added: newLines.length - common, removed: oldLines.length - common };
+// Live results carry the same recorded operation that a history read joins
+// by tool ID. Never diff a shortened argument preview on the JS thread.
+function recordedEdit(call: ToolCallView) {
+  if (call.snapshotPath && call.id) {
+    return { filePath: call.snapshotPath, operationId: call.id, stats: call.diffStats };
   }
-  const content = writeContentOf(call);
-  if (content) return { added: lineCountOf(content), removed: 0 };
-  return null;
+  const result = call.result && typeof call.result === "object" ? resultRecord(call.result) : null;
+  const edit = result?.snapshot_recorded === true ? resultRecord(result.snapshot_diff) : null;
+  if (!edit || typeof edit.filePath !== "string" || typeof edit.operationId !== "string") return null;
+  const stats = !edit.unavailable && typeof edit.added === "number" && typeof edit.removed === "number"
+    ? { added: edit.added, removed: edit.removed } : undefined;
+  return { filePath: edit.filePath, operationId: edit.operationId, stats };
 }
 
 function writeContentOf(call: ToolCallView): string {
@@ -411,7 +370,7 @@ export function toolTargetOf(call: ToolCallView, kind: ToolKind = toolKindOf(cal
     case "write":
     case "edit":
     case "delete": {
-      const path = pathOf(input);
+      const path = call.snapshotPath ?? pathOf(input);
       return path ? basename(path) : call.detail;
     }
     case "grep":
@@ -798,8 +757,36 @@ function DiffBody(props: { call: ToolCallView; kind: ToolKind; owner?: Attachmen
   const lineHeight = () => textLineHeight(12, 18 / 12);
   const contentHeight = signal(maxHeight);
   const viewportHeight = () => Math.min(maxHeight, Math.max(lineHeight(), Math.ceil(contentHeight())));
-  const filePath = computed(() => pathOf(props.call.input));
+  const recorded = computed(() => recordedEdit(props.call));
+  const result = signal<OperationDiffResult | null>(null);
+  const failed = signal(false);
+  const filePath = computed(() => pathOf(props.call.input) ?? recorded()?.filePath ?? null);
+  effect(() => {
+    const edit = recorded();
+    const owner = props.owner;
+    result.set(null);
+    failed.set(false);
+    if (!edit) return;
+    if (!owner?.sessionId || !owner.workspaceId) {
+      failed.set(true);
+      return;
+    }
+    let current = true;
+    cleanup(() => { current = false; });
+    void getOperationDiff({
+      sessionId: owner.sessionId, workspaceId: owner.workspaceId, filePath: edit.filePath,
+      firstOperationId: edit.operationId, operationId: edit.operationId,
+    }, { target: owner.deviceId, requireFleet: fleetActive() })
+      .then(diff => { if (current) result.set(diff); })
+      .catch(() => { if (current) failed.set(true); });
+  });
   const change = computed(() => {
+    if (recorded()) {
+      const diff = result();
+      if (!diff) return null;
+      if (diff.patch !== undefined) return diff.patch ? { patch: diff.patch } : null;
+      return { oldText: diff.originalContent ?? "", newText: diff.modifiedContent ?? "" };
+    }
     if (props.kind === "write") {
       const content = writeContentOf(props.call);
       return content ? { oldText: "", newText: content } : null;
@@ -814,7 +801,17 @@ function DiffBody(props: { call: ToolCallView; kind: ToolKind; owner?: Attachmen
     reviewNotesFor(ownerKey()).filter(note => note.path === (filePath() ?? "")),
   );
   return (
-    <If when={change()}>
+    <If when={change()} else={
+      <If when={failed()} else={
+        <If when={recorded()}>
+          <Text style={{ color: palette().textMuted, fontSize: textSize(12) }}>
+            {result() ? tr("files.noDiffOutput") : tr("common.loading")}
+          </Text>
+        </If>
+      }>
+        <InlineBanner tone="warning" message={tr("sessions.turnFilesNoDiff")} />
+      </If>
+    }>
       {value => (
         <View
           style={{
@@ -1439,7 +1436,7 @@ function ToolBody(props: { subagentHeaderAction?: boolean; call: ToolCallView; c
       <If when={kind() === "todo"}>
         <ChecklistBody call={props.call} />
       </If>
-      <If when={kind() === "edit" || kind() === "write"}>
+      <If when={kind() === "edit" || kind() === "write" || (kind() === "delete" && !!recordedEdit(props.call))}>
         <DiffBody call={props.call} kind={kind()} owner={props.owner} />
       </If>
       <If when={kind() === "exec" ? execCommandOf(props.call) : ""}>
@@ -1638,6 +1635,7 @@ function hasBody(call: ToolCallView, kind: ToolKind): boolean {
   if (call.detailOmitted || call.error || hasRawResult(call)) return true;
   if (kind === "review") return call.success === true;
   if (kind === "todo") return todosOf(call.input).length > 0;
+  if (call.snapshotPath) return true;
   if (kind === "edit") return diffOf(call.input) !== null;
   if (kind === "write") return Boolean(writeContentOf(call));
   if (kind === "exec") return Boolean(execCommandOf(call));
@@ -1716,7 +1714,7 @@ export function TranscriptRowChevron(props: { expanded: () => boolean }) {
 function ToolDetailNotice(props: { call: ToolCallView; cardId: string }) {
   effect(() => {
     const call = props.call;
-    if (call.detailOmitted) untracked(() => void loadToolDetail(call));
+    if (call.detailOmitted && !call.snapshotPath) untracked(() => void loadToolDetail(call));
   });
   return (
     <If when={toolDetailState(props.call) === "failed"}>
@@ -1742,7 +1740,7 @@ function shortenedFilePath(path: string): boolean {
 function toolFilePath(call: ToolCallView): string | null {
   // Structured results name the actual operand, which may be in a session worktree.
   // Even a full turn can have a bounded result. Its original input is still available.
-  const resolved = pathOf(call.result);
+  const resolved = call.snapshotPath ?? pathOf(call.result);
   if (resolved && (call.detailOmitted || !shortenedFilePath(resolved))) return resolved;
   return pathOf(inputRecord(call));
 }
@@ -1801,7 +1799,11 @@ export function ToolCard(props: {
     }
     if (path) openFile(path, undefined, menu);
   };
-  const stats = computed(() => (kind() === "edit" || kind() === "write" ? diffStatsOf(props.call) : null));
+  const stats = computed(() => {
+    if (!["edit", "write", "delete"].includes(kind()) || state() !== "completed") return null;
+    const edit = recordedEdit(props.call);
+    return edit ? edit.stats : props.call.diffStats;
+  });
   const exitCode = computed(() => (kind() === "exec" ? exitCodeOf(props.call) : undefined));
   const rejected = computed(() => state() === "cancelled" && props.call.status?.toLowerCase() === "rejected");
   const muted = computed(() => state() === "cancelled" && !rejected());

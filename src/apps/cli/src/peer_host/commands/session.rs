@@ -689,28 +689,10 @@ pub(crate) async fn get_session_transcript_view(
                 )
                 .await
             {
-                if let Ok(by_turn) = manager
-                    .get_turn_file_change_summaries_for_turns(&session_id, &settled_turn_indices)
-                    .await
-                {
-                    for turn in &mut view.turns {
-                        if !turn.settled {
-                            continue;
-                        }
-                        if let Some(changes) = by_turn.get(&turn.turn_index) {
-                            turn.file_changes = changes
-                                .iter()
-                                .map(|entry| openbitfun_core::TranscriptTurnFileChange {
-                                    file_path: entry.file_path.clone(),
-                                    lines_added: entry.lines_added,
-                                    lines_removed: entry.lines_removed,
-                                    change_kind: entry.change_kind.clone(),
-                                    operation_id: Some(entry.operation_id.clone()),
-                                })
-                                .collect();
-                        }
-                    }
-                }
+                // Snapshot history is optional for legacy and imported sessions.
+                let _ = manager
+                    .attach_transcript_changes(&mut view, &settled_turn_indices)
+                    .await;
             }
         }
     }

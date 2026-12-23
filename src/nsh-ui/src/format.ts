@@ -84,7 +84,8 @@ export interface ToolCallView {
   /** `result` is a preview; `detailTurn` is where it is read whole from. */
   detailOmitted?: boolean;
   detailTurn?: TranscriptTurnView;
-  /** What the host counted from the whole input of an edit or write. */
+  snapshotPath?: string;
+  /** The measured change or an older host’s input estimate. */
   diffStats?: { added: number; removed: number };
   /** Tool execution duration in milliseconds, when persisted. */
   durationMs?: number;
@@ -161,6 +162,7 @@ export function toolCallOf(tool: TranscriptToolView, turn?: TranscriptTurnView):
     ...(tool.detailOmitted && turn ? { detailOmitted: true, detailTurn: turn } : {}),
     ...(tool.ptcToolCounts ? { ptcToolCounts: tool.ptcToolCounts } : {}),
     ...(tool.diffStats ? { diffStats: tool.diffStats } : {}),
+    ...(tool.snapshotPath ? { snapshotPath: tool.snapshotPath } : {}),
     ...(tool.plan ? { plan: tool.plan } : {}),
     ...(typeof tool.durationMs === "number" ? { durationMs: tool.durationMs } : {}),
     ...(tool.subagentSessionId ? { subagentSessionId: tool.subagentSessionId } : {}),

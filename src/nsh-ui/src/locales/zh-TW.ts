@@ -545,6 +545,7 @@ export const zhTWMessages: Record<MessageKey, string> = {
   "sessions.turnFilesReview": "審查",
   "sessions.turnFilesReviewTitle": "本輪檔案變更",
   "sessions.turnFilesOpenFile": "開啟檔案",
+  "sessions.turnFilesStatsUnavailable": "行數暫時無法取得",
   "sessions.turnFilesNoDiff": "無法載入此快照的差異預覽。",
 
   // ── 助理場景 ──
