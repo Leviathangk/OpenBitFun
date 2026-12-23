@@ -23,10 +23,14 @@ const ZEN_BASE_URL: &str = "https://opencode.ai/zen/v1";
 const ZEN_REQUEST_URL: &str = "https://opencode.ai/zen/v1/chat/completions";
 const ZEN_RESPONSES_URL: &str = "https://opencode.ai/zen/v1/responses";
 const ZEN_MESSAGES_URL: &str = "https://opencode.ai/zen/v1/messages";
-const GO_BASE_URL: &str = "https://opencode.ai/zen/go/v1";
-const GO_REQUEST_URL: &str = "https://opencode.ai/zen/go/v1/chat/completions";
-const GO_RESPONSES_URL: &str = "https://opencode.ai/zen/go/v1/responses";
-const GO_MESSAGES_URL: &str = "https://opencode.ai/zen/go/v1/messages";
+const GO_BASE_URL: &str = "https://opencode.ai/inference/go/openai/v1";
+const GO_REQUEST_URL: &str = "https://opencode.ai/inference/go/openai/v1/chat/completions";
+const GO_RESPONSES_URL: &str = "https://opencode.ai/inference/go/openai/v1/responses";
+/// Go serves Anthropic Messages from its own base, not from the OpenAI one.
+const GO_ANTHROPIC_BASE_URL: &str = "https://opencode.ai/inference/go/anthropic";
+const GO_MESSAGES_URL: &str = "https://opencode.ai/inference/go/anthropic/v1/messages";
+/// Saved models may still use this compatible alias.
+const GO_LEGACY_BASE_URL: &str = "https://opencode.ai/zen/go/v1";
 const SUPPORTED_FORMATS: [&str; 3] = ["openai", "responses", "anthropic"];
 const BASE_CATALOG_URL: &str = "https://models.opencode.ai/api.json";
 const BASE_CATALOG_TTL: Duration = Duration::from_secs(3600);
@@ -35,7 +39,7 @@ const BASE_CATALOG_TTL: Duration = Duration::from_secs(3600);
 pub(crate) fn api_key_plan(base_url: &str) -> Option<OpenCodePlan> {
     match base_url.trim_end_matches('/') {
         ZEN_BASE_URL => Some(OpenCodePlan::Zen),
-        GO_BASE_URL => Some(OpenCodePlan::Go),
+        GO_BASE_URL | GO_ANTHROPIC_BASE_URL | GO_LEGACY_BASE_URL => Some(OpenCodePlan::Go),
         _ => None,
     }
 }
@@ -195,7 +199,7 @@ fn route_for(plan: OpenCodePlan, format: &str) -> Result<OpenCodeRoute> {
             format: "responses",
         },
         (OpenCodePlan::Go, "anthropic") => OpenCodeRoute {
-            base_url: GO_BASE_URL,
+            base_url: GO_ANTHROPIC_BASE_URL,
             request_url: GO_MESSAGES_URL,
             format: "anthropic",
         },
@@ -442,10 +446,10 @@ mod tests {
         .unwrap();
         let models = super::api_key_models_from_catalog(catalog, super::OpenCodePlan::Go).unwrap();
         assert_eq!(models.len(), 3);
-        for (id, format, suffix) in [
-            ("chat", "openai", "chat/completions"),
-            ("responses", "responses", "responses"),
-            ("messages", "anthropic", "messages"),
+        for (id, format, path) in [
+            ("chat", "openai", "openai/v1/chat/completions"),
+            ("responses", "responses", "openai/v1/responses"),
+            ("messages", "anthropic", "anthropic/v1/messages"),
         ] {
             let route = models
                 .iter()
@@ -457,11 +461,21 @@ mod tests {
             assert_eq!(route.format, format);
             assert_eq!(
                 route.request_url,
-                format!("https://opencode.ai/zen/go/v1/{suffix}")
+                format!("https://opencode.ai/inference/go/{path}")
+            );
+            // Saved models derive their request URL from the base and format,
+            // and discovery must still recognize that base afterwards.
+            assert_eq!(
+                crate::types::resolve_request_url(&route.base_url, format, id),
+                route.request_url
+            );
+            assert_eq!(
+                super::api_key_plan(&route.base_url),
+                Some(super::OpenCodePlan::Go)
             );
         }
         assert_eq!(
-            super::api_key_plan(super::GO_BASE_URL),
+            super::api_key_plan("https://opencode.ai/zen/go/v1/"),
             Some(super::OpenCodePlan::Go)
         );
         assert!(super::api_key_plan("https://opencode.ai.evil.invalid/zen/go/v1").is_none());

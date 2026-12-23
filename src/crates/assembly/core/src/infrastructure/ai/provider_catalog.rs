@@ -630,7 +630,10 @@ mod tests {
         assert_eq!(go.catalog_provider_ids, ["opencode-go"]);
         assert_eq!(go.model_policy.mode, super::ModelPolicyMode::Catalog);
         assert_eq!(go.endpoints.len(), 1);
-        assert_eq!(go.endpoints[0].base_url, "https://opencode.ai/zen/go/v1");
+        assert_eq!(
+            go.endpoints[0].base_url,
+            "https://opencode.ai/inference/go/openai/v1"
+        );
         assert!(go.endpoints[0].is_default);
         let zen = overlay
             .providers
@@ -970,6 +973,20 @@ mod tests {
             ),
             Some(("deepseek".to_string(), "deepseek-test".to_string()))
         );
+        let go = ModelsDevCatalog::parse_str(
+            r#"{"opencode-go":{"models":{"go-test":{"id":"go-test"}}}}"#,
+        )
+        .expect("Go catalog");
+        for base_url in [
+            "https://opencode.ai/inference/go/openai/v1",
+            "https://opencode.ai/zen/go/v1",
+        ] {
+            assert_eq!(
+                trusted_models_dev_binding("openai", base_url, "go-test", &go),
+                Some(("opencode-go".to_string(), "go-test".to_string())),
+                "{base_url}"
+            );
+        }
         let relayed = ModelsDevCatalog::parse_str(
             r#"{
                 "zhipuai":{"models":{"glm-5.2":{"id":"glm-5.2"}}},

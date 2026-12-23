@@ -544,17 +544,13 @@ pub(crate) fn is_https_endpoint(raw: &str, host: &str, path: &str) -> bool {
 /// Session affinity is a protocol requirement, independent of OAuth. API-key
 /// clients opt into this header alone at the official Zen/Go inference routes.
 fn uses_opencode_affinity(url: &str) -> bool {
-    is_https_endpoint(url, "opencode.ai", "/zen")
+    ["/zen", "/inference"]
+        .iter()
+        .any(|root| is_https_endpoint(url, "opencode.ai", root))
         && reqwest::Url::parse(url).ok().is_some_and(|url| {
-            matches!(
-                url.path(),
-                "/zen/v1/chat/completions"
-                    | "/zen/v1/responses"
-                    | "/zen/v1/messages"
-                    | "/zen/go/v1/chat/completions"
-                    | "/zen/go/v1/responses"
-                    | "/zen/go/v1/messages"
-            )
+            ["/chat/completions", "/responses", "/messages"]
+                .iter()
+                .any(|wire| url.path().ends_with(wire))
         })
 }
 
@@ -962,9 +958,18 @@ mod tests {
         use super::{apply_affinity_headers, apply_header_policy, prepare_request_context};
         use crate::types::ModelRequestContext;
         let mut generated = std::collections::HashSet::new();
-        for plan in ["zen", "zen/go"] {
-            for wire in ["chat/completions", "responses", "messages"] {
-                let url = format!("https://opencode.ai/{plan}/v1/{wire}");
+        for (chat_base, messages_base) in [
+            ("zen", "zen"),
+            ("zen/go", "zen/go"),
+            ("inference/openai", "inference/anthropic"),
+            ("inference/go/openai", "inference/go/anthropic"),
+        ] {
+            for (base, wire) in [
+                (chat_base, "chat/completions"),
+                (chat_base, "responses"),
+                (messages_base, "messages"),
+            ] {
+                let url = format!("https://opencode.ai/{base}/v1/{wire}");
                 let mut client = request_client(&url);
                 for mode in ["merge", "replace"] {
                     client.config.custom_headers_mode = Some(mode.into());
@@ -1049,6 +1054,13 @@ mod tests {
             "https://opencode.ai/zen-other/v1/messages",
             "https://opencode.ai/zen/go/v1/messages/other",
             "https://opencode.ai/zen/go/v1/models",
+            "http://opencode.ai/inference/go/openai/v1/responses",
+            "https://opencode.ai:444/inference/go/openai/v1/responses",
+            "https://opencode.ai.evil.test/inference/go/openai/v1/responses",
+            "https://user:password@opencode.ai/inference/go/openai/v1/responses",
+            "https://opencode.ai/inference-other/v1/responses",
+            "https://opencode.ai/inference/go/openai/v1/models",
+            "https://opencode.ai/inference/go/v1/usage",
             "https://opencode.ai/console/api/config",
         ] {
             let client = request_client(url);

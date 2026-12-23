@@ -363,22 +363,26 @@ mod tests {
 
     #[test]
     fn go_free_named_models_keep_paid_auth_and_do_not_get_zen_placeholders() {
-        let url = "https://opencode.ai/zen/go/v1/chat/completions";
-        let client = client("openai", "test-free", url);
-        let mut body = json!({"model":"test-free"});
-        FreeTools::prepare(&client, &mut body).unwrap();
-        assert_eq!(body, json!({"model":"test-free"}));
-        let req = headers(
-            &client,
-            client.client.post(url).bearer_auth("paid-go-key"),
-            url,
-            "s",
-        )
-        .build()
-        .unwrap();
-        assert_eq!(req.headers()["authorization"], "Bearer paid-go-key");
-        assert!(!req.headers().contains_key("x-opencode-session-id"));
-        assert!(!req.headers().contains_key("user-agent"));
+        for url in [
+            "https://opencode.ai/zen/go/v1/chat/completions",
+            "https://opencode.ai/inference/go/openai/v1/chat/completions",
+        ] {
+            let client = client("openai", "test-free", url);
+            let mut body = json!({"model":"test-free"});
+            FreeTools::prepare(&client, &mut body).unwrap();
+            assert_eq!(body, json!({"model":"test-free"}));
+            let req = headers(
+                &client,
+                client.client.post(url).bearer_auth("paid-go-key"),
+                url,
+                "s",
+            )
+            .build()
+            .unwrap();
+            assert_eq!(req.headers()["authorization"], "Bearer paid-go-key");
+            assert!(!req.headers().contains_key("x-opencode-session-id"));
+            assert!(!req.headers().contains_key("user-agent"));
+        }
     }
 
     #[test]
