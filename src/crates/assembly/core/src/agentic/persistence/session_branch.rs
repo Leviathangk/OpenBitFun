@@ -31,6 +31,7 @@ fn clear_inherited_snapshot_capability(result: &mut serde_json::Value) {
         // conversation history. Keep the operation and its inline result, but
         // do not advertise snapshot access under the new Session identity.
         result.remove("snapshot_recorded");
+        result.remove("snapshot_diff");
     }
 }
 

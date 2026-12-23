@@ -254,6 +254,7 @@ export interface TranscriptToolView {
   detailOmitted?: boolean;
   /** Lines an edit or write changes, counted by the host when `input` is a preview. */
   diffStats?: { added: number; removed: number };
+  snapshotPath?: string;
   durationMs?: number;
   startMs?: number;
   plan?: { file_path?: string; filePath?: string; name: string; overview?: string };
@@ -275,6 +276,8 @@ export interface TranscriptTurnFileChange {
   /** `create`, `modify`, `delete`, or `rename`. */
   changeKind: string;
   operationId?: string;
+  firstOperationId?: string;
+  statsUnavailable?: boolean;
 }
 
 export interface TranscriptPublishedFigure {
@@ -445,8 +448,10 @@ export const getSessionLineage = (
 
 export interface OperationDiffResult {
   filePath: string;
-  originalContent: string;
-  modifiedContent: string;
+  /** Hosts supporting recorded ranges send a bounded-context patch on demand. */
+  patch?: string;
+  originalContent?: string;
+  modifiedContent?: string;
   anchorLine?: number;
 }
 
@@ -454,16 +459,18 @@ export const getOperationDiff = (params: {
   sessionId: string;
   filePath: string;
   operationId?: string;
+  firstOperationId?: string;
   workspaceId?: string;
   workspacePath?: string;
-}) =>
+}, options?: InvokeCommandOptions) =>
   invokeCommand<OperationDiffResult>("get_operation_diff", {
     sessionId: params.sessionId,
     filePath: params.filePath,
     ...(params.operationId ? { operationId: params.operationId } : {}),
+    ...(params.firstOperationId ? { firstOperationId: params.firstOperationId } : {}),
     ...(params.workspaceId ? { workspace_id: params.workspaceId } : {}),
     ...(params.workspacePath ? { workspace_path: params.workspacePath } : {}),
-  });
+  }, options);
 
 export const getConfigs = (paths: string[]) => invokeCommand<Record<string, unknown>>("get_configs", { paths });
 

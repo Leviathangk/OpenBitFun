@@ -4460,16 +4460,19 @@ function LatestPill(props: { visible: () => boolean; onPress: () => void; access
   );
 }
 
+type TurnChangesTarget = Partial<Pick<TurnChangesReviewState, "sessionId" | "deviceId" | "workspaceId" | "workspacePath">>;
+
 function openTurnChangesReview(
   turnId: string,
   changes: NonNullable<TranscriptTurnView["fileChanges"]>,
   initialFilePath?: string,
-  target?: { sessionId?: string; workspaceId?: string; workspacePath?: string },
+  target?: TurnChangesTarget,
 ): void {
   const sessionId = target?.sessionId ?? activeSessionId();
   if (!sessionId || changes.length === 0) return;
   turnChangesReview.set({
     sessionId,
+    deviceId: target?.deviceId,
     turnId,
     workspaceId: target?.workspaceId ?? (activeWorkspaceId() ?? undefined),
     workspacePath: target?.workspacePath ?? (activeWorkspaceRoot() || undefined),
@@ -4563,7 +4566,7 @@ function TranscriptBlockCell(props: {
   ephemeral?: boolean;
   hoveredTurnKey: Signal<string>;
   searchRowKey: (rowKey: string) => string;
-  turnChangesTarget?: () => { sessionId?: string; workspaceId?: string; workspacePath?: string } | undefined;
+  turnChangesTarget?: () => TurnChangesTarget | undefined;
   onTailResize?: (deltaHeight: number) => void;
   isScrolling?: () => boolean;
   /** The node of a folded group's first step row, so the pane can reveal it once opened. */
@@ -4834,7 +4837,7 @@ interface SessionTranscriptListProps {
   stageTestID: string;
   hoveredTurnKey: Signal<string>;
   searchRowKey: (rowKey: string) => string;
-  turnChangesTarget?: () => { sessionId?: string; workspaceId?: string; workspacePath?: string } | undefined;
+  turnChangesTarget?: () => TurnChangesTarget | undefined;
   isBtw?: boolean;
   ephemeral?: boolean;
   livePane?: LivePane;
@@ -15420,6 +15423,7 @@ function SessionPaneTranscript(props: {
     if (!sid) return undefined;
     return {
       sessionId: sid,
+      deviceId: model.deviceId() || undefined,
       workspaceId: model.workspaceId() ?? undefined,
       workspacePath: model.workspaceRoot() || undefined,
     };

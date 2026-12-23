@@ -3393,8 +3393,12 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
         ok: true,
         value: {
           filePath: String(req.request?.filePath ?? ""),
-          originalContent: "const a = 1;\n",
-          modifiedContent: "const a = 1;\nconst b = 2;\n",
+          ...(req.request?.firstOperationId ? {
+            patch: "--- before\n+++ after\n@@ -1 +1,2 @@\n const a = 1;\n+const b = 2;\n",
+          } : {
+            originalContent: "old content\n",
+            modifiedContent: "legacy content\n",
+          }),
         },
       };
     }
@@ -3407,8 +3411,9 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
               fileChanges: [
                 {
                   filePath: "/repo/src/nsh-ui/src/agentEvents.ts",
-                  linesAdded: 5,
-                  linesRemoved: 1,
+                  linesAdded: 1,
+                  linesRemoved: 0,
+                  firstOperationId: "op-start",
                   changeKind: "modify",
                   operationId: "op-1",
                 },
@@ -3442,8 +3447,8 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
   expect(app.shows("turn-changes-card-turn-1")).toBe(false);
   await app.waitFor("turn-changes-card-turn-2");
   expect(app.texts()).toContain("2 files changed");
-  expect(app.texts()).toContain("+16");
-  expect(app.texts()).toContain("-5");
+  expect(app.texts()).toContain("+12");
+  expect(app.texts()).toContain("-4");
   expect(app.shows("turn-change-file-turn-2-agentEvents.ts")).toBe(false);
 
   // Desktop review bar and review button stay compact with uniform inset around the button
@@ -3492,7 +3497,11 @@ test("per-turn snapshot file changes start collapsed, expand on click, and open 
     sessionId: "session-1",
     filePath: "/repo/src/nsh-ui/src/agentEvents.ts",
     operationId: "op-1",
+    firstOperationId: "op-start",
   });
+  await app.press("review-file-tab-state.ts");
+  await app.waitFor("legacy content");
+  expect(diffRequests[diffRequests.length - 1].firstOperationId).toBeUndefined();
 
   // The review bar stays compact. Its footer actions have independent touch targets.
   const compactApp = await open("../App.tsx", {

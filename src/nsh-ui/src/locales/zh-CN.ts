@@ -545,6 +545,7 @@ export const zhCNMessages: Record<MessageKey, string> = {
   "sessions.turnFilesReview": "审查",
   "sessions.turnFilesReviewTitle": "本轮文件变更",
   "sessions.turnFilesOpenFile": "打开文件",
+  "sessions.turnFilesStatsUnavailable": "行数暂不可用",
   "sessions.turnFilesNoDiff": "无法加载该快照的差异预览。",
 
   // ── 助理场景 ──

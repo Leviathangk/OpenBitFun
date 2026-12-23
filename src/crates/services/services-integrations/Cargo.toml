@@ -272,6 +272,7 @@ hook-import = [
     "uuid",
 ]
 remote-connect = [
+    "openbitfun-services-core/diff",
     "dep:zstd",
     "dep:pulldown-cmark",
     "fs2",

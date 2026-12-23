@@ -546,6 +546,7 @@ export const enUSMessages = {
   "sessions.turnFilesReview": "Review",
   "sessions.turnFilesReviewTitle": "Turn file changes",
   "sessions.turnFilesOpenFile": "Open file",
+  "sessions.turnFilesStatsUnavailable": "Line counts unavailable",
   "sessions.turnFilesNoDiff": "No diff preview available for this snapshot.",
 
   // ── Assistants Scene ──
