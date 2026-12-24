@@ -8,10 +8,13 @@ url=$(curl -fsSL --retry 3 "$index" | jq -er '.platforms["linux-x64"].downloadUr
 [[ "$url" == https://contentcenter-vali-drcn.dbankcdn.cn/* ]]
 curl --proto '=https' -fsSL --retry 4 --retry-all-errors --connect-timeout 30 --max-time 1000 "$url" -o sdk.zip
 echo 'a884ba67162d1678a352fbe4eddb233042953429b5bd93802232e0feeb2022c3  sdk.zip' | sha256sum -c -
-unzip -q sdk.zip -x 'command-line-tools/emulator/*' 'command-line-tools/sdk/default/hms/native/*'
+# Hvigor validates both HMS and OpenHarmony native components even when
+# the cross compiler uses only OpenHarmony.
+unzip -q sdk.zip -x 'command-line-tools/emulator/*'
 rm sdk.zip
 tools="$RUNNER_TEMP/command-line-tools"
 native="$tools/sdk/default/openharmony/native"
+test -d "$tools/sdk/default/hms/native"
 test -x "$native/llvm/bin/aarch64-unknown-linux-ohos-clang"
 test -x "$tools/bin/hvigorw"
 test -x "$tools/bin/ohpm"
