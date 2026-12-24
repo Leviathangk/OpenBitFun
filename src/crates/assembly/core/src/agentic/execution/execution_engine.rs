@@ -5909,10 +5909,10 @@ impl ExecutionEngine {
                         omit_replayed_uploads,
                         view_image_unavailable: last_view_image_unavailable,
                         reminder_text: &feedback,
-                        // Keep the original tool definitions attached so the
-                        // structured-output correction round reuses KV cache
-                        // (same contract as `run_finalize_round`).
-                        tool_definitions: tool_definitions.clone(),
+                        // Structured-output correction explicitly states
+                        // "Tools are unavailable" and requires omitting tools
+                        // so a schema retry cannot emit a tool call.
+                        tool_definitions: None,
                         context_window: compression_trigger_budget.context_window,
                     })
                     .await?;

@@ -2096,19 +2096,10 @@ impl<Tool: ToolRegistryItem + ?Sized> ToolRegistry<Tool> {
 #[async_trait]
 impl<Tool: ToolRegistryItem + ?Sized> DynamicToolProvider for ToolRegistry<Tool> {
     async fn list_dynamic_tools(&self) -> PortResult<Vec<DynamicToolDescriptor>> {
-        let mut dynamic_tools = self
+        let dynamic_tools = self
             .tools
             .iter()
-            .filter_map(|(name, tool)| {
-                self.dynamic_tools
-                    .contains_key(name)
-                    .then(|| (name.as_str(), tool.clone()))
-            })
-            .collect::<Vec<_>>();
-        dynamic_tools.sort_by(|(left, _), (right, _)| left.cmp(right));
-        let dynamic_tools = dynamic_tools
-            .into_iter()
-            .map(|(_, tool)| tool)
+            .filter_map(|(name, tool)| self.dynamic_tools.contains_key(name).then(|| tool.clone()))
             .collect::<Vec<_>>();
         let snapshot =
             materialize_tool_snapshot(&dynamic_tools, self.snapshot_generation, |_| None)
