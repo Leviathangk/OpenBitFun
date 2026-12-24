@@ -15,6 +15,10 @@ pub(crate) fn map_openai_finish_reason(reason: &str) -> ToolCallCompletion {
 #[derive(Debug, Deserialize)]
 struct PromptTokensDetails {
     cached_tokens: Option<u32>,
+    #[serde(default)]
+    cache_write_tokens: Option<u32>,
+    #[serde(default)]
+    cache_creation_tokens: Option<u32>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -39,6 +43,16 @@ struct OpenAIUsage {
     /// both are present — DeepSeek-native is the authoritative source.
     #[serde(default)]
     prompt_cache_hit_tokens: Option<u32>,
+    /// Top-level cached read extensions emitted by Moonshot/Kimi and
+    /// Anthropic-over-OpenAI proxy gateways.
+    #[serde(default)]
+    cached_tokens: Option<u32>,
+    #[serde(default)]
+    cache_read_input_tokens: Option<u32>,
+    /// Top-level cache write extension emitted by Anthropic-over-OpenAI and
+    /// OpenRouter/DashScope compatible gateways.
+    #[serde(default)]
+    cache_creation_input_tokens: Option<u32>,
     /// DeepSeek extension. Equals `prompt_tokens - prompt_cache_hit_tokens`.
     /// Deserialized so a future strict serde lint doesn't reject the payload;
     /// not propagated (the miss count is derivable from the other two).
@@ -49,11 +63,23 @@ struct OpenAIUsage {
 
 impl From<OpenAIUsage> for UnifiedTokenUsage {
     fn from(usage: OpenAIUsage) -> Self {
-        let standard_cached = usage
+        let (standard_cached, details_cache_write) = usage
             .prompt_tokens_details
-            .and_then(|details| details.cached_tokens);
-        // DeepSeek extension wins when both present.
-        let cache_read = usage.prompt_cache_hit_tokens.or(standard_cached);
+            .map(|details| {
+                (
+                    details.cached_tokens,
+                    details.cache_write_tokens.or(details.cache_creation_tokens),
+                )
+            })
+            .unwrap_or((None, None));
+        // DeepSeek extension wins when both present, then standard
+        // `prompt_tokens_details.cached_tokens`, then top-level extensions.
+        let cache_read = usage
+            .prompt_cache_hit_tokens
+            .or(standard_cached)
+            .or(usage.cached_tokens)
+            .or(usage.cache_read_input_tokens);
+        let cache_creation = usage.cache_creation_input_tokens.or(details_cache_write);
         let reasoning_tokens = usage
             .completion_tokens_details
             .and_then(|details| details.reasoning_tokens);
@@ -64,7 +90,7 @@ impl From<OpenAIUsage> for UnifiedTokenUsage {
             total_token_count: usage.total_tokens,
             reasoning_token_count: reasoning_tokens,
             cached_content_token_count: cache_read,
-            cache_creation_token_count: None,
+            cache_creation_token_count: cache_creation,
         }
     }
 }
@@ -989,5 +1015,48 @@ mod tests {
         let mixed: OpenAISSEData = serde_json::from_str(mixed_reasoning).expect("mixed chunk");
         let mixed_events = mixed.into_unified_responses();
         assert_eq!(mixed_events[0].reasoning_content.as_deref(), Some("step 1"));
+    }
+
+    #[test]
+    fn openai_usage_parses_compatible_cache_read_and_write_fields() {
+        let top_level = r#"{
+            "id": "chatcmpl_compat",
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 50,
+                "total_tokens": 1050,
+                "cache_read_input_tokens": 700,
+                "cache_creation_input_tokens": 200
+            }
+        }"#;
+        let parsed: OpenAISSEData = serde_json::from_str(top_level).expect("top level");
+        let usage = parsed.into_unified_responses()[0]
+            .usage
+            .clone()
+            .expect("usage");
+        assert_eq!(usage.cached_content_token_count, Some(700));
+        assert_eq!(usage.cache_creation_token_count, Some(200));
+
+        let details_write = r#"{
+            "id": "chatcmpl_details",
+            "choices": [],
+            "usage": {
+                "prompt_tokens": 1000,
+                "completion_tokens": 50,
+                "total_tokens": 1050,
+                "prompt_tokens_details": {
+                    "cached_tokens": 512,
+                    "cache_creation_tokens": 128
+                }
+            }
+        }"#;
+        let parsed: OpenAISSEData = serde_json::from_str(details_write).expect("details write");
+        let usage = parsed.into_unified_responses()[0]
+            .usage
+            .clone()
+            .expect("usage");
+        assert_eq!(usage.cached_content_token_count, Some(512));
+        assert_eq!(usage.cache_creation_token_count, Some(128));
     }
 }
