@@ -1046,83 +1046,6 @@ jobs:
           path: target/${{ matrix.platform.target }}/release/bundle/
           if-no-files-found: error
 
-  harmonyos-pc:
-    name: HarmonyOS PC
-    needs: prepare
-    if: >-
-      needs.prepare.outputs.target_platform == 'all' &&
-      !inputs.artifact_run_ids && !inputs.verification_recovery_run_id
-    permissions:
-      contents: read
-    uses: ./.github/workflows/harmonyos-pc-package.yml
-    with:
-      checkout_ref: ${{ needs.prepare.outputs.checkout_ref }}
-      version: ${{ needs.prepare.outputs.version }}
-
-  sign-harmonyos-pc:
-    name: Sign HarmonyOS PC installer
-    needs: [prepare, harmonyos-pc]
-    if: >-
-      vars.HARMONYOS_PC_SIGNING == 'true' &&
-      needs.prepare.outputs.upload_to_release == 'true' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    environment: harmonyos-pc-release
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          ref: ${{ needs.prepare.outputs.checkout_ref }}
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Install verified signing tools
-        run: bash scripts/ci/install-harmonyos-pc.sh
-      - uses: actions/download-artifact@v7
-        with:
-          name: harmonyos-pc-arm64-unsigned
-          path: ${{ runner.temp }}/unsigned
-      - name: Sign and verify HAP and installer
-        env:
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          HARMONYOS_PC_CERT_BASE64: ${{ secrets.HARMONYOS_PC_CERT_BASE64 }}
-          HARMONYOS_PC_PROFILE_BASE64: ${{ secrets.HARMONYOS_PC_PROFILE_BASE64 }}
-          HARMONYOS_PC_P12_BASE64: ${{ secrets.HARMONYOS_PC_P12_BASE64 }}
-          HARMONYOS_PC_PASSWORD: ${{ secrets.HARMONYOS_PC_PASSWORD }}
-        run: |
-          node scripts/ci/sign-harmonyos-pc.mjs "$RUNNER_TEMP/unsigned/entry-default-unsigned.hap" \
-            "$RELEASE_VERSION" "$RUNNER_TEMP/signed"
-      - uses: actions/upload-artifact@v6
-        with:
-          name: harmonyos-pc-arm64-signed
-          path: ${{ runner.temp }}/signed/*.app
-          if-no-files-found: error
-
-  publish-harmonyos-pc:
-    name: Publish HarmonyOS PC installer
-    needs: [prepare, sign-harmonyos-pc, upload-release-assets]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v7
-        with:
-          name: harmonyos-pc-arm64-signed
-          path: signed
-      - name: Attach verified installer to the desktop release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
-          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-        run: |
-          gh release upload "$RELEASE_TAG" "signed/OpenBitFun-PC-$RELEASE_VERSION-arm64-signed.app" \
-            --repo "$GITHUB_REPOSITORY" --clobber
-
   linux-binaries:
     name: Linux CLI
     needs: [prepare, build-ui]
@@ -1519,3 +1442,24 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
         run: bash scripts/cli/notify-homebrew.sh
+
+  dispatch-harmonyos-pc:
+    name: Start independent HarmonyOS PC release
+    needs: [prepare, upload-release-assets]
+    if: >-
+      vars.HARMONYOS_PC_SIGNING == 'true' &&
+      needs.prepare.outputs.upload_to_release == 'true' &&
+      !inputs.artifact_run_ids && !inputs.verification_recovery_run_id
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    continue-on-error: true
+    steps:
+      # Releases published with GITHUB_TOKEN do not emit a new release workflow run.
+      - name: Dispatch without waiting for compilation or signing approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          gh workflow run harmonyos-pc-release.yml --repo "$GITHUB_REPOSITORY" \
+            --ref main -f "tag_name=$TAG" -F publish=true
