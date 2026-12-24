@@ -35,7 +35,6 @@ openbitfun-events = { path = "../../crates/contracts/events" }
 openbitfun-webdriver = { path = "../../crates/adapters/webdriver" }
 openbitfun-acp = { path = "../../crates/interfaces/acp", default-features = false, features = ["client"] }
 
-keepawake = { workspace = true }
 
 # Inherited from workspace
 tokio = { workspace = true, features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
@@ -50,7 +49,6 @@ fern = { workspace = true }
 uuid = { workspace = true }
 regex = { workspace = true }
 dirs = { workspace = true }
-dark-light = { workspace = true }
 similar = { workspace = true }
 ignore = { workspace = true }
 mime_guess = { workspace = true }
@@ -73,6 +71,10 @@ image = { workspace = true, features = ["bmp", "gif", "jpeg", "png", "webp"] }
 resvg = { workspace = true }
 tempfile = { workspace = true }
 which = { workspace = true }
+
+[target.'cfg(not(target_env = "ohos"))'.dependencies]
+dark-light = { workspace = true }
+keepawake = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }

@@ -1442,3 +1442,24 @@ jobs:
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           TAP_REPOSITORY: ${{ vars.HOMEBREW_TAP_REPOSITORY }}
         run: bash scripts/cli/notify-homebrew.sh
+
+  dispatch-harmonyos-pc:
+    name: Start independent HarmonyOS PC release
+    needs: [prepare, upload-release-assets]
+    if: >-
+      vars.HARMONYOS_PC_SIGNING == 'true' &&
+      needs.prepare.outputs.upload_to_release == 'true' &&
+      !inputs.artifact_run_ids && !inputs.verification_recovery_run_id
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    continue-on-error: true
+    steps:
+      # Releases published with GITHUB_TOKEN do not emit a new release workflow run.
+      - name: Dispatch without waiting for compilation or signing approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: |
+          gh workflow run harmonyos-pc-release.yml --repo "$GITHUB_REPOSITORY" \
+            --ref main -f "tag_name=$TAG" -F publish=true

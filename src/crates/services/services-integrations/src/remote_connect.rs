@@ -97,11 +97,17 @@ where
 }
 
 pub(crate) fn product_home_dir() -> Option<PathBuf> {
-    std::env::var_os("OPENBITFUN_HOME")
+    let home = std::env::var_os("OPENBITFUN_HOME")
         .or_else(|| std::env::var_os("OPENBITFUN_E2E_HOME"))
         .map(PathBuf::from)
-        .filter(|path| !path.as_os_str().is_empty())
-        .or_else(|| dirs::home_dir().map(|home| home.join(hidden_data_directory())))
+        .filter(|path| !path.as_os_str().is_empty());
+    #[cfg(target_env = "ohos")]
+    let home = home.or_else(|| {
+        openbitfun_services_core::ohos::DIRECTORIES
+            .get()
+            .map(|dirs| dirs.files.join(hidden_data_directory()))
+    });
+    home.or_else(|| dirs::home_dir().map(|home| home.join(hidden_data_directory())))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

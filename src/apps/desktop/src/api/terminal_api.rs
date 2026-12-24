@@ -53,6 +53,14 @@ impl TerminalState {
         if !*initialized {
             let mut config = TerminalConfig::default();
 
+            #[cfg(target_env = "ohos")]
+            {
+                config
+                    .env
+                    .extend(openbitfun_core::util::process_manager::stage_child_env());
+                config.default_cwd = config.env.get("HOME").cloned();
+            }
+
             match try_get_path_manager_arc() {
                 Ok(path_manager) => {
                     // The shell resolves its startup script from its workspace cwd.

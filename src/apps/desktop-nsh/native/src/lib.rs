@@ -6,6 +6,19 @@
 //! with, the backend's readiness. Event batching for `nextEvents` keeps one
 //! cursor per UI process over the backend's sequence-numbered event stream.
 
+// On HarmonyOS the Stage ability owns the process and the NSH runner
+// loads this crate as a library. Share the desktop binary's ABI client.
+#[cfg(target_env = "ohos")]
+extern crate self as openbitfun_nsh_native;
+#[cfg(target_env = "ohos")]
+#[path = "runner/backend_library.rs"]
+mod backend_library;
+#[cfg(target_env = "ohos")]
+#[path = "runner/bridge.rs"]
+mod bridge;
+#[cfg(target_env = "ohos")]
+mod ohos;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -17,7 +30,7 @@ use tokio::sync::watch;
 
 #[cfg(feature = "runner")]
 mod desktop_pointer;
-#[cfg(feature = "runner")]
+#[cfg(any(feature = "runner", target_env = "ohos"))]
 mod file_dialogs;
 
 /// A boxed, sendable future.
@@ -141,7 +154,7 @@ async fn ready_bridge() -> Result<(Arc<dyn BackendBridge>, String), String> {
 }
 
 /// Without the runner this crate is only the module NSH reads its types from.
-#[cfg(not(feature = "runner"))]
+#[cfg(not(any(feature = "runner", target_env = "ohos")))]
 fn unsupported_dialog<T>(_options_json: &str, operation: &str) -> Result<T, String> {
     Err(format!("{UNSUPPORTED_IN_NATIVE_HOST}: {operation}"))
 }
@@ -258,9 +271,9 @@ impl Backend {
     /// `{ "title": "...", "defaultPath"?: "..." }`; resolves with the JSON of
     /// the chosen absolute path, or `null` when cancelled.
     pub async fn pick_directory(options_json: String) -> Result<String, String> {
-        #[cfg(feature = "runner")]
+        #[cfg(any(feature = "runner", target_env = "ohos"))]
         return file_dialogs::pick_directory(&options_json).await;
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(any(feature = "runner", target_env = "ohos")))]
         unsupported_dialog(&options_json, "pick_directory")
     }
 
@@ -268,25 +281,25 @@ impl Backend {
     /// `{ "mode": "open" | "save", "title"?: "...", "defaultPath"?: "...", "multiple"?: bool, "directory"?: bool, "filters"?: [{ "name": "...", "extensions": ["..."] }] }`;
     /// resolves with JSON (`string | string[] | null`).
     pub async fn pick_file_dialog(options_json: String) -> Result<String, String> {
-        #[cfg(feature = "runner")]
+        #[cfg(any(feature = "runner", target_env = "ohos"))]
         return file_dialogs::pick_file_dialog(&options_json).await;
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(any(feature = "runner", target_env = "ohos")))]
         unsupported_dialog(&options_json, "pick_file_dialog")
     }
 
     /// Saves a text document on the controller. Returns false when cancelled.
     pub async fn save_text_file(options_json: String) -> Result<bool, String> {
-        #[cfg(feature = "runner")]
+        #[cfg(any(feature = "runner", target_env = "ohos"))]
         return file_dialogs::save_text_file(&options_json).await;
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(any(feature = "runner", target_env = "ohos")))]
         unsupported_dialog(&options_json, "save_text_file")
     }
 
     /// Saves a binary file on the controller. Returns false when cancelled.
     pub async fn save_binary_file(options_json: String) -> Result<bool, String> {
-        #[cfg(feature = "runner")]
+        #[cfg(any(feature = "runner", target_env = "ohos"))]
         return file_dialogs::save_binary_file(&options_json).await;
-        #[cfg(not(feature = "runner"))]
+        #[cfg(not(any(feature = "runner", target_env = "ohos")))]
         unsupported_dialog(&options_json, "save_binary_file")
     }
 }

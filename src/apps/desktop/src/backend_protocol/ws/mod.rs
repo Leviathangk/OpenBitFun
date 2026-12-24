@@ -113,6 +113,10 @@ pub fn default_web_root() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("OPENBITFUN_WEB_UI_DIR") {
         candidates.push(PathBuf::from(dir));
     }
+    #[cfg(target_env = "ohos")]
+    if let Some(dirs) = openbitfun_services_core::ohos::DIRECTORIES.get() {
+        candidates.push(dirs.resources.join("nsh-web"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(contents) = exe.parent().and_then(|dir| dir.parent()) {
             candidates.push(contents.join("Resources/nsh-web"));

@@ -773,6 +773,14 @@ impl SessionManager {
             login: shell_config_base.login,
         };
 
+        // portable-pty would otherwise ask the Unix password database for
+        // the Stage application uid and default to a Linux /bin/sh.
+        #[cfg(target_env = "ohos")]
+        shell_config
+            .env
+            .entry("SHELL".into())
+            .or_insert_with(|| shell_config.executable.clone());
+
         // Inject shell integration if enabled and supported
         if enable_integration && shell_type.supports_integration() {
             self.inject_shell_integration(

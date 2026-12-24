@@ -3054,7 +3054,7 @@ fn stage_pet_archive(archive_base64: &str, name: Option<&str>) -> Result<PathBuf
         .filter(|name| name.to_ascii_lowercase().ends_with(".zip"))
         .unwrap_or("pet.zip")
         .to_string();
-    let dir = std::env::temp_dir()
+    let dir = tempfile::env::temp_dir()
         .join("openbitfun-pet-import")
         .join(format!("{:016x}", hasher.finish()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Failed to stage pet archive: {}", e))?;
@@ -3590,7 +3590,22 @@ pub(crate) fn reveal_local_path_in_explorer(
         return Err(format!("Path does not exist: {display_path}"));
     }
     let is_directory = path.is_dir();
+    #[cfg(not(target_env = "ohos"))]
     let path_str = path.to_string_lossy().to_string();
+
+    #[cfg(target_env = "ohos")]
+    {
+        // A folder view Want opens the containing directory. Do not launch
+        // the document's default application when the user asks to reveal it.
+        let folder = if is_directory {
+            path
+        } else {
+            path.parent().ok_or("Failed to get parent directory")?
+        };
+        openbitfun_services_core::system::LocalSystemProvider::new()
+            .open_file(&folder.to_string_lossy(), None)
+            .map_err(|e| format!("Failed to open file manager: {e}"))?;
+    }
 
     #[cfg(target_os = "windows")]
     {
@@ -3628,7 +3643,7 @@ pub(crate) fn reveal_local_path_in_explorer(
         }
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     {
         if is_directory {
             openbitfun_core::util::process_manager::create_command("xdg-open")
