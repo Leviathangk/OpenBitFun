@@ -6994,7 +6994,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
     if (active.length === 0) return { segments: [], filledPct: 0 };
     const total = active.reduce((sum, seg) => sum + seg.tokens, 0);
     const denom = Math.max(props.usage.max ?? b.contextWindow ?? total, total, 1);
-    const rawPct = (total / denom) * 100;
+    const rawPct = props.usage.ratio !== null ? props.usage.ratio * 100 : (total / denom) * 100;
     const minPct = Math.min(100, Math.max(2, active.length * 1.6));
     const filledPct = Number(Math.min(100, Math.max(minPct, rawPct)).toFixed(2));
     return { segments: active, filledPct };

@@ -215,6 +215,22 @@ export function subscribeContextUsage(): void {
       return setBoundedRecord(current, key, { used, max });
     });
   });
+  listenEvent<Record<string, unknown>>("agentic://context-compression-completed", (payload, meta) => {
+    if (!payload || payload.applied !== true) return;
+    const sessionId = String(payload.sessionId ?? payload.session_id ?? "");
+    const tokensAfter = num(payload, "tokensAfter", "tokens_after");
+    if (!sessionId || tokensAfter === undefined || tokensAfter < 0) return;
+    const key = sessionKey(sessionId, meta.origin);
+    contextUsage.update(current => {
+      const prev = current[key];
+      const max = prev?.max ?? null;
+      if (prev && prev.used === tokensAfter && prev.max === max) return current;
+      return setBoundedRecord(current, key, { used: tokensAfter, max });
+    });
+    if (contextCompositionState().sessionKey === key) {
+      clearContextComposition();
+    }
+  });
 }
 
 /** A delayed transcript read must never replace a live measurement received during the read. */

@@ -1464,6 +1464,34 @@ test("a split child restores its own context usage and keeps live updates in its
   await app.waitFor("64.0K of 128K tokens (50%)");
 });
 
+test("context-compression-completed updates composer context ring immediately", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Port the session list.");
+  await app.host.send("openbitfun.event", {
+    event: "agentic://token-usage-updated",
+    payload: { sessionId: "session-1", turnId: "t1", inputTokens: 64_000, outputTokens: 500, maxContextTokens: 128_000, isSubagent: false },
+  });
+  await app.waitFor("context-usage");
+  await app.hover("context-usage");
+  await app.waitFor("64.0K of 128K tokens (50%)");
+
+  // Unapplied compaction must not rewrite the ring.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://context-compression-completed",
+    payload: { sessionId: "session-1", turnId: "t1", tokensBefore: 64_000, tokensAfter: 8_000, applied: false },
+  });
+  await app.waitFor("64.0K of 128K tokens (50%)");
+
+  // Applied compaction drops the displayed context ring directly to tokensAfter while preserving max.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://context-compression-completed",
+    payload: { sessionId: "session-1", turnId: "t1", tokensBefore: 64_000, tokensAfter: 8_000, applied: true },
+  });
+  await app.waitFor("8.0K of 128K tokens (6%)");
+});
+
 test("slash commands run the host command instead of sending a turn", async () => {
   const backend = createBackend();
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
