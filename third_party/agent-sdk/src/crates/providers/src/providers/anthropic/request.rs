@@ -1,6 +1,5 @@
 use super::AnthropicMessageConverter;
 use crate::client::quirks::should_append_tool_stream;
-use crate::client::sse::execute_sse_request;
 use crate::client::{AIClient, StreamResponse};
 use crate::providers::reasoning::{
     self, normalize_deepseek_reasoning_effort, normalize_glm_52_reasoning_effort,
@@ -709,13 +708,21 @@ fn apply_prompt_cache_breakpoints(request_body: &mut serde_json::Value) {
             }
         }
 
+        // Mark the last two messages that actually contain a cacheable block
+        // (skipping thinking-only assistant turns instead of burning a slot and
+        // falling all the way back to messages[0]).
+        let mut marked_tail_messages = 0usize;
         for content in messages
             .iter_mut()
             .rev()
-            .take(2)
             .filter_map(|message| message.get_mut("content"))
         {
-            mark_last_cacheable_content_block(content);
+            if mark_last_cacheable_content_block(content) {
+                marked_tail_messages += 1;
+                if marked_tail_messages >= 2 {
+                    break;
+                }
+            }
         }
     }
 }
@@ -925,6 +932,7 @@ pub(crate) async fn send_stream(
         client.config.model, client.config.request_url, max_tries
     );
 
+    let raw_tool_args = shared::RawToolArgsIndex::from_messages(&messages);
     let (system_message, anthropic_messages) =
         AnthropicMessageConverter::convert_messages(messages);
     let anthropic_tools = AnthropicMessageConverter::convert_tools(tools);
@@ -943,11 +951,12 @@ pub(crate) async fn send_stream(
 
     let compatibility = crate::providers::opencode::FreeTools::prepare(client, &mut request_body)?;
 
-    execute_sse_request(
+    crate::client::sse::execute_sse_request_with_raw_tool_args(
         Some(client),
         "Anthropic Streaming API",
         &url,
         &request_body,
+        Some(&raw_tool_args),
         max_tries,
         ttft_timeout,
         trace,
@@ -1627,6 +1636,56 @@ mod tests {
         assert!(
             !markers.contains(&"/messages/0/content/2".to_string()),
             "breakpoint must not shift onto volatile Turn-0 reminder (block 2): {markers:?}"
+        );
+    }
+
+    #[test]
+    fn anthropic_prompt_cache_skips_thinking_only_tail_message_for_second_breakpoint() {
+        let client = cache_test_client();
+        let messages = vec![
+            serde_json::json!({
+                "role": "user",
+                "content": [{"type": "text", "text": "Turn 1"}]
+            }),
+            serde_json::json!({
+                "role": "assistant",
+                "content": [{"type": "text", "text": "Reply 1"}]
+            }),
+            serde_json::json!({
+                "role": "user",
+                "content": [{"type": "text", "text": "Turn 2"}]
+            }),
+            serde_json::json!({
+                "role": "assistant",
+                "content": [{"type": "thinking", "thinking": "hmm", "signature": "sig"}]
+            }),
+            serde_json::json!({
+                "role": "user",
+                "content": [{"type": "text", "text": "Continue"}]
+            }),
+        ];
+
+        let body = build_request_body(
+            &client,
+            &client.config.request_url,
+            Some("System".to_string()),
+            messages,
+            cache_test_tools(),
+            None,
+        );
+
+        let markers = cache_markers(&body);
+        assert!(
+            markers.contains(&"/messages/4/content/0".to_string()),
+            "expected breakpoint on latest user message: {markers:?}"
+        );
+        assert!(
+            markers.contains(&"/messages/2/content/0".to_string()),
+            "expected second tail breakpoint to skip thinking-only messages[3] and land on messages[2]: {markers:?}"
+        );
+        assert!(
+            !markers.iter().any(|m| m.starts_with("/messages/3")),
+            "thinking-only message must not receive cache_control: {markers:?}"
         );
     }
 }

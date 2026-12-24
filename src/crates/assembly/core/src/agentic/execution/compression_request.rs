@@ -10,18 +10,25 @@ use openbitfun_ai_adapters::{
 use openbitfun_core_types::errors::{AiProviderError, ErrorCategory};
 use std::sync::Arc;
 
+#[derive(Debug)]
+pub(super) struct SummaryResponse {
+    pub summary: String,
+    pub usage: Option<openbitfun_ai_adapters::GeminiUsage>,
+}
+
 pub(super) async fn request_summary(
     client: Arc<AIClient>,
     messages: Vec<Message>,
     tools: Option<Vec<ToolDefinition>>,
     context: &ModelRequestContext,
     trace: Option<ModelExchangeTraceConfig>,
-) -> OpenBitFunResult<String> {
+) -> OpenBitFunResult<SummaryResponse> {
     request_summary_with(|| {
         client.send_message_once_with_trace_and_request_context(
             messages.clone(),
             tools.clone(),
             Some(ModelRequestContext {
+                output_schema: None,
                 conversation_scope: None,
                 ..context.clone()
             }),
@@ -31,7 +38,7 @@ pub(super) async fn request_summary(
     .await
 }
 
-async fn request_summary_with<F, Fut>(mut request: F) -> OpenBitFunResult<String>
+async fn request_summary_with<F, Fut>(mut request: F) -> OpenBitFunResult<SummaryResponse>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = anyhow::Result<openbitfun_ai_adapters::GeminiResponse>>,
@@ -48,7 +55,10 @@ where
                 } else if let Some(summary) =
                     ContextCompressor::normalize_model_summary_output(&response.text)
                 {
-                    return Ok(summary);
+                    return Ok(SummaryResponse {
+                        summary,
+                        usage: response.usage,
+                    });
                 } else {
                     AiProviderError::classified(
                         "Compression request returned an empty summary".to_string(),
@@ -174,7 +184,7 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(requests, 10);
-        assert_eq!(summary, "Recovered");
+        assert_eq!(summary.summary, "Recovered");
     }
 
     #[tokio::test(start_paused = true)]
@@ -260,10 +270,41 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(summary, "Recovered");
+        assert_eq!(summary.summary, "Recovered");
         let requests = server.requests.lock().unwrap();
         assert_eq!(requests.len(), 3);
         assert_eq!(requests[0], requests[1]);
         assert_eq!(requests[1], requests[2]);
+    }
+
+    #[tokio::test]
+    async fn compression_request_clears_turn_output_schema() {
+        let server = RetryTestServer::new(vec![retry_test_success()]);
+        let context = ModelRequestContext {
+            output_schema: Some(serde_json::json!({
+                "type": "object",
+                "properties": { "done": { "type": "boolean" } },
+                "required": ["done"]
+            })),
+            prompt_cache_route_key: Some("route-1".into()),
+            ..Default::default()
+        };
+        let summary = request_summary(
+            server.client(),
+            vec![Message::user("Summarize".into())],
+            None,
+            &context,
+            None,
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.summary, "Recovered");
+        let requests = server.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(
+            requests[0].get("response_format").is_none(),
+            "compression summary must not inherit turn output_schema: {}",
+            requests[0]
+        );
     }
 }

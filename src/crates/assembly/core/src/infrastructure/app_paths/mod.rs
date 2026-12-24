@@ -3,6 +3,8 @@
 //! Centralizes path policy for user data, caches, sessions, and workspace-adjacent storage.
 
 pub mod path_manager;
+mod remote_migration;
+
 #[cfg(target_env = "ohos")]
 pub use openbitfun_services_core::ohos;
 

@@ -138,7 +138,8 @@ impl SkillTool {
         Some(Self::visualize_intro())
     }
 
-    fn visualize_intro() -> openbitfun_agent_runtime::skill_agent_snapshot::SkillSnapshotEntry {
+    pub(crate) fn visualize_intro(
+    ) -> openbitfun_agent_runtime::skill_agent_snapshot::SkillSnapshotEntry {
         openbitfun_agent_runtime::skill_agent_snapshot::SkillSnapshotEntry {
             name: "visualize".into(),
             description: format!(

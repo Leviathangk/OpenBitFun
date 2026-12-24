@@ -4595,8 +4595,14 @@ function UsageSection() {
                 <UsageMetricRow first testID="usage-cache-rate" label={tr("settings.usage.cacheHitRateLabel")}
                   description={tr("settings.usage.cacheHint")}
                   value={formatPercent(usageCacheHitRate(totals()), 1) || tr("settings.usage.cacheUnavailable")} />
-                <UsageMetricRow testID="usage-cache-tokens" label={tr("settings.usage.cachedTokens")} value={formatTokens(totals().cachedTokens)} />
-                <UsageMetricRow testID="usage-cache-writes" label={tr("settings.usage.cacheWrites")} value={formatTokens(totals().cacheWriteTokens)} />
+                <UsageMetricRow testID="usage-cache-tokens" label={tr("settings.usage.cachedTokens")}
+                  value={usageCacheHitRate(totals()) === null && totals().cachedTokens === 0
+                    ? tr("settings.usage.cacheUnavailable")
+                    : formatTokens(totals().cachedTokens)} />
+                <UsageMetricRow testID="usage-cache-writes" label={tr("settings.usage.cacheWrites")}
+                  value={usageCacheHitRate(totals()) === null && totals().cacheWriteTokens === 0
+                    ? tr("settings.usage.cacheUnavailable")
+                    : formatTokens(totals().cacheWriteTokens)} />
               </SettingsSection>
             )}
           </If>
@@ -4607,10 +4613,16 @@ function UsageSection() {
                 {(endpoint, index) => (
                   <SettingsRow first={index() === 0}
                     label={`${endpoint().name}${endpoint().providerName ? ` · ${endpoint().providerName}` : ""}`}>
-                    <RowValue text={tr("settings.usage.rowMetrics", {
-                      requests: formatCount(endpoint().requests),
-                      tokens: formatTokens(endpoint().tokens),
-                    })} />
+                    <RowValue text={(() => {
+                      const metrics = tr("settings.usage.rowMetrics", {
+                        requests: formatCount(endpoint().requests),
+                        tokens: formatTokens(endpoint().tokens),
+                      });
+                      const rate = endpoint().cacheHitRate;
+                      return rate !== null
+                        ? `${metrics} · ${tr("settings.usage.cacheBadge", { rate: formatPercent(rate, 0) })}`
+                        : metrics;
+                    })()} />
                   </SettingsRow>
                 )}
               </Each>
@@ -4626,7 +4638,9 @@ function UsageSection() {
                     description={tr("settings.usage.bucketBreakdown", {
                       input: formatTokens(bucket().inputTokens),
                       output: formatTokens(bucket().outputTokens),
-                      cached: formatTokens(bucket().cachedTokens),
+                      cached: bucket().cachedTokens === 0 && (usageTotals()?.cacheReportedInputTokens ?? 0) <= 0
+                        ? "—"
+                        : formatTokens(bucket().cachedTokens),
                     })}
                   />
                 )}

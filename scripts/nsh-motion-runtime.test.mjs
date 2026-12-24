@@ -217,3 +217,62 @@ test('NSH web paints native input text only once and leaves ordinary text runs i
     }
   }
 });
+
+test('NSH web keeps no layer for a flat transform or a small drawing at rest', async t => {
+  if (!hasWebRuntime(false)) return t.skip('NSH web component is not installed');
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const { document, navigator } = window;
+  const staged = webRuntimeEnv(process.env, false).NSH_RUNTIME;
+  const source = readFileSync(path.join(staged, 'web', 'nsh.js'), 'utf8');
+  const timers = [];
+  const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
+    '\nPlayer.prototype', { document, navigator, window, TextEncoder, TextDecoder, devicePixelRatio: 2,
+    setTimeout: fn => timers.push(fn), clearTimeout: id => { if (id) timers[id - 1] = () => {}; } });
+
+  const view = document.createElement('div');
+  document.body.append(view);
+  view._animation = {};
+  const player = Object.assign(Object.create(prototype), {
+    view: () => view, zoomOf: () => 1, replayCanvas() {},
+  });
+  player.op_a(['a', 1, 'transform', 'translateX(4px) rotate(0deg) rotateX(0deg) rotateY(0deg) scaleX(1) ']);
+  assert.equal(view.style.transform, 'translateX(4px) rotate(0deg) scaleX(1)');
+  player.op_a(['a', 1, 'transform', 'rotateX(30deg) rotateY(0deg)']);
+  assert.match(view.style.transform, /rotateX\(30deg\)/);
+
+  let played;
+  view.animate = frames => { played = frames; return { cancel() {} }; };
+  player.op_w(['w', 1, 0, 100, [{ transform: 'rotateX(0deg) scale(1)' }, { transform: 'rotateX(0deg) scale(2)' }]]);
+  assert.deepEqual(Array.from(played, frame => frame.transform), ['scale(1)', 'scale(2)']);
+  player.op_w(['w', 1, 0, 100, [{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(90deg)' }]]);
+  assert.deepEqual(Array.from(played, frame => frame.transform), ['rotateX(0deg)', 'rotateX(90deg)']);
+
+  const icon = (size, slots = []) => {
+    const el = document.createElement('div');
+    const canvas = document.createElement('canvas');
+    canvas.getContext = () => ({ setTransform() {}, clearRect() {} });
+    canvas.toDataURL = () => 'data:image/png;base64,';
+    el.append(canvas);
+    document.body.append(el);
+    return Object.assign(el, { _canvas: canvas, _frame: [0, 0, size, size], _ops: [], _slots: slots });
+  };
+  window.HTMLImageElement.prototype.decode = async () => {};
+  const settle = async () => {
+    for (const fn of timers.splice(0)) await fn();
+  };
+  const still = icon(14);
+  player.draw(still);
+  assert.equal(still.firstChild.tagName, 'CANVAS');
+  await settle();
+  assert.equal(still.firstChild.tagName, 'IMG');
+  player.draw(still);
+  assert.equal(still.firstChild, still._canvas);
+  assert.equal(still.childElementCount, 1);
+  for (const el of [icon(14, [0.5]), icon(200)]) {
+    player.draw(el);
+    await settle();
+    assert.equal(el.firstChild.tagName, 'CANVAS');
+  }
+});

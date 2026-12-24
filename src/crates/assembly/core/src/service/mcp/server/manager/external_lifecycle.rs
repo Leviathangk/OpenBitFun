@@ -20,6 +20,16 @@ fn external_start_timeout(timeouts: super::super::MCPServerTimeouts) -> Duration
 impl MCPServerManager {
     /// Adds a runtime-only MCP server without saving it to user or project config.
     pub async fn add_ephemeral_server(&self, config: MCPServerConfig) -> OpenBitFunResult<()> {
+        self.add_ephemeral_server_for_session(config, None).await
+    }
+
+    /// Adds a runtime-only MCP server optionally scoped to a single session so its
+    /// deferred tools do not leak into unrelated sessions' KV-cache prefixes.
+    pub async fn add_ephemeral_server_for_session(
+        &self,
+        config: MCPServerConfig,
+        session_id: Option<String>,
+    ) -> OpenBitFunResult<()> {
         config.validate()?;
 
         let server_id = config.id.clone();
@@ -30,8 +40,28 @@ impl MCPServerManager {
             )));
         }
 
-        self.runtime.insert_runtime_config(config.clone()).await?;
-        self.runtime.register(&config).await?;
+        if let Some(session_id) = session_id {
+            self.ephemeral_session_scopes
+                .write()
+                .await
+                .insert(server_id.clone(), session_id);
+        }
+
+        if let Err(error) = self.runtime.insert_runtime_config(config.clone()).await {
+            self.ephemeral_session_scopes
+                .write()
+                .await
+                .remove(&server_id);
+            return Err(error.into());
+        }
+        if let Err(error) = self.runtime.register(&config).await {
+            self.runtime.remove_runtime_config(&server_id).await;
+            self.ephemeral_session_scopes
+                .write()
+                .await
+                .remove(&server_id);
+            return Err(error.into());
+        }
 
         if config.enabled && config.auto_start {
             if let Err(error) = self.start_server(&server_id).await {
@@ -359,6 +389,14 @@ impl MCPServerManager {
             self.runtime.remove_runtime_config(server_id).await;
             self.clear_reconnect_state(server_id).await;
             self.runtime.remove_catalog(server_id).await;
+            self.ephemeral_workspace_scopes
+                .write()
+                .await
+                .remove(server_id);
+            self.ephemeral_session_scopes
+                .write()
+                .await
+                .remove(server_id);
             Self::unregister_mcp_tools(server_id).await;
             return Ok(());
         }
@@ -370,6 +408,10 @@ impl MCPServerManager {
         self.ephemeral_ready_servers.write().await.remove(server_id);
         self.ephemeral_start_tokens.write().await.remove(server_id);
         self.ephemeral_workspace_scopes
+            .write()
+            .await
+            .remove(server_id);
+        self.ephemeral_session_scopes
             .write()
             .await
             .remove(server_id);

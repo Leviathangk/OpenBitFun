@@ -342,6 +342,7 @@ import {
 } from "./src/notificationStore";
 import { SessionsScene, SideQuestionCloseDialog } from "./src/scenes/SessionsScene";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
+import { notePaneToggle, sceneLeft } from "./src/ui/paneTravel";
 import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
 import { COMPACT_CHAT_WIDTH, CompactChatWebOverlay } from "./src/compactChatWindow";
 import { closeCompactChat, compactChatNativeAvailable, compactChatOpen, openCompactChat } from "./src/miniAppChatBridge";
@@ -3990,6 +3991,19 @@ function StudioApp() {
       untracked(() => auxPaneOpen.set(false));
     }
     lastScene = scene;
+  });
+
+  // A window that grew wide enough to dock a pane is not somebody opening it.
+  let layoutKey = "";
+  let layoutShellWidth = 0;
+  effect(() => {
+    const key = [sidebarDocked(), auxPaneOpen(), auxPaneSide(), auxAsOverlay(), auxFillsScene()].join("|");
+    const width = shellWidth();
+    if (key !== layoutKey && width === layoutShellWidth) notePaneToggle();
+    layoutKey = key;
+    layoutShellWidth = width;
+    const inspector = auxPaneOpen() && auxPaneSide() === "left" && !auxFillsScene() && !auxAsSheet() && !auxAsOverlay();
+    sceneLeft.set((sidebarDocked() ? navWidth() : canvasLeftInset()) + (inspector ? dockedAuxWidth() : 0));
   });
 
   let auxDragHeight: number | null = null;
