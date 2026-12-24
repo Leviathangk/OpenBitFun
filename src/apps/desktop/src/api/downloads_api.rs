@@ -57,6 +57,7 @@ pub async fn save_file_to_downloads(
     state: State<'_, AppState>,
     request: SaveFileToDownloadsRequest,
 ) -> Result<SaveFileToDownloadsResponse, String> {
+    #[cfg(not(target_env = "ohos"))]
     let directory = downloads_directory()?;
     let source = request
         .path
@@ -75,6 +76,18 @@ pub async fn save_file_to_downloads(
         .filter(|id| !id.trim().is_empty())
         .unwrap_or_else(|| format!("save-to-downloads-{}", uuid::Uuid::new_v4().simple()));
     let transfer = ActiveTransfer::register(&state.active_transfers, &transfer_id)?;
+    #[cfg(target_env = "ohos")]
+    let directory = {
+        // The system can prompt here. Keep the transfer cancellable and leave
+        // the executor free to handle the user's response.
+        let directory = tokio::task::spawn_blocking(downloads_directory)
+            .await
+            .map_err(|error| error.to_string())??;
+        if transfer.is_cancelled() {
+            return Err(TRANSFER_CANCELLED.to_string());
+        }
+        directory
+    };
     let progress = Progress {
         app_handle: request.transfer_id.is_some().then_some(&app_handle),
         transfer_id: &transfer_id,
@@ -239,6 +252,17 @@ fn publish(
     ))
 }
 
+#[cfg(target_env = "ohos")]
+fn downloads_directory() -> Result<PathBuf, String> {
+    let path = crate::host::ohos::call(r#"{"op":"downloads"}"#.into())?;
+    let directory = PathBuf::from(path);
+    if !directory.is_absolute() || !directory.is_dir() {
+        return Err("The HarmonyOS Downloads directory is inaccessible".into());
+    }
+    Ok(directory)
+}
+
+#[cfg(not(target_env = "ohos"))]
 fn downloads_directory() -> Result<PathBuf, String> {
     let directory = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))

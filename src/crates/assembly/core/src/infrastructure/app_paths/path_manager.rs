@@ -109,6 +109,10 @@ impl PathManager {
             return Ok(path);
         }
 
+        #[cfg(target_env = "ohos")]
+        if let Some(root) = openbitfun_services_core::ohos::user_config_root(data_namespace()) {
+            return Ok(root);
+        }
         let config_dir = dirs::config_dir()
             .ok_or_else(|| OpenBitFunError::config("Failed to get config directory".to_string()))?;
 
@@ -116,7 +120,15 @@ impl PathManager {
     }
 
     fn get_product_home_override() -> Option<PathBuf> {
-        Self::env_path("OPENBITFUN_HOME").or_else(|| Self::env_path("OPENBITFUN_E2E_HOME"))
+        let root =
+            Self::env_path("OPENBITFUN_HOME").or_else(|| Self::env_path("OPENBITFUN_E2E_HOME"));
+        #[cfg(target_env = "ohos")]
+        let root = root.or_else(|| {
+            openbitfun_services_core::ohos::DIRECTORIES
+                .get()
+                .map(|dirs| dirs.files.join(hidden_data_directory()))
+        });
+        root
     }
 
     /// Get assistant home root directory: ~/.openbitfun/
@@ -210,6 +222,14 @@ impl PathManager {
     /// - macOS: ~/Library/Application Support/openbitfun/skills/
     /// - Linux: ~/.local/share/openbitfun/skills/
     pub fn user_skills_dir(&self) -> PathBuf {
+        #[cfg(target_env = "ohos")]
+        if let Some(dirs) = super::ohos::DIRECTORIES.get() {
+            return dirs
+                .files
+                .join(".local/share")
+                .join(data_namespace())
+                .join("skills");
+        }
         if cfg!(target_os = "windows") {
             dirs::data_dir()
                 .unwrap_or_else(|| PathBuf::from("C:\\ProgramData"))

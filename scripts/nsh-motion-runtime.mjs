@@ -47,12 +47,12 @@ function run(tool, args, cwd, env = process.env) {
   execFileSync(tool, args, { cwd, env, windowsHide: true, stdio: 'inherit' });
 }
 
-export function applyPatch(stage, patch) {
+export function applyPatch(stage, patch, exclude = []) {
   // Normalize CRLF so Windows checkouts materialized before `.gitattributes`
   // pinned LF still apply cleanly onto LF crate tarballs and runtime files.
   const input = readFileSync(patch, 'utf8').replace(/\r\n/g, '\n');
   try {
-    execFileSync('git', ['apply', '--no-index', '--whitespace=nowarn', '-'], {
+    execFileSync('git', ['apply', '--no-index', '--whitespace=nowarn', ...exclude.map(file => '--exclude=' + file), '-'], {
       cwd: stage,
       env: { ...process.env, GIT_CEILING_DIRECTORIES: path.dirname(stage) },
       input,
@@ -162,13 +162,13 @@ export function iosRuntimeEnv(env = process.env) {
 
 // The HarmonyOS adapter is a separately locked NSH module. Give this build
 // its own installed copy so other NSH applications keep their upstream module.
-export function harmonyRuntimeEnv(env = process.env) {
+function harmonyAdapter(env, desktop) {
   const lock = path.join(root, 'src/apps/mobile-nsh/nsh.lock');
   const adapter = JSON.parse(readFileSync(lock, 'utf8')).packages.find(pkg => pkg.name === 'nsh-platform-harmonyos');
   const patch = path.join(patches, 'harmonyos.patch');
   const iconGenerator = path.join(root, 'scripts', 'harmonyos-icon.mjs');
   const mark = path.join(root, 'design-system/packages/ui/src/brand/assets/openbitfun-app-mark.png');
-  const home = prepare('harmonyos', [lock, patch, iconGenerator, mark], stage => {
+  const home = prepare(desktop ? 'harmonyos-pc' : 'harmonyos', [lock, patch, iconGenerator, mark], stage => {
     const url = new URL(adapter.source.slice(4).split('?')[0]);
     const repository = path.join(env.NSH_HOME || path.join(homedir(), '.nsh'), 'nshms', '.git', url.hostname, url.pathname.slice(1));
     const archive = path.join(stage, 'source.tar');
@@ -186,10 +186,24 @@ export function harmonyRuntimeEnv(env = process.env) {
     mkdirSync(dest, { recursive: true });
     run('tar', ['-xf', archive], dest, env);
     rmSync(archive);
+    // Keep the upstream desktop templates. Mobile overrides the window,
+    // keyboard, icon and device types independently of the NSH API fixes.
+    if (desktop) {
+      applyPatch(dest, patch, ['src/project.rs', 'arkts/src/main/module.json5', 'template/*']);
+      return;
+    }
     applyPatch(dest, patch);
     run(process.execPath, [iconGenerator, mark, path.join(dest, 'template/AppScope/resources/base/media')], stage, env);
   });
-  return { ...env, NSH_HOME: home };
+  return { home, source: path.join(home, 'nshms', adapter.dir) };
+}
+
+export function harmonyDesktopSource(env = process.env) {
+  return harmonyAdapter(env, true).source;
+}
+
+export function harmonyRuntimeEnv(env = process.env) {
+  return { ...env, NSH_HOME: harmonyAdapter(env, false).home };
 }
 
 export function androidRuntimeEnv(env = process.env) {

@@ -205,6 +205,21 @@ impl GitService {
             ));
         }
 
+        #[cfg(target_env = "ohos")]
+        if ohos::needs_embedded_git() {
+            return ohos::diff(
+                path.as_ref(),
+                GitDiffParams {
+                    source: Some(base_revision.into()),
+                    target: Some(head_revision.into()),
+                    files: Some(files.to_vec()),
+                    review_safe: Some(true),
+                    ..Default::default()
+                },
+                ohos::patch,
+            )
+            .await;
+        }
         let repo_path = path.as_ref().to_string_lossy();
         let range = format!("{}..{}", base_revision, head_revision);
         let mut args = vec![
@@ -1126,6 +1141,10 @@ impl GitService {
         path: P,
         params: &GitDiffParams,
     ) -> Result<String, GitError> {
+        #[cfg(target_env = "ohos")]
+        if ohos::needs_embedded_git() {
+            return ohos::diff(path.as_ref(), params.clone(), ohos::patch).await;
+        }
         let repo_path = path.as_ref().to_string_lossy();
         let args = build_git_diff_args(params);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -1142,6 +1161,21 @@ impl GitService {
         path: P,
         params: &GitChangedFilesParams,
     ) -> Result<Vec<GitChangedFile>, GitError> {
+        #[cfg(target_env = "ohos")]
+        if ohos::needs_embedded_git() {
+            return ohos::diff(
+                path.as_ref(),
+                GitDiffParams {
+                    source: params.source.clone().or_else(|| params.target.clone()),
+                    target: params.source.as_ref().and(params.target.clone()),
+                    staged: params.staged,
+                    review_safe: params.review_safe,
+                    ..Default::default()
+                },
+                ohos::changed,
+            )
+            .await;
+        }
         let repo_path = path.as_ref().to_string_lossy();
         let args = build_git_changed_files_args(params);
         let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -1172,6 +1206,10 @@ impl GitService {
 
         let commit_ref = commit.unwrap_or("HEAD");
         let object_spec = format!("{}:{}", commit_ref, file_path);
+        #[cfg(target_env = "ohos")]
+        if ohos::needs_embedded_git() {
+            return ohos::file(path.as_ref(), object_spec).await;
+        }
 
         let args = vec!["show", &object_spec];
 

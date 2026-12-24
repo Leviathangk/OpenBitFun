@@ -42,11 +42,18 @@ enum LegacyKeyringRead {
 }
 
 fn custom_user_root() -> Option<std::path::PathBuf> {
-    ["OPENBITFUN_USER_ROOT", "OPENBITFUN_E2E_USER_ROOT"]
+    let root = ["OPENBITFUN_USER_ROOT", "OPENBITFUN_E2E_USER_ROOT"]
         .iter()
         .filter_map(|name| std::env::var_os(name))
         .find(|value| !value.is_empty())
-        .map(std::path::PathBuf::from)
+        .map(std::path::PathBuf::from);
+    #[cfg(target_env = "ohos")]
+    let root = root.or_else(|| {
+        openbitfun_services_core::ohos::user_config_root(
+            openbitfun_services_core::product_identity::data_namespace(),
+        )
+    });
+    root
 }
 
 #[cfg(any(

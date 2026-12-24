@@ -9,7 +9,11 @@ const scripts = {
   linux: 'package-desktop-nsh-linux.mjs',
 };
 
-const script = scripts[process.platform];
+const args = process.argv.slice(2).filter((arg) => arg !== '--');
+const ohos = 'aarch64-unknown-linux-ohos';
+const harmony = args.includes('--target=' + ohos) ||
+  (args.includes('--target') && args[args.indexOf('--target') + 1] === ohos);
+const script = harmony ? 'package-desktop-nsh-harmonyos.mjs' : scripts[process.platform];
 if (!script) {
   console.error(`[desktop-package] The native desktop app has no package for ${process.platform}`);
   process.exit(1);

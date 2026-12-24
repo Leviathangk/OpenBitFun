@@ -10,6 +10,8 @@ pub mod error;
 pub mod graph;
 mod managed_worktree;
 pub mod name_status;
+#[cfg(target_env = "ohos")]
+mod ohos;
 mod runtime_port;
 pub mod service;
 #[cfg(feature = "file-watch")]

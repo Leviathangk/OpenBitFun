@@ -270,7 +270,14 @@ fn default_shell_executable() -> String {
     {
         std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string())
     }
-    #[cfg(not(windows))]
+    #[cfg(target_env = "ohos")]
+    {
+        crate::shell::ShellDetector::get_default_shell_without_probe()
+            .path
+            .to_string_lossy()
+            .into_owned()
+    }
+    #[cfg(not(any(windows, target_env = "ohos")))]
     {
         std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".to_string())
     }
