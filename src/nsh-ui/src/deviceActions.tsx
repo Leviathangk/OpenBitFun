@@ -7,7 +7,7 @@
 
 import { Clipboard, signal, Text, View, type JSX } from "nsh";
 import { entryDeviceId, fleetActive, invokeCommand } from "./bridge";
-import { fleetDeviceById, workspaceSort, workspaceSortOptions } from "./fleetStore";
+import { fleetDeviceById, workspaceSortOptions } from "./fleetStore";
 import { isViewerMachine } from "./shared/deviceScope";
 import { isCommandUnavailable } from "./hostCommands";
 import { localizeHostError, tr } from "./i18n";
@@ -17,7 +17,7 @@ import type { DeviceTreeNode } from "./deviceTree";
 import { DeviceJobsSheet, deviceJobsAvailable, openDeviceJobs } from "./scenes/DeviceJobsPanel";
 import { canOpenRemoteDesktop, openRemoteDesktop, remoteDesktopDeviceId } from "./remoteDesktopStore";
 import { openNewWorkspaceModal, openSshConnectionModal } from "./sshRemoteStore";
-import { activeWorkspaceId, navigateScene, selectDeviceContext, setWorkspaceSort } from "./state";
+import { activeWorkspaceId, appliedWorkspaceSort, navigateScene, selectDeviceContext, setWorkspaceSort } from "./state";
 import { openTerminal } from "./terminalStore";
 import { compactLayout, layout, palette, radii, space, textStyle } from "./theme";
 import { deviceException, stateColor } from "./ui/fleet";
@@ -253,16 +253,23 @@ export function deviceMenuItems(node: DeviceTreeNode): DropdownMenuItem[] {
       });
     }
   }
-  items.push({ id: "workspace-sort", label: tr("tree.sort.title"), header: true, separator: true });
-  for (const sort of workspaceSortOptions) {
-    items.push({
+  const applied = appliedWorkspaceSort();
+  items.push({
+    id: "workspace-sort",
+    accessibilityLabel: "workspace-sort",
+    label: tr("tree.sort.title"),
+    icon: "arrow-up-down",
+    separator: true,
+    disabled: applied === null,
+    hint: applied === null ? tr("state.updateNeeded") : undefined,
+    submenu: applied === null ? undefined : workspaceSortOptions.map(sort => ({
       id: `workspace-sort-${sort}`,
       accessibilityLabel: `workspace-sort-${sort}`,
       label: tr(`tree.sort.${sort}`),
-      active: workspaceSort() === sort,
+      active: applied === sort,
       onSelect: () => setWorkspaceSort(sort),
-    });
-  }
+    })),
+  });
   return items;
 }
 

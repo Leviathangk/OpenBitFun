@@ -150,6 +150,7 @@ export const getOpenedWorkspaces = () => invokeCommand<WorkspaceRecord[]>("get_o
  * nothing opened (`none`, with the recent workspace to reopen).
  */
 export interface WorkspaceNavigatorView {
+  supportsWorkspaceSort?: boolean;
   opened: WorkspaceRecord[];
   recent: WorkspaceRecord[];
   selectedId: string | null;

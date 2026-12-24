@@ -90,7 +90,7 @@ export type DropdownMenuProps = Omit<SharedDropdownMenuProps,
 export function DropdownMenu(props: DropdownMenuProps) {
   const nativePresented = signal(false);
   const useNativeSheet = () =>
-    props.open && nativeIOSPhone() && !props.items.some(item => item.header || item.confirmDelete || item.keepOpenOnSelect);
+    props.open && nativeIOSPhone() && !props.items.some(item => item.header || item.submenu || item.confirmDelete || item.keepOpenOnSelect);
   effect(() => {
     if (!useNativeSheet() || !props.open || props.anchor == null || nativePresented()) return;
     nativePresented.set(true);

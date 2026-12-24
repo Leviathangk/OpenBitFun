@@ -78,6 +78,41 @@ async function deviceMenu(app: Awaited<ReturnType<typeof open>>, deviceId: strin
   await app.press(`sidebar-device-actions-${deviceId}`);
 }
 
+test("workspace sorting opens beside the device menu and closes both levels on selection", async () => {
+  const nav = navigator();
+  nav.devices[0]!.hostCapabilities = ["workspace_sort_v1"];
+  const { app, host } = await openFleet(nav);
+  await deviceMenu(app, "dev-a");
+  await app.waitFor("workspace-sort");
+  expect(app.shows("workspace-sort-nameAsc")).toBe(false);
+  await app.press("workspace-sort");
+  await app.waitFor("workspace-sort-createdDesc");
+  const trigger = app.layout("label:workspace-sort")!;
+  const child = app.layout("label:workspace-sort-recent")!;
+  expect(child.x).toBeGreaterThan(trigger.x + trigger.width);
+  expect(app.accessibility("label:workspace-sort-recent")?.selected).toBe(true);
+  await app.keyboard.press("escape");
+  await app.waitUntil(() => !app.shows("workspace-sort-recent"));
+  expect(app.shows("workspace-sort")).toBe(true);
+  await app.press("workspace-sort");
+  await app.press("workspace-sort-nameAsc");
+  await app.waitUntil(() => !app.shows("workspace-sort"));
+  expect(app.shows("workspace-sort-nameAsc")).toBe(false);
+  expect(host.calls.filter(c => c.command === "fleet_navigator").at(-1)?.args.request).toEqual({ workspaceSort: "nameAsc" });
+});
+
+test("the compact device menu opens sorting in place and can go back", async () => {
+  const nav = navigator();
+  nav.devices[0]!.hostCapabilities = ["workspace_sort_v1"];
+  const { app } = await openFleet(nav, PHONE, "phone");
+  await app.press("sidebar-device-actions-dev-a");
+  await app.press("workspace-sort");
+  await app.waitFor("workspace-sort-createdDesc");
+  await app.press("id:workspace-sort-back");
+  await app.waitFor("workspace-sort");
+  expect(app.shows("workspace-sort-nameAsc")).toBe(false);
+});
+
 test("the sidebar lists reachable devices with their workspaces and sessions, omitting offline ones", async () => {
   const { app, host } = await openFleet();
   // This device is unfolded; another healthy device is too, with its sessions.

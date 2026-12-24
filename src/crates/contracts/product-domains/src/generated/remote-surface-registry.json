@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:2a93bf5208171b9f",
+  "digest": "fnv1a64:8d7fe33cbe26fa39",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -13,6 +13,7 @@
       "inline_image_attachments_v1",
       "runtime_attachment_upload_v1",
       "workspace_clipboard_paste_v1",
+      "workspace_sort_v1",
       "btw_initial_model_selection_v1",
       "btw_model_pool_selection_v1",
       "btw_model_defaults_v1",
@@ -77,6 +78,7 @@
       "inline_image_attachments_v1",
       "runtime_attachment_upload_v1",
       "workspace_clipboard_paste_v1",
+      "workspace_sort_v1",
       "btw_initial_model_selection_v1",
       "btw_model_pool_selection_v1",
       "btw_model_defaults_v1",
@@ -142,6 +144,7 @@
       "inline_image_attachments_v1",
       "runtime_attachment_upload_v1",
       "workspace_clipboard_paste_v1",
+      "workspace_sort_v1",
       "btw_initial_model_selection_v1",
       "btw_model_pool_selection_v1",
       "btw_model_defaults_v1",

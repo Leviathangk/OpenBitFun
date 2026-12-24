@@ -30,6 +30,8 @@ pub enum PeerHostCapability {
     RuntimeAttachmentUploadV1,
     /// Workspace-scoped clipboard destination allocation and binary uploads (including Docker).
     WorkspaceClipboardPasteV1,
+    /// The entry orders workspaces for every device in full and delta navigator views.
+    WorkspaceSortV1,
     /// `btw_ask_stream` applies initial model and reasoning selection before the first turn.
     BtwInitialModelSelectionV1,
     /// BTW accepts typed initial model/pool choices and retains inherited bindings.
@@ -154,6 +156,7 @@ impl PeerHostCapability {
         Self::InlineImageAttachmentsV1,
         Self::RuntimeAttachmentUploadV1,
         Self::WorkspaceClipboardPasteV1,
+        Self::WorkspaceSortV1,
         Self::BtwInitialModelSelectionV1,
         Self::BtwModelPoolSelectionV1,
         Self::BtwModelDefaultsV1,
@@ -220,6 +223,7 @@ impl PeerHostCapability {
             Self::IdempotentDialogSubmit => "idempotent_dialog_submit",
             Self::InlineImageAttachmentsV1 => "inline_image_attachments_v1",
             Self::WorkspaceClipboardPasteV1 => "workspace_clipboard_paste_v1",
+            Self::WorkspaceSortV1 => "workspace_sort_v1",
             Self::RuntimeAttachmentUploadV1 => "runtime_attachment_upload_v1",
             Self::ControlConversationV1 => "control_conversation_v1",
             Self::ControlConversationResetV1 => "control_conversation_reset_v1",
@@ -295,6 +299,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::InlineImageAttachmentsV1,
     PeerHostCapability::RuntimeAttachmentUploadV1,
     PeerHostCapability::WorkspaceClipboardPasteV1,
+    PeerHostCapability::WorkspaceSortV1,
     PeerHostCapability::BtwInitialModelSelectionV1,
     PeerHostCapability::BtwModelPoolSelectionV1,
     PeerHostCapability::BtwModelDefaultsV1,
@@ -363,6 +368,7 @@ const CLI_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::InlineImageAttachmentsV1,
     PeerHostCapability::RuntimeAttachmentUploadV1,
     PeerHostCapability::WorkspaceClipboardPasteV1,
+    PeerHostCapability::WorkspaceSortV1,
     PeerHostCapability::BtwInitialModelSelectionV1,
     PeerHostCapability::BtwModelPoolSelectionV1,
     PeerHostCapability::BtwModelDefaultsV1,
@@ -475,6 +481,10 @@ mod tests {
         assert!(advertises(
             PeerHostKind::Cli,
             PeerHostCapability::TerminalCursorReplayV1
+        ));
+        assert!(advertises(
+            PeerHostKind::Cli,
+            PeerHostCapability::WorkspaceSortV1
         ));
         assert!(!advertises(
             PeerHostKind::Cli,

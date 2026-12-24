@@ -35,6 +35,7 @@ import {
   settleFleetHandshake,
 } from "./bridge";
 import {
+  appliedFleetWorkspaceSort,
   fleetDeviceById,
   fleetNavigator,
   fleetSessionOwner,
@@ -529,7 +530,10 @@ export async function loadShellLayout(): Promise<void> {
         auxPaneSide.set(doc.auxPaneSide);
       }
       const sort = workspaceSortOptions.find(value => value === doc.workspaceSort);
-      if (sort) setWorkspaceSort(sort);
+      if (sort && sort !== workspaceSort()) {
+        workspaceSort.set(sort);
+        if (appliedWorkspaceSort() !== null) refreshWorkspaceOrder();
+      }
       if (doc.sessionGrouping === "grouped" || doc.sessionGrouping === "flat") {
         sessionGrouping.set(doc.sessionGrouping);
       }
@@ -1433,12 +1437,26 @@ export const workspacesLoaded = signal(false);
  */
 export const workspaceNavigatorOutdated = signal(false);
 
-export function setWorkspaceSort(sort: WorkspaceSort): void {
-  if (workspaceSort() === sort) return;
-  workspaceSort.set(sort);
+const singleHostSort = signal<{ connection: ReturnType<typeof backendConnection>; sort: WorkspaceSort } | null>(null);
+
+/** The order confirmed by the current navigator. Older hosts offer no choice. */
+export const appliedWorkspaceSort = computed(() => {
+  if (fleetActive()) return appliedFleetWorkspaceSort();
+  const held = singleHostSort();
+  return held?.connection === backendConnection() ? held.sort : null;
+});
+
+function refreshWorkspaceOrder(): void {
   // A preference change does not advance the fleet revision.
   if (fleetActive()) void refreshFleetNavigator({ full: true });
   else void loadWorkspaces();
+}
+
+export function setWorkspaceSort(sort: WorkspaceSort): void {
+  const applied = appliedWorkspaceSort();
+  if (applied === null || (workspaceSort() === sort && applied === sort)) return;
+  workspaceSort.set(sort);
+  refreshWorkspaceOrder();
 }
 
 /**
@@ -1455,17 +1473,26 @@ export async function loadWorkspaces(options?: { autoOpenRecent?: boolean }): Pr
     return;
   }
   let reopen: WorkspaceRecord | null = null;
+  let restoreOrder = false;
+  const connection = backendConnection();
   await runStep(async () => {
     try {
       let view;
       try {
-        const sort = workspaceSort();
+        const sort = appliedWorkspaceSort() === null ? "recent" : workspaceSort();
         view = await getWorkspaceNavigator(activeWorkspaceId(), sort);
-        // Layout restoration can change the order during startup. Keep the
-        // initial reopen decision even when there are no rows to reorder.
-        if (sort !== workspaceSort() && !(options?.autoOpenRecent && view?.reopenCandidateId)) return;
+        if (connection !== backendConnection() || fleetActive()) return;
+        // Keep a usable first view even if the follow-up sort request fails.
+        // Later preference changes already have their own request in flight.
+        if (view?.supportsWorkspaceSort && sort !== workspaceSort()) {
+          restoreOrder = appliedWorkspaceSort() === null;
+          if (!restoreOrder && !(options?.autoOpenRecent && view.reopenCandidateId)) return;
+        }
+        singleHostSort.set(view?.supportsWorkspaceSort ? { connection, sort } : null);
       } catch (error) {
+        if (connection !== backendConnection() || fleetActive()) return;
         if (!isMissingCommand(error, "get_workspace_navigator")) throw error;
+        singleHostSort.set(null);
         workspaceNavigatorOutdated.set(true);
         workspaces.set([]);
         recentWorkspaces.set([]);
@@ -1499,6 +1526,7 @@ export async function loadWorkspaces(options?: { autoOpenRecent?: boolean }): Pr
     }
   });
   if (reopen) await openRecentWorkspace(reopen);
+  else if (restoreOrder && connection === backendConnection() && !fleetActive()) await loadWorkspaces();
 }
 
 function clearWorkspaceSelection(): void {
