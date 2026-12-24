@@ -2,6 +2,7 @@
 // are loaded while the Developer ID credentials are in the environment.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { verifyPcHap } from './harmonyos-pc-package.mjs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
@@ -10,6 +11,7 @@ if (!input || !/^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(version) || !outputDir) {
   throw new Error('Expected unsigned HAP, release version and output directory');
 }
 const hap = resolve(input);
+const compatible = verifyPcHap(hap, version);
 const tools = join(process.env.OHOS_SDK_NATIVE, '../toolchains/lib');
 const signer = join(tools, 'hap-sign-tool.jar');
 const packer = join(tools, 'app_packing_tool.jar');
@@ -31,10 +33,8 @@ try {
   delete process.env.HARMONYOS_PC_PASSWORD;
   const read = (cmd, argv) => execFileSync(cmd, argv, { windowsHide: true, encoding: 'utf8' });
   const profile = JSON.parse(read('openssl', ['smime', '-verify', '-noverify', '-inform', 'DER', '-in', provision]));
-  const pack = JSON.parse(read('unzip', ['-p', hap, 'pack.info'])).summary;
   if (profile.type !== 'release' || profile['app-distribution-type'] !== 'developer_id' ||
-      profile['bundle-info']['bundle-name'] !== pack.app.bundleName || pack.app.bundleName !== 'com.openbitfun.desktop' ||
-      pack.app.version.name !== version) {
+      profile['bundle-info']['bundle-name'] !== 'com.openbitfun.desktop') {
     throw new Error('Expected a matching Developer ID release profile and OpenBitFun PC version');
   }
   const signed = join(scratch, 'Contents/OpenBitFun/entry.hap');
@@ -54,7 +54,7 @@ try {
       '-outProfile', embedded]);
     if (!readFileSync(embedded).equals(readFileSync(provision))) throw new Error('Embedded profile mismatch');
   }
-  signAndVerify(hap, signed, ['-compatibleVersion', String(pack.modules[0].apiVersion.compatible)]);
+  signAndVerify(hap, signed, ['-compatibleVersion', String(compatible)]);
   const archive = join(scratch, 'installer-unsigned.app');
   read('java', ['-jar', packer, '--mode', 'installer', '--contents', join(scratch, 'Contents'), '--out-path', archive]);
   const verified = join(scratch, 'installer-signed.app');
