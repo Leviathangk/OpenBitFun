@@ -15,6 +15,7 @@
 pub use crate::conversion::{preview_request_url, stored_request_url};
 
 pub mod model_providers;
+pub mod skill_market;
 // Terminal profiles keyed by workspace id (wave 4 remote link + terminal profiles).
 pub mod terminal_profiles;
 use crate::types::{

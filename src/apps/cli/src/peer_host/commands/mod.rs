@@ -170,6 +170,7 @@ pub(crate) fn dispatch<'a>(
         | "generate_commit_message"
         | "get_app_state"
         | "get_default_review_team_definition"
+        | "get_skill_market_settings"
         | "get_statistics"
         | "initialize_ai"
         | "inspect_snapshot_storage"
@@ -193,6 +194,7 @@ pub(crate) fn dispatch<'a>(
         | "save_merged_diff_content"
         | "scan_workspace_info"
         | "search_skill_market"
+        | "set_skill_market_sources"
         | "upload_image_contexts" => {
             Box::pin(shared::dispatch(command, args, state))
         }
@@ -802,6 +804,8 @@ pub(crate) const HANDLED_COMMANDS: &[&str] = &[
     "generate_commit_message",
     "quick_commit_message",
     "preview_commit_message",
+    "get_skill_market_settings",
+    "set_skill_market_sources",
     "list_skill_market",
     "search_skill_market",
     "download_skill_market",

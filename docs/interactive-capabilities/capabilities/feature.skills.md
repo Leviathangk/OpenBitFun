@@ -34,6 +34,10 @@ Turn domain know-how, team conventions, debugging playbooks, and helper scripts 
   - Explore, search, and refresh community workflows in the Skill Market
   - 说明：按关键词查找现成的开发、写作、设计与自动化工作流，点击即可预览技能详情与使用说明。
   - Why & how: Search by keyword to discover ready-made coding, writing, design, and automation workflows before installing.
+- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 配置技能市场源
+  - Configure Skill marketplace sources
+  - 说明：在「资源库 → 技能 → 市场 → 市场源」添加、编辑、停用或删除 skills.sh 兼容源和 SkillHub 源。每个源可单独设置地址和令牌。
+  - Why & how: In Library → Skills → Market → Marketplace sources, add, edit, disable or remove skills.sh-compatible and SkillHub sources. Each source has its own URL and optional token.
 - **智能体可直接控制 / Direct Agent control** · 将市场中的 Skill 一键安装到个人全局或当前项目
   - Install a Marketplace Skill to your user profile or active project
   - 说明：通用效率技能装到「用户级」所有项目都能用；团队协作规范装到「项目级」方便随 Git 提交共享。

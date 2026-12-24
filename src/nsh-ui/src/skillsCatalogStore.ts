@@ -6,11 +6,11 @@
 //   `list_skill_market`, `search_skill_market`, `download_skill_market`, `read_file_content`
 
 import { computed, signal } from "nsh";
-import { invokeCommand, invokeRawCommand } from "./bridge";
+import { backendConnection, invokeCommand, invokeRawCommand } from "./bridge";
 import { tr } from "./i18n";
 import { currentDeviceScopeKey } from "./shared/deviceScope";
 import { isRemoteWorkspace } from "./shared/workspaceUtils";
-import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot } from "./state";
+import { activeWorkspace, activeWorkspaceId, activeWorkspaceRoot, deviceContext } from "./state";
 
 export type SkillTab = "installed" | "groups" | "marketplace";
 export type SkillScopeFilter = "all" | "builtin" | "user" | "project";
@@ -242,7 +242,7 @@ export const marketLoading = signal(false);
 export const marketError = signal<string | null>(null);
 export const marketSourceErrors = signal<string[]>([]);
 export const marketSkills = signal<SkillMarketRecord[]>([]);
-export const marketLoadedKey = signal<string | null>(null);
+let marketDevice: string | undefined;
 export const downloadingPackage = signal<string | null>(null);
 export const recentlyInstalledPackages = signal<string[]>([]);
 
@@ -647,50 +647,43 @@ export async function installFolderSkill(): Promise<void> {
 }
 
 function normalizeMarketResponse(raw: unknown): { skills: SkillMarketRecord[]; sourceErrors: string[] } {
-  if (Array.isArray(raw)) {
-    return {
-      skills: raw.map(normalizeMarketRow).filter((item): item is SkillMarketRecord => item !== null),
-      sourceErrors: [],
-    };
+  // Older hosts answer with a bare array even when diagnostics are requested.
+  const result = (Array.isArray(raw) ? { skills: raw, sourceErrors: [] } : raw) as Record<string, unknown> | null;
+  if (!Array.isArray(result?.skills) || !Array.isArray(result.sourceErrors ?? result.source_errors)) {
+    throw new Error(tr("skills.marketInvalidResponse"));
   }
-  if (raw && typeof raw === "object") {
-    const obj = raw as Record<string, unknown>;
-    const rawSkills = Array.isArray(obj.skills) ? obj.skills : [];
-    const rawErrors = readStringList(obj, ["sourceErrors", "source_errors"]);
-    return {
-      skills: rawSkills.map(normalizeMarketRow).filter((item): item is SkillMarketRecord => item !== null),
-      sourceErrors: rawErrors,
-    };
-  }
-  return { skills: [], sourceErrors: [] };
+  return {
+    skills: result.skills.map(normalizeMarketRow).filter((item): item is SkillMarketRecord => item !== null),
+    sourceErrors: readStringList(result, ["sourceErrors", "source_errors"]),
+  };
 }
 
-export async function loadSkillMarketCatalog(query?: string): Promise<void> {
+export async function loadSkillMarketCatalog(query?: string, sourcesChanged = false): Promise<void> {
   const ticket = ++marketLoadTicket;
+  const target = deviceContext();
+  const connection = backendConnection();
+  const isCurrent = () => ticket === marketLoadTicket && target === deviceContext() && connection === backendConnection();
+  const route = { target, requireFleet: Boolean(target), isCurrent };
   const trimmed = (query ?? marketSearchQuery()).trim();
+  if (marketDevice !== target || sourcesChanged) marketSkills.set([]);
+  if (marketDevice !== target) recentlyInstalledPackages.set([]);
+  marketDevice = target;
   marketLoading.set(true);
   marketError.set(null);
   marketSourceErrors.set([]);
 
   try {
-    const raw = trimmed
-      ? await invokeCommand<unknown>("search_skill_market", {
-          query: trimmed,
-          limit: 30,
-          includeDiagnostics: false,
-        })
-      : await invokeCommand<unknown>("list_skill_market", {
-          query: null,
-          limit: 30,
-          includeDiagnostics: false,
-        });
-    if (ticket !== marketLoadTicket) return;
+    const raw = await invokeCommand<unknown>(trimmed ? "search_skill_market" : "list_skill_market", {
+      query: trimmed || null,
+      limit: 30,
+      includeDiagnostics: true,
+    }, route);
+    if (!isCurrent()) return;
     const normalized = normalizeMarketResponse(raw);
     marketSkills.set(normalized.skills);
     marketSourceErrors.set(normalized.sourceErrors);
-    marketLoadedKey.set(`${trimmed}:local`);
   } catch (error) {
-    if (ticket !== marketLoadTicket) return;
+    if (!isCurrent()) return;
     marketSkills.set([]);
     marketError.set(error instanceof Error ? error.message : String(error));
   } finally {

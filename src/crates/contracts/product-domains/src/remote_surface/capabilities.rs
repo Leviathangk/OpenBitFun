@@ -141,6 +141,8 @@ pub enum PeerHostCapability {
     SnapshotStorageV1,
     /// Device-wide archive enumeration and project filtering.
     DeviceArchiveV1,
+    /// The selected runtime can edit skill marketplaces without returning stored tokens.
+    SkillMarketSettingsV1,
 }
 
 impl PeerHostCapability {
@@ -209,6 +211,7 @@ impl PeerHostCapability {
         Self::MiniappMarketSummariesV1,
         Self::SnapshotStorageV1,
         Self::DeviceArchiveV1,
+        Self::SkillMarketSettingsV1,
     ];
 
     /// The wire key of this capability.
@@ -277,6 +280,7 @@ impl PeerHostCapability {
             Self::MiniappMarketSummariesV1 => "miniapp_market_summaries_v1",
             Self::SnapshotStorageV1 => "snapshot_storage_v1",
             Self::DeviceArchiveV1 => "device_archive_v1",
+            Self::SkillMarketSettingsV1 => "skill_market_settings_v1",
         }
     }
 
@@ -351,6 +355,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::MiniappMarketSummariesV1,
     PeerHostCapability::SnapshotStorageV1,
     PeerHostCapability::DeviceArchiveV1,
+    PeerHostCapability::SkillMarketSettingsV1,
 ];
 
 /// The CLI peer host has no MiniApp runtime,
@@ -409,6 +414,7 @@ const CLI_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::FileTextEncodingV1,
     PeerHostCapability::FileChunkReadV1,
     PeerHostCapability::DeviceArchiveV1,
+    PeerHostCapability::SkillMarketSettingsV1,
 ];
 
 /// The capabilities a peer host of the given kind publishes.

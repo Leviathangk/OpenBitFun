@@ -101,6 +101,7 @@ const CLOUD_AGENT_ANSWER_COMMANDS: &[&str] = &[
 /// itself) and would allow the cloud agent to un-fence or escalate itself.
 const CLOUD_AGENT_FORBIDDEN_COMMANDS: &[&str] = &[
     "set_superagent_settings",
+    "set_skill_market_sources",
     "set_config",
     "import_config",
     "reset_config",
@@ -831,6 +832,7 @@ mod tests {
         for command in [
             "fleet_call",
             "set_superagent_settings",
+            "set_skill_market_sources",
             "set_config",
             "import_config",
             "reset_config",

@@ -1,6 +1,7 @@
 //! Configured skill sources, discovery and installation on the workspace owner.
 use super::{SkillData, SkillLocation, SkillRegistry};
 use crate::infrastructure::get_path_manager_arc;
+use crate::service::config::settings_mutations::skill_market::deployment_root;
 use crate::service::config::types::{SkillMarketConfig, SkillMarketSource};
 use crate::service::config::ConfigService;
 use crate::service::runtime::RuntimeManager;
@@ -375,17 +376,7 @@ fn source_base_url(source: &SkillMarketSource) -> Result<String, String> {
     } else {
         source.url.clone()
     };
-    let url = reqwest::Url::parse(configured.trim()).map_err(|_| "Invalid marketplace URL")?;
-    if !matches!(url.scheme(), "http" | "https")
-        || url.host_str().is_none()
-        || !url.username().is_empty()
-        || url.password().is_some()
-        || url.query().is_some()
-        || url.fragment().is_some()
-    {
-        return Err("Marketplace URL must be an HTTP(S) deployment root without credentials, query or fragment".into());
-    }
-    Ok(url.as_str().trim_end_matches('/').into())
+    deployment_root(&configured)
 }
 
 fn resolve_market_installation(

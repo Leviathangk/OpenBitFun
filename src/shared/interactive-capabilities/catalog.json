@@ -4683,6 +4683,23 @@
           ]
         },
         {
+          "id": "market-sources",
+          "titleZh": "配置技能市场源",
+          "titleEn": "Configure Skill marketplace sources",
+          "descriptionZh": "在「资源库 → 技能 → 市场 → 市场源」添加、编辑、停用或删除 skills.sh 兼容源和 SkillHub 源。每个源可单独设置地址和令牌。",
+          "descriptionEn": "In Library → Skills → Market → Marketplace sources, add, edit, disable or remove skills.sh-compatible and SkillHub sources. Each source has its own URL and optional token.",
+          "control": {
+            "kind": "open",
+            "reasonCode": "secretEntry",
+            "reasonZh": "请在市场源编辑器中为目标设备输入令牌，避免在对话中发送凭据。",
+            "reasonEn": "Enter tokens in the marketplace editor for the target device to keep credentials out of chat."
+          },
+          "evidence": [
+            "command:get_skill_market_settings",
+            "command:set_skill_market_sources"
+          ]
+        },
+        {
           "id": "market-install",
           "titleZh": "将市场中的 Skill 一键安装到个人全局或当前项目",
           "titleEn": "Install a Marketplace Skill to your user profile or active project",

@@ -934,7 +934,7 @@ certificate is still required to prove cloud signing and timestamp/trust validat
 
 ## Marketplace sources
 
-Open the **Skills** scene, choose **Skill Marketplace**, then **Marketplace sources**.
+Open **Library → Skills → Market → Marketplace sources** on the selected device.
 The default source is the enabled official `https://skills.sh` marketplace. You can
 edit, disable or remove it, add sources, and save an empty list to stop searching.
 Each source has its own name, API format (**skills.sh** or **SkillHub**), deployment
@@ -954,12 +954,17 @@ existing destination is preserved and reported as a conflict. skills.sh-compatib
 sources use the existing repository-based `npx skills` installer: a custom search
 API does not supply a custom ZIP download protocol.
 
-Tokens are stored in the serving host's application configuration; browser login
-sessions are not shared with OpenBitFun. The market is currently available in the
-local Desktop scene. Peer mode and older hosts show unsupported states. SSH/Docker
-project installation remains unsupported; choose user scope to install on the
-serving host. Mobile/bot controls, CLI peers and Detached Dispatch do not gain a
-marketplace configuration or installation entry point.
+The serving host stores tokens in its application configuration. The editor
+shows whether a token is saved. Leave the field blank to keep it, or choose
+**Clear token** to remove it. Changing the URL or API format requires clearing
+or replacing a saved token. Account sync shares source definitions across
+devices. Enter each private source's token separately on each device.
+
+The shared UI can edit sources on Desktop and CLI hosts that advertise
+`skill_market_settings_v1`. Older hosts can still serve their existing market
+and prompt for an update when you open the editor. For SSH and Docker workspaces,
+choose user scope to install on the serving host. Project installation on these
+workspaces is unsupported. Bots and Detached Dispatch have no source editor.
 
 ## Files sent through WeChat
 
