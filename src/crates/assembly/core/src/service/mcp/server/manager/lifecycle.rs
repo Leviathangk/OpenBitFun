@@ -392,6 +392,7 @@ impl MCPServerManager {
 
     async fn remove_persisted_runtime_unlocked(&self, server_id: &str) -> OpenBitFunResult<()> {
         if !self.runtime.contains(server_id).await {
+            Self::unregister_mcp_tools(server_id).await;
             return Ok(());
         }
 
@@ -492,6 +493,12 @@ impl MCPServerManager {
             }
         }
 
+        // Always remove registered MCP tools from the global tool registry even
+        // when the server is deleted without a prior stop_server call; otherwise
+        // zombie `mcp__<server_id>__*` entries remain in `<deferred_tools>` and
+        // pollute every subsequent session's prompt prefix.
+        Self::unregister_mcp_tools(server_id).await;
+
         self.config_service.delete_server_config(server_id).await?;
         self.clear_reconnect_state(server_id).await;
         self.runtime.remove_catalog(server_id).await;
@@ -566,6 +573,8 @@ impl MCPServerManager {
         }
         self.ephemeral_ready_servers.write().await.clear();
         self.ephemeral_start_tokens.write().await.clear();
+        self.ephemeral_workspace_scopes.write().await.clear();
+        self.ephemeral_session_scopes.write().await.clear();
 
         let server_ids = self.runtime.get_all_server_ids().await;
         for server_id in server_ids {

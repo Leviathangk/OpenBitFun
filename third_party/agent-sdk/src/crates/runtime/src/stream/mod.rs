@@ -867,12 +867,17 @@ impl StreamProcessor {
 
     /// Handle usage statistics
     fn handle_usage(&self, ctx: &mut StreamContext, response_usage: &UnifiedTokenUsage) {
-        ctx.usage = Some(response_usage.clone());
+        match ctx.usage.as_mut() {
+            Some(existing) => existing.merge_from(response_usage),
+            None => ctx.usage = Some(response_usage.clone()),
+        }
+        let current = ctx.usage.as_ref().unwrap_or(response_usage);
         debug!(
-            "Received token usage stats: input={}, output={}, total={}",
-            response_usage.prompt_token_count,
-            response_usage.candidates_token_count,
-            response_usage.total_token_count
+            "Received token usage stats: input={}, output={}, cached={:?}, total={}",
+            current.prompt_token_count,
+            current.candidates_token_count,
+            current.cached_content_token_count,
+            current.total_token_count
         );
     }
 

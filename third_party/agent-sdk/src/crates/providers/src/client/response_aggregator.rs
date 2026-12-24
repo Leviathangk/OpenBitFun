@@ -31,7 +31,7 @@ async fn aggregate_stream_response_inner(
     let mut full_text = String::new();
     let mut full_reasoning = String::new();
     let mut finish_reason = None;
-    let mut usage = None;
+    let mut usage: Option<crate::types::GeminiUsage> = None;
     let mut provider_metadata: Option<serde_json::Value> = None;
 
     let mut tool_calls: Vec<ToolCall> = Vec::new();
@@ -130,7 +130,21 @@ async fn aggregate_stream_response_inner(
                 }
 
                 if let Some(chunk_usage) = chunk_usage {
-                    usage = Some(unified_usage_to_gemini_usage(chunk_usage));
+                    match usage.as_mut() {
+                        Some(existing) => {
+                            let mut merged = crate::stream::UnifiedTokenUsage {
+                                prompt_token_count: existing.prompt_token_count,
+                                candidates_token_count: existing.candidates_token_count,
+                                total_token_count: existing.total_token_count,
+                                reasoning_token_count: existing.reasoning_token_count,
+                                cached_content_token_count: existing.cached_content_token_count,
+                                cache_creation_token_count: existing.cache_creation_token_count,
+                            };
+                            merged.merge_from(&chunk_usage);
+                            *existing = unified_usage_to_gemini_usage(merged);
+                        }
+                        None => usage = Some(unified_usage_to_gemini_usage(chunk_usage)),
+                    }
                 }
 
                 if let Some(chunk_provider_metadata) = chunk_provider_metadata {

@@ -214,6 +214,10 @@ impl ExecutionEngine {
                 content
             }
         };
+        let baseline_tracks_deferred_tools = inputs
+            .listing_baseline
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.tracks_deferred_tools());
         let baseline = inputs
             .listing_baseline
             .as_ref()
@@ -227,9 +231,10 @@ impl ExecutionEngine {
             user_context,
             skill_listing,
             agent_listing,
-            deferred_tool_listing: deferred_tool_listing_reminder(
+            deferred_tool_listing: deferred_tool_listing_reminder_for_baseline(
                 &current_sections,
                 baseline.as_ref(),
+                baseline_tracks_deferred_tools,
             ),
             ptc_tool_calling_guide: current_sections.ptc_tool_calling_guide.clone(),
         };

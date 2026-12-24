@@ -110,3 +110,39 @@ pub struct UnifiedTokenUsage {
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub cache_creation_token_count: Option<u32>,
 }
+
+impl UnifiedTokenUsage {
+    /// Merge usage reported by a subsequent stream chunk without letting an
+    /// incomplete or zeroed trailing chunk wipe previously observed prompt or
+    /// cache counters.
+    pub fn merge_from(&mut self, next: &Self) {
+        if next.prompt_token_count > 0 {
+            self.prompt_token_count = next.prompt_token_count;
+        }
+        if next.candidates_token_count > 0 {
+            self.candidates_token_count = next.candidates_token_count;
+        }
+        if next.total_token_count > 0 {
+            self.total_token_count = next.total_token_count;
+        } else {
+            self.total_token_count = self
+                .prompt_token_count
+                .saturating_add(self.candidates_token_count);
+        }
+        if let Some(reasoning) = next.reasoning_token_count {
+            if reasoning > 0 || self.reasoning_token_count.is_none() {
+                self.reasoning_token_count = Some(reasoning);
+            }
+        }
+        if let Some(cached) = next.cached_content_token_count {
+            if cached > 0 || self.cached_content_token_count.is_none() {
+                self.cached_content_token_count = Some(cached);
+            }
+        }
+        if let Some(creation) = next.cache_creation_token_count {
+            if creation > 0 || self.cache_creation_token_count.is_none() {
+                self.cache_creation_token_count = Some(creation);
+            }
+        }
+    }
+}

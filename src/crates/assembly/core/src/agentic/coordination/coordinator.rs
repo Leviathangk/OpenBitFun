@@ -4684,7 +4684,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 .session_manager
                 .skill_agent_listing_baseline_snapshot(session_id)
                 .await
-                .is_some_and(|baseline| baseline.lists_deferred_tools());
+                .is_some_and(|baseline| baseline.tracks_deferred_tools());
             plan_skill_agent_listing_update(
                 &mut prepended_messages,
                 session_id,
@@ -11852,10 +11852,24 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 native_hooks::dispatch_subagent_start(subagent_hook_facts, &session_id, &agent_type)
                     .await
             {
-                initial_messages.push(Message::internal_reminder(
+                let hook_message = Message::internal_reminder(
                     InternalReminderKind::HookContext,
                     format!("<hook_context>\n{section}\n</hook_context>"),
-                ));
+                );
+                // Persist SubagentStart hook context in the session store so
+                // follow-up turns (`AgentSendInput`) and reloads keep the exact
+                // Turn 0 KV-cache prefix.
+                if let Err(error) = self
+                    .session_manager
+                    .add_message(&session_id, hook_message.clone())
+                    .await
+                {
+                    warn!(
+                        "Failed to persist SubagentStart hook context: session_id={}, error={}",
+                        session_id, error
+                    );
+                }
+                initial_messages.push(hook_message);
             }
         }
         context.remove(crate::agentic::execution::model_pool::POOL_CONTEXT_KEY);
@@ -11874,6 +11888,35 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             &mut context,
             session.config.tool_presentation_mode.unwrap_or_default(),
         );
+        if generation.is_none()
+            && turn_index == 0
+            && self
+                .session_manager
+                .skill_agent_listing_baseline_snapshot(&session_id)
+                .await
+                .is_none()
+        {
+            let subagent_terminal_port = self.terminal_port();
+            let subagent_remote_exec_port = self.remote_exec_port();
+            let subagent_tool_context =
+                crate::agentic::tools::tool_context_runtime::build_tool_description_context(
+                    &agent_type,
+                    subagent_workspace.as_ref(),
+                    subagent_services.as_ref(),
+                    Some(&session_id),
+                    subagent_terminal_port.as_ref(),
+                    subagent_remote_exec_port.as_ref(),
+                    None,
+                    &context,
+                    &runtime_tool_restrictions,
+                );
+            let snapshot_resolution =
+                resolve_skill_agent_snapshot_for_turn(&agent_type, true, &subagent_tool_context)
+                    .await;
+            self.session_manager
+                .remember_turn_skill_agent_snapshot(&session_id, 0, snapshot_resolution.snapshot)
+                .await;
+        }
         let execution_context = ExecutionContext {
             session_id: session_id.clone(),
             dialog_turn_id: dialog_turn_id.clone(),

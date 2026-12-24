@@ -39,6 +39,7 @@ const PROMPT_SUGGESTION_CONFIG_PATH: &str = "app.ai_experience.enable_prompt_sug
 pub(super) struct PromptSuggestionRequest {
     pub session_id: String,
     pub turn_id: String,
+    pub model_config_id: String,
     pub messages: Vec<Message>,
     pub ai_client: Arc<AIClient>,
     pub tool_definitions: Option<Vec<ToolDefinition>>,
@@ -48,6 +49,7 @@ pub(super) struct PromptSuggestionRequest {
     pub workspace_services: Option<WorkspaceServices>,
     pub attach_images: bool,
     pub omit_replayed_uploads: bool,
+    pub view_image_unavailable: bool,
 }
 
 fn suggestion_request_context(context: &ModelRequestContext) -> ModelRequestContext {
@@ -90,7 +92,10 @@ pub(super) async fn build_prompt_suggestion_messages(
         &request.turn_id,
         ImageHistory::for_turn(&request.messages, request.omit_replayed_uploads),
         request.attach_images,
-        true, // A suggestion cannot run a tool to reopen a missing snapshot.
+        // Match the completed main round's `view_image_unavailable` rendering so
+        // historical image omission notes remain byte-identical and reuse the
+        // main turn's KV cache instead of splitting into a separate cache branch.
+        request.view_image_unavailable,
         &reminders,
     )
     .await?;
@@ -210,6 +215,31 @@ async fn request_prompt_suggestion_response(
             usage.cached_content_token_count.unwrap_or(0),
             usage.candidates_token_count
         );
+        if let Some(service) = crate::service::token_usage::get_global_token_usage_service() {
+            let model_config_id = if request.model_config_id.trim().is_empty() {
+                request.ai_client.config.model.clone()
+            } else {
+                request.model_config_id.clone()
+            };
+            let details =
+                crate::agentic::execution::round_executor::token_details_from_usage(usage);
+            if let Err(err) = service
+                .record_usage(
+                    model_config_id,
+                    request.ai_client.config.model.clone(),
+                    request.session_id.clone(),
+                    request.turn_id.clone(),
+                    usage.prompt_token_count,
+                    usage.candidates_token_count,
+                    usage.cached_content_token_count,
+                    details,
+                    false,
+                )
+                .await
+            {
+                debug!("Failed to record prompt suggestion token usage: {}", err);
+            }
+        }
     }
     if response.tool_calls.is_some() || response.finish_reason.as_deref() == Some("content_filter")
     {
@@ -613,6 +643,7 @@ mod tests {
         PromptSuggestionRequest {
             session_id: "session-1".into(),
             turn_id: "turn-1".into(),
+            model_config_id: "test-model".into(),
             messages: vec![
                 Message::system("Follow the user's instructions".into()),
                 Message::user("Fix the build".into()),
@@ -634,6 +665,7 @@ mod tests {
             workspace_services: None,
             attach_images: false,
             omit_replayed_uploads: false,
+            view_image_unavailable: false,
         }
     }
 
@@ -805,6 +837,7 @@ mod tests {
         let request = PromptSuggestionRequest {
             session_id: "session-1".to_string(),
             turn_id: "turn-1".to_string(),
+            model_config_id: "test-model".to_string(),
             messages,
             ai_client,
             tool_definitions: None,
@@ -814,6 +847,7 @@ mod tests {
             workspace_services: None,
             attach_images: false,
             omit_replayed_uploads: false,
+            view_image_unavailable: false,
         };
         let suggestion_messages = build_prompt_suggestion_messages(&request)
             .await
@@ -829,6 +863,87 @@ mod tests {
         assert_eq!(
             instruction.content.as_deref(),
             Some(prompt_suggestion_instruction())
+        );
+    }
+
+    #[tokio::test]
+    async fn suggestion_prefix_matches_main_round_after_historical_view_image() {
+        let ai_client = test_client();
+
+        let mut tool_msg = Message::tool_result(crate::agentic::core::ToolResult {
+            tool_id: "call_img".into(),
+            tool_name: "view_image".into(),
+            effective_tool_name: None,
+            result: serde_json::json!({ "ok": true }),
+            result_for_assistant: None,
+            is_error: false,
+            duration_ms: None,
+            image_attachments: None,
+        })
+        .with_turn_id("turn-0".into());
+        tool_msg.metadata.had_tool_images = true;
+        tool_msg.metadata.tool_image_references = vec!["screenshot.png".into()];
+
+        let messages = vec![
+            Message::system("Follow the user's instructions".into()),
+            Message::user("Inspect screenshot.png".into()).with_turn_id("turn-0".into()),
+            Message::assistant_with_tools(
+                String::new(),
+                vec![crate::agentic::core::ToolCall {
+                    tool_id: "call_img".into(),
+                    tool_name: "view_image".into(),
+                    arguments: serde_json::json!({ "path": "screenshot.png" }),
+                    raw_arguments: Some(r#"{"path":"screenshot.png"}"#.into()),
+                    is_error: false,
+                    parse_error: None,
+                    recovered_from_truncation: false,
+                    repair_kind: Default::default(),
+                }],
+            )
+            .with_turn_id("turn-0".into()),
+            tool_msg,
+            Message::assistant("It shows a chart.".into()).with_turn_id("turn-0".into()),
+            Message::user("Summarize".into()).with_turn_id("turn-1".into()),
+            Message::assistant("Done.".into()).with_turn_id("turn-1".into()),
+        ];
+
+        let (round_messages, _) = ExecutionEngine::build_ai_message_prefix_for_send(
+            &messages,
+            &ai_client.config.format,
+            crate::agentic::tools::ToolUseContext::for_tool_listing(None, None),
+            "turn-1",
+            super::super::execution_engine::ImageHistory::for_turn(&messages, false),
+            true,
+            false,
+            &[],
+        )
+        .await
+        .expect("round messages");
+
+        let request = PromptSuggestionRequest {
+            session_id: "session-1".to_string(),
+            turn_id: "turn-1".to_string(),
+            model_config_id: "test-model".to_string(),
+            messages,
+            ai_client,
+            tool_definitions: None,
+            model_request_context: ModelRequestContext::default(),
+            prepended_reminders: Vec::new(),
+            workspace: None,
+            workspace_services: None,
+            attach_images: true,
+            omit_replayed_uploads: false,
+            view_image_unavailable: false,
+        };
+        let suggestion_messages = build_prompt_suggestion_messages(&request)
+            .await
+            .expect("suggestion messages");
+
+        assert_eq!(suggestion_messages.len(), round_messages.len() + 1);
+        assert_eq!(
+            serde_json::to_value(&suggestion_messages[..round_messages.len()]).unwrap(),
+            serde_json::to_value(&round_messages).unwrap(),
+            "prompt suggestion must emit byte-identical historical view_image notes to main round"
         );
     }
 }
