@@ -62,6 +62,8 @@ export const MOTION_DURATION = {
   sessionFadeInMobile: 210,
   /** Grace window before surfacing a loading placeholder on slow/remote session loads (ms). */
   sessionLoadingGrace: 280,
+  /** How long the previous transcript stays while the next one loads, so a quick load shows no blank frame (ms). */
+  sessionHold: 90,
 } as const;
 
 /**
@@ -142,6 +144,15 @@ export function animateLayout(onEnd?: () => void): void {
     update: { type: "spring", ...MOTION_SPRING.reveal },
     delete: fade,
   }, onEnd);
+}
+
+/** Fades what the next commit removes; everything else takes its new place at once. */
+export function fadeRemoved(): void {
+  if (isHeadlessMotionSync() || motionReduced()) return;
+  LayoutAnimation.configureNext({
+    duration: MOTION_DURATION.popover,
+    delete: { type: "linear", property: "opacity", duration: MOTION_DURATION.popover },
+  });
 }
 
 export type EnterMotionKind = Extract<

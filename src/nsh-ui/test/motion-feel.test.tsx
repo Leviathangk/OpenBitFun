@@ -1,3 +1,4 @@
+import { signal } from "nsh";
 import { expect, open, test } from "nsh/test";
 import {
   MOTION_SPRING,
@@ -7,6 +8,7 @@ import {
 import { rubberBand } from "../../../design-system/packages/nsh-ui/src/motion";
 import { ARTWORK_PEAK, artworkPlace } from "../src/ui/artworkFlight";
 import { flightTo } from "../src/ui/ImageLightbox";
+import { notePaneToggle, trackEdge } from "../src/ui/paneTravel";
 import { createBackend } from "./support";
 
 const PHONE = { width: 390, height: 844, platform: "ios" as const, clock: {} };
@@ -132,4 +134,20 @@ test("Reduce Motion drops the stagger and still opens and closes a sheet", async
   await app.touch(drag([100, 180, 260], 200));
   await app.clock!.runFor(200);
   expect(app.shows("text:open=false present=false")).toBe(true);
+});
+
+test("a pane edge that moves because of a toggle is carried, one that is dragged is not", async () => {
+  const edge = signal<number | null>(null);
+  const moves: number[] = [];
+  trackEdge(edge, px => moves.push(px));
+  // The first layout is not a move.
+  notePaneToggle();
+  edge.set(400);
+  expect(moves).toEqual([]);
+  notePaneToggle();
+  edge.set(310);
+  expect(moves).toEqual([90]);
+  await new Promise(resolve => setTimeout(resolve, 160));
+  edge.set(300);
+  expect(moves).toEqual([90]);
 });

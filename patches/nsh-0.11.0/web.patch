@@ -1,8 +1,51 @@
 diff --git a/nsh.js b/nsh.js
-index e6533aa..963eb47 100644
+index e6533aa..bfb9a61 100644
 --- a/nsh.js
 +++ b/nsh.js
-@@ -4450,7 +4450,9 @@ class Player {
+@@ -1764,6 +1764,25 @@ function parseCssColor(value) {
+   return [p[0] / 255, p[1] / 255, p[2] / 255, p.length > 3 ? p[3] : 1];
+ }
+ 
++/** A drawing up to this size, in square points, is shown as a picture once it rests (`settleCanvas`). */
++const SMALL_CANVAS_AREA = 32 * 32;
++const CANVAS_SETTLE_MS = 200;
++
++/**
++ * An animated transform names every axis. A turn of nothing in depth still
++ * makes the browser keep a layer for the view, for as long as it is shown.
++ */
++function flatTransform(value) {
++  return value.replace(/\s*rotate[XY]\(0deg\)/g, "").trim();
++}
++
++/** As `flatTransform`, unless the frames turn the view in depth at some point. */
++function flatKeyframes(keyframes) {
++  if (!Array.isArray(keyframes)) return keyframes;
++  if (keyframes.some((k) => k.transform && /rotate[XY]\(/.test(flatTransform(k.transform)))) return keyframes;
++  return keyframes.map((k) => (k.transform ? { ...k, transform: flatTransform(k.transform) } : k));
++}
++
+ class Player {
+   /** The player that last took input (keys go to it while nothing has the focus). */
+   static active = null;
+@@ -4369,7 +4388,7 @@ class Player {
+     // A screen or modal motion moving the view's transform inline
+     // (`setTransientTransform`) is not overridden.
+     if (!ms || !keyframes || !el.animate || el._transientTransform) return;
+-    const a = el.animate(keyframes, { duration: ms, fill: "none" });
++    const a = el.animate(flatKeyframes(keyframes), { duration: ms, fill: "none" });
+     // Aligned with the frame the samples start at, not the next one. When a
+     // task held the frame, `start` can be later than the timeline's time;
+     // starting there keeps the animation in step with the graph (the inline
+@@ -4432,6 +4451,7 @@ class Player {
+       }
+       return;
+     }
++    if (prop === "transform") value = flatTransform(value);
+     const shown = prop === "border-color" || prop === "color" ? el._animation[prop] : el.style.getPropertyValue(prop);
+     if (shown === value) return;
+     el._animation[prop] = value;
+@@ -4450,7 +4470,9 @@ class Player {
  
    op_t([, id, cx, cy, , , runs, styles, selectable, selection, color, backgrounds, links, copies, label]) {
      const el = this.view(id);
@@ -13,7 +56,55 @@ index e6533aa..963eb47 100644
      // What its attachments copy as (`copyText`): `[offset, text, run,
      // before]`, by where the copy puts them among the runs.
      el._copyTexts = copies?.length ? copies : null;
-@@ -8592,6 +8594,12 @@ class Player {
+@@ -8338,6 +8360,8 @@ class Player {
+       canvas.width = pw;
+       canvas.height = ph;
+     }
++    // A picture still being made of the last drawing is out of date.
++    el._settling = null;
+     const cx = canvas.getContext("2d");
+     cx.setTransform(ratio, 0, 0, ratio, 0, 0);
+     cx.clearRect(0, 0, w, h);
+@@ -8349,6 +8373,38 @@ class Player {
+       if (img && !this.paintable(img)) canvas._tainted = true;
+       return img;
+     });
++    this.settleCanvas(el, w * h <= SMALL_CANVAS_AREA);
++  }
++
++  /**
++   * Shows a small drawing that stopped changing as a picture. The browser
++   * gives every canvas a layer, and with it all that is drawn over it: the
++   * two icons of a copy button cost a transcript hundreds of megabytes. A
++   * drawing that changes is a canvas again, in the same frame.
++   */
++  settleCanvas(el, small) {
++    const canvas = el._canvas;
++    clearTimeout(el._settle);
++    if (el._still) {
++      el._still.replaceWith(canvas);
++      el._still = null;
++    }
++    if (!small || el._slots?.length || canvas._tainted) return;
++    el._settle = setTimeout(async () => {
++      const still = document.createElement("img");
++      still.className = "nsh-fill";
++      still.alt = "";
++      const drawn = (el._settling = still);
++      try {
++        still.src = canvas.toDataURL();
++        await still.decode();
++      } catch {
++        return; // It stays a canvas.
++      }
++      if (el._settling !== drawn || el._slots?.length || canvas.parentNode !== el) return;
++      canvas.replaceWith(still);
++      el._still = still;
++    }, CANVAS_SETTLE_MS);
+   }
+ 
+   /**
+@@ -8592,6 +8648,12 @@ class Player {
      let restoreSelection = null;
      if (!field || field.tagName !== tag) {
        const old = field;

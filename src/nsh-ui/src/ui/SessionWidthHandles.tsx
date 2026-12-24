@@ -1,4 +1,4 @@
-import { cleanup, computed, context, effect, keymap, lifecycle, signal, View, type ViewRef } from "nsh";
+import { cleanup, computed, context, effect, keymap, lifecycle, signal, View, type AnimatedNode, type ViewRef } from "nsh";
 import { currentWindow, isAvailable as desktopWindowsAvailable } from "nsh/desktop";
 import { CONTENT_WIDTH_STEP, contentWidth, MIN_CONTENT_WIDTH, resetContentWidth, setContentWidth } from "../contentWidthStore";
 import { tr } from "../i18n";
@@ -7,6 +7,9 @@ import { motionReduced, MOTION_DURATION } from "./motion";
 
 // A split pane previews its own column. Only the committed preference is shared.
 export const SessionColumnWidth = context<() => number>(contentWidth);
+
+/** How far the conversation is from its place while its pane changes size (`createPaneTravel`). */
+export const PaneBodyOffset = context<AnimatedNode | number>(0);
 
 export function createSessionColumn(padX: () => number) {
   const pane = signal(0);
