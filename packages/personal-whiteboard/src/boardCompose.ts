@@ -161,7 +161,12 @@ export function convertMermaidElements(source: string, elements: ElementSkeleton
 }
 
 /** Convert Mermaid source into board drawings, placed at `at`. Unsupported pieces are dropped. */
-export async function mermaidElements(source: string, at: { x: number; y: number }): Promise<ExcalidrawElement[]> {
+export async function mermaidElements(
+  source: string,
+  at: { x: number; y: number },
+  ensureMermaid?: () => Promise<void>,
+): Promise<ExcalidrawElement[]> {
+  if (ensureMermaid) await ensureMermaid();
   const { parseMermaidToExcalidraw } = await import('@excalidraw/mermaid-to-excalidraw');
   const { elements } = await parseMermaidToExcalidraw(source, { themeVariables: { fontSize: '16px' } });
   const converted = convertMermaidElements(source, elements)

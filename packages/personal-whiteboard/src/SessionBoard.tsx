@@ -23,7 +23,8 @@ import { applySceneProposal, type SceneProposal } from "./sessionProposal";
 import { selectionImageScale } from "./boardImageScale";
 import { fitTextWidths } from "./textWidths";
 import { sessionLibrary } from "./sessionLibrary";
-import { enableFileExport, finishFileExport, readDataUrl } from "./sessionFileAccess";
+import { enableFileExport, finishFileExport, readDataUrl, resetFileExport } from "./sessionFileAccess";
+import { newId } from "./id";
 
 type Scene = {
   type: "excalidraw";
@@ -43,8 +44,70 @@ const root = createRoot(document.getElementById("root")!);
 let editor: ExcalidrawImperativeAPI | undefined;
 let lastVersion: number | undefined, lastFiles: BinaryFiles | undefined, lastBackground: string | undefined;
 let initialized = false;
+let sessionEpoch = 0;
+let currentRequestId: number | undefined;
 const applied = new Set<string>();
 let applying = false;
+let mermaidLoadPromise: Promise<void> | undefined;
+const pendingMermaid = new Map<string, { resolve: () => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+
+function hasMermaid(): boolean {
+  return Boolean((globalThis as { mermaid?: unknown }).mermaid);
+}
+
+function ensureMermaid(): Promise<void> {
+  if (hasMermaid()) return Promise.resolve();
+  if (mermaidLoadPromise) return mermaidLoadPromise;
+  const id = newId();
+  const load = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingMermaid.delete(id);
+      reject(new Error("Timed out loading Mermaid runtime"));
+    }, 30_000);
+    pendingMermaid.set(id, {
+      resolve: () => {
+        clearTimeout(timer);
+        pendingMermaid.delete(id);
+        resolve();
+      },
+      reject: (err) => {
+        clearTimeout(timer);
+        pendingMermaid.delete(id);
+        reject(err);
+      },
+      timer,
+    });
+    post("needMermaid", { id });
+  });
+  mermaidLoadPromise = load;
+  void load.catch(() => {
+    if (mermaidLoadPromise === load) mermaidLoadPromise = undefined;
+  });
+  return load;
+}
+
+function finishMermaid(reply: { id?: string; url?: string; error?: string }) {
+  if (!reply.id) return;
+  const waiter = pendingMermaid.get(reply.id);
+  if (!waiter) return;
+  if (reply.error) {
+    waiter.reject(new Error(reply.error));
+    return;
+  }
+  if (reply.url) {
+    const script = document.createElement("script");
+    script.src = reply.url;
+    script.onload = () => {
+      if (hasMermaid()) waiter.resolve();
+      else waiter.reject(new Error("Mermaid runtime failed to initialize"));
+    };
+    script.onerror = () => waiter.reject(new Error("Failed to load Mermaid script"));
+    document.head.append(script);
+    return;
+  }
+  if (hasMermaid()) waiter.resolve();
+  else waiter.reject(new Error("Mermaid runtime is not available"));
+}
 function snapshot(elements: readonly ExcalidrawElement[], files: BinaryFiles, background?: string): Scene {
   const present = elements.filter((el) => !el.isDeleted);
   const used = new Set<string>(
@@ -68,7 +131,7 @@ function Library({ api }: { api: ExcalidrawImperativeAPI }) {
   }), [api, t]);
   return null;
 }
-function SessionEditor({ scene, lang, libraryIO }: { scene: Scene | null; lang: string; libraryIO: boolean }) {
+function SessionEditor({ epoch, requestId, scene, lang, libraryIO }: { epoch: number; requestId?: number; scene: Scene | null; lang: string; libraryIO: boolean }) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [initialData] = useState(() => scene
     ? fitTextWidths(scene.elements ?? []).then(elements => ({ ...scene, elements, scrollToContent: true }))
@@ -83,23 +146,25 @@ function SessionEditor({ scene, lang, libraryIO }: { scene: Scene | null; lang: 
       handleKeyboardGlobally={false}
       detectScroll={false}
       UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}
-      excalidrawAPI={(api) => {
-        editor = api;
-        setApi(api);
+      excalidrawAPI={(nextApi) => {
+        if (epoch !== sessionEpoch) return;
+        editor = nextApi;
+        setApi(nextApi);
       }}
       onLinkOpen={(el, event) => {
         event.preventDefault();
         if (el.link) post("openLink", { url: el.link });
       }}
       onChange={(elements, state, files) => {
-        if (state.isLoading) return;
+        if (epoch !== sessionEpoch || state.isLoading) return;
         const version = getSceneVersion(elements);
-        if (lastVersion === undefined) post("mounted");
+        if (lastVersion === undefined) post("mounted", { epoch, requestId });
         if (
           lastVersion !== undefined &&
           (version !== lastVersion || state.viewBackgroundColor !== lastBackground || files !== lastFiles)
         ) {
           post("change", {
+            epoch,
             scene: JSON.stringify(snapshot(elements, files, state.viewBackgroundColor), null, 2),
           });
         }
@@ -209,9 +274,11 @@ window.addEventListener("keydown", (event) => {
   event.preventDefault();
   addNote();
 });
-async function insert(source: string) {
-  if (!editor) return;
-  const parsed = await fitTextWidths(await mermaidElements(source, { x: 0, y: 0 }));
+async function insert(source: string): Promise<boolean> {
+  if (!editor) return false;
+  const activeEpoch = sessionEpoch;
+  const parsed = await fitTextWidths(await mermaidElements(source, { x: 0, y: 0 }, ensureMermaid));
+  if (activeEpoch !== sessionEpoch || !editor) return false;
   const existing = editor.getSceneElements();
   const x = existing.length
     ? existing.reduce((right, el) => Math.max(right, el.x + el.width), -Infinity) + 80
@@ -220,6 +287,7 @@ async function insert(source: string) {
   if (!objects.length) throw new Error("Unsupported Mermaid diagram");
   editor.updateScene({ elements: [...existing, ...objects], captureUpdate: CaptureUpdateAction.IMMEDIATELY });
   editor.scrollToContent(objects, { fitToContent: true });
+  return true;
 }
 let previewId: string | undefined;
 let rasterPreview = false;
@@ -264,8 +332,10 @@ async function runReview(review: SceneProposal, preview: boolean) {
   if (!editor || editor.getAppState().viewModeEnabled || applying) throw new Error("Unavailable");
   applying = true;
   try {
+    const activeEpoch = sessionEpoch;
     const source = review.proposal.boardCreates?.mermaid;
-    const diagram = source ? await mermaidElements(source, { x: 0, y: 0 }) : [];
+    const diagram = source ? await mermaidElements(source, { x: 0, y: 0 }, ensureMermaid) : [];
+    if (activeEpoch !== sessionEpoch || !editor) return;
     const previouslyApplied = applied.has(review.id);
     const current = editor.getSceneElements();
     const proposed = applySceneProposal(current, review, diagram, previouslyApplied);
@@ -318,6 +388,52 @@ async function runReview(review: SceneProposal, preview: boolean) {
     applying = false;
   }
 }
+function resetSessionState() {
+  sessionEpoch++;
+  currentRequestId = undefined;
+  editor = undefined;
+  lastVersion = undefined;
+  lastFiles = undefined;
+  lastBackground = undefined;
+  previewId = undefined;
+  applying = false;
+  applied.clear();
+  library.reset();
+  resetFileExport();
+}
+
+function mountSession(message: {
+  requestId?: number;
+  scene?: string | null;
+  lang?: string;
+  libraryIO?: boolean;
+  previewFormat?: string;
+  fileExport?: boolean;
+  dark?: boolean;
+  noteStyle?: NoteStyle;
+}) {
+  resetSessionState();
+  currentRequestId = message.requestId;
+  if (typeof message.dark === "boolean") {
+    document.documentElement.dataset.whiteboardChrome = message.dark ? "dark" : "light";
+  }
+  if (message.noteStyle) noteStyle = message.noteStyle;
+  rasterPreview = message.previewFormat === "png";
+  if (message.fileExport) enableFileExport(post);
+  const scene: Scene | null = message.scene ? JSON.parse(message.scene) : null;
+  for (const id of scene?.openbitfunAppliedProposals ?? []) applied.add(id);
+  root.render(
+    <SessionEditor
+      key={sessionEpoch}
+      epoch={sessionEpoch}
+      requestId={currentRequestId}
+      scene={scene}
+      lang={message.lang ?? "en-US"}
+      libraryIO={!!message.libraryIO}
+    />,
+  );
+}
+
 window.addEventListener("message", (event) => {
   if ((window.parent !== window && event.source !== window.parent) || typeof event.data !== "string") return;
   let message;
@@ -327,18 +443,20 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (message?.channel !== channel) return;
-  if (message.type === "appearance" || (message.type === "init" && !initialized)) {
+  if (message.type === "appearance" || ((message.type === "init" || message.type === "reset") && !initialized)) {
     document.documentElement.dataset.whiteboardChrome = message.dark ? "dark" : "light";
     if (message.noteStyle) noteStyle = message.noteStyle;
   }
   if (message.type === "init" && !initialized) {
     initialized = true;
-    rasterPreview = message.previewFormat === "png";
-    if (message.fileExport) enableFileExport(post);
-    const scene: Scene | null = message.scene ? JSON.parse(message.scene) : null;
-    for (const id of scene?.openbitfunAppliedProposals ?? []) applied.add(id);
-    root.render(<SessionEditor scene={scene} lang={message.lang} libraryIO={!!message.libraryIO} />);
+    mountSession(message);
+  } else if (message.type === "reset" && initialized) {
+    mountSession(message);
+  } else if (message.type === "park" && initialized) {
+    resetSessionState();
+    root.render(null);
   }
+  if (message.type === "mermaidReady") finishMermaid(message);
   if (message.type === "libraryResult") library.receive(message);
   if (message.type === "exportResult") finishFileExport(message);
   if (message.type === "closePreview") closePreview();
@@ -353,7 +471,7 @@ window.addEventListener("message", (event) => {
   if (message.type === "mermaid" && typeof message.source === "string") {
     closePreview();
     void insert(message.source).then(
-      () => post("inserted", { id: message.id }),
+      (ok) => { if (ok) post("inserted", { id: message.id }); },
       () => post("error", { id: message.id }),
     );
   }

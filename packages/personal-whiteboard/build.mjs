@@ -74,8 +74,10 @@ function styleInjectorModule(cssText) {
 // the SDK's canvas action.
 const sdkPaperPicks = /\[\w+\.white,"#f8f9fa","#f5faff","#fffce8","#fdf8f6"\]/;
 const sessionPaperPicks = ['#ffffff', '#ffdfad', '#bfe8ce', '#bcdcf8', '#29364a'];
+const KEEP_EXCALIDRAW_LOCALES = new Set(['en', 'zh-CN', 'zh-TW']);
 let paperPicksApplied = false;
 let wasmStubApplied = false;
+let stubbedLocaleCount = 0;
 
 const result = await build({
   absWorkingDir: root,
@@ -118,14 +120,43 @@ const result = await build({
 
       // Reuse the shared vendor `mermaid.min.js` loaded on `globalThis.mermaid`
       // instead of duplicating ~3.15 MiB of Mermaid/Cytoscape/KaTeX inside the whiteboard.
+      // Forward through a Proxy so Mermaid can be loaded lazily on first diagram use
+      // instead of being required at bundle evaluation time.
       plugin.onResolve({ filter: /^mermaid$/ }, () => ({
         path: 'mermaid',
         namespace: 'shared-mermaid',
       }));
       plugin.onLoad({ filter: /.*/, namespace: 'shared-mermaid' }, () => ({
-        contents: `export default globalThis.mermaid;\n`,
+        contents: `const mermaidProxy = new Proxy({}, {
+  get(_, prop) {
+    const target = globalThis.mermaid;
+    if (!target) throw new Error('Mermaid runtime is not loaded');
+    const value = target[prop];
+    return typeof value === 'function' ? value.bind(target) : value;
+  },
+  set(_, prop, value) {
+    if (!globalThis.mermaid) throw new Error('Mermaid runtime is not loaded');
+    globalThis.mermaid[prop] = value;
+    return true;
+  },
+  has(_, prop) {
+    return Boolean(globalThis.mermaid) && prop in globalThis.mermaid;
+  },
+});
+export default mermaidProxy;\n`,
         loader: 'js',
       }));
+
+      // OpenBitFun only ships en-US (Excalidraw's built-in `en`), zh-CN, and zh-TW.
+      // Stub the remaining ~52 Excalidraw locale chunks (~1.5 MiB) so cold start
+      // does not parse/compile unused translations.
+      plugin.onLoad({ filter: /excalidraw[\\/]dist[\\/]prod[\\/]locales[\\/][^\\/]+\.js$/ }, ({ path }) => {
+        const name = path.split(/[\\/]/).pop() ?? '';
+        const code = name.replace(/-[A-Z0-9]+\.js$/, '');
+        if (KEEP_EXCALIDRAW_LOCALES.has(code)) return null;
+        stubbedLocaleCount++;
+        return { contents: 'export default {};\n', loader: 'js' };
+      });
 
       plugin.onLoad({ filter: /[\\/]src[\\/]SessionBoard\.css$/ }, ({ path }) => ({
         contents: styleInjectorModule(readFileSync(path, 'utf8')),
@@ -165,6 +196,7 @@ const result = await build({
 
 if (!paperPicksApplied) throw new Error('Excalidraw canvas background presets were not found');
 if (!wasmStubApplied) throw new Error('Excalidraw WASM font-subsetter chunk was not found');
+if (stubbedLocaleCount === 0) throw new Error('Excalidraw unused locales were not stubbed');
 const js = result.outputFiles.find(f => f.path.endsWith('.js')).text;
 const css = result.outputFiles.find(f => f.path.endsWith('.css')).text;
 const dir = resolve(root, '../../src/nsh-ui/assets/vendor');

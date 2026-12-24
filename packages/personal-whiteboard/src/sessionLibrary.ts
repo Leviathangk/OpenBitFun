@@ -21,6 +21,10 @@ export function sessionLibrary(post: (type: string, payload: Record<string, unkn
       pending.delete(reply.id);
       finish?.(reply);
     },
+    reset() {
+      pending.clear();
+      revision = undefined;
+    },
     adapter: {
       async load({ source }: { source: "load" | "save" }) {
         revision = undefined;
