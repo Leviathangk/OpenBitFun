@@ -233,6 +233,17 @@ all 12 scenes:
      first appearance of a group and adds at most 80 ms. The system's reduced
      motion preference removes displacement, scale and stagger.
      `NEVER_ANIMATE` in `src/theme.ts` lists what stays still.
+   - When a split, the sidebar or the inspector opens or closes, the layout
+     settles in one commit and `src/ui/paneTravel.ts` carries the transcript
+     and the composer from their old place with a transform, so text never
+     wraps anew on each frame. Only a toggle does this (`notePaneToggle`);
+     dragging a divider and resizing the window follow the pointer directly.
+     A conversation that changes panes travels from the pane it was in.
+   - `src/transcriptScroll.ts` glides to rows added at the tail. It waits up
+     to 100 ms for `handleContentSize` to report their height, then falls back
+     to a jump. A session whose transcript still loads keeps the previous one
+     on screen, inert, for `MOTION_DURATION.sessionHold`, unless that one is
+     live: live rows read the pane's current turn.
    - Active macOS and iOS display links request at least 120 Hz where the
      screen and configured frame rate allow it. Windows uses the compositor
      clock and requests a dynamic refresh boost while the ticker runs on
@@ -632,7 +643,8 @@ generated `.d.ts` contracts. Check every item below in the same change:
      already shipped instead of carrying dead patches forward.
    - Rebase remaining minimal patches (`OPENBITFUN_NSH_DEV_SERVER` exit code
      `75`, Windows 125% DirectWrite hinting threshold and file-dialog working
-     directory, `web.patch` native input guard, and `harmonyos.patch`) into
+     directory, `web.patch` native input guard and layer savings, and
+     `harmonyos.patch`) into
      `patches/nsh-<version>/`, and delete the previous `patches/nsh-<old>/`
      directory. Prefer an adapter revision that supports the new NSH over the
      version port in `harmonyos.patch`, and drop that part once there is one.

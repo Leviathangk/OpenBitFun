@@ -299,6 +299,8 @@ switcher in the main flow.
   `createGroupEntrance`, and animated `Spinner`); `src/ui/artworkFlight.tsx` flies a
   picture between a list row and the page it opens. Fade and paint
   linearly; move and resize with `MOTION_SPRING` or `MOTION_EASE_OUT`; never add bounce.
+  A control that opens or closes a docked pane calls `notePaneToggle` from
+  `src/ui/paneTravel.ts`, so the conversation glides instead of jumping.
   Give a list that remounts inside a living scene the scene's own `createGroupEntrance()`.
 - `src/ui/overlays.tsx`: Layer-4 overlay system (`ModalDialog` centered inside a
   full-bleed `<Overlay>` wrapping `ModalHeader`, bounded scrollable `ModalBody`
