@@ -3274,8 +3274,8 @@ test('third-party capability profiles reject ambient feature unions and unreview
       name: 'tokio-tungstenite',
       kind: null,
       optional: true,
-      uses_default_features: true,
-      features: [],
+      uses_default_features: false,
+      features: ['connect', 'handshake'],
     }]),
     packageAt('openbitfun-services-core', 'src/crates/services/services-core/Cargo.toml', [{
       name: 'git2',
@@ -3382,8 +3382,8 @@ test('services integrations WebSocket TLS stays attached to reviewed realtime ow
       name: 'tokio-tungstenite',
       kind: null,
       optional: true,
-      uses_default_features: true,
-      features: [],
+      uses_default_features: false,
+      features: ['connect', 'handshake'],
     }]),
     features: {
       'remote-connect': [
@@ -5120,7 +5120,7 @@ test('workspace transfer admits IO without process or networking capabilities', 
 
 
 test('core loopback WebSocket fixture cannot broaden the runtime dependency', () => {
-  const runtime = { name: 'tokio-tungstenite', kind: null, optional: true, uses_default_features: true, features: [] };
+  const runtime = { name: 'tokio-tungstenite', kind: null, optional: true, uses_default_features: false, features: ['connect', 'handshake'] };
   const development = { ...runtime, kind: 'dev', optional: false };
   const pkg = packageAt('openbitfun-core', 'src/crates/assembly/core/Cargo.toml', [runtime, development]);
   assert.deepEqual(findThirdPartyCapabilityFeatureViolations([pkg]), []);

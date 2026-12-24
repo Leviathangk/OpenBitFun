@@ -1775,6 +1775,43 @@ impl ConversationCoordinator {
     pub(crate) async fn build_workspace_services(
         binding: &Option<WorkspaceBinding>,
     ) -> OpenBitFunResult<Option<crate::agentic::workspace::WorkspaceServices>> {
+        #[cfg(feature = "remote-workspace")]
+        {
+            let manager =
+                crate::service::remote_ssh::workspace_state::get_remote_workspace_manager();
+            Self::build_workspace_services_with_remote_manager(binding, manager.as_deref()).await
+        }
+
+        #[cfg(not(feature = "remote-workspace"))]
+        {
+            let Some(binding) = binding.as_ref() else {
+                return Ok(None);
+            };
+
+            if !binding.is_remote() {
+                return Ok(Some(crate::agentic::workspace::local_workspace_services(
+                    binding.root_path_string(),
+                )));
+            }
+
+            let connection_id = binding.connection_id().ok_or_else(|| {
+                OpenBitFunError::service(format!(
+                    "Remote workspace services are unavailable for {}: the workspace binding has no connection id; no local fallback was attempted",
+                    binding.root_path_string()
+                ))
+            })?;
+
+            Err(OpenBitFunError::NotImplemented(format!(
+                "Remote workspace services are unavailable for connection {connection_id}: remote workspaces are not compiled into this OpenBitFun host (feature `remote-workspace`); no local fallback was attempted"
+            )))
+        }
+    }
+
+    #[cfg(feature = "remote-workspace")]
+    pub(crate) async fn build_workspace_services_with_remote_manager(
+        binding: &Option<WorkspaceBinding>,
+        remote_manager: Option<&crate::service::remote_ssh::RemoteWorkspaceStateManager>,
+    ) -> OpenBitFunResult<Option<crate::agentic::workspace::WorkspaceServices>> {
         let Some(binding) = binding.as_ref() else {
             return Ok(None);
         };
@@ -1792,42 +1829,31 @@ impl ConversationCoordinator {
             ))
         })?;
 
-        #[cfg(not(feature = "remote-workspace"))]
-        {
-            Err(OpenBitFunError::NotImplemented(format!(
-                "Remote workspace services are unavailable for connection {connection_id}: remote workspaces are not compiled into this OpenBitFun host (feature `remote-workspace`); no local fallback was attempted"
-            )))
-        }
-
-        #[cfg(feature = "remote-workspace")]
-        {
-            let unavailable = |reason: &str| {
-                OpenBitFunError::service(format!(
-                    "Remote workspace services are unavailable for connection {connection_id}: {reason}; no local fallback was attempted"
-                ))
-            };
-            let manager =
-                crate::service::remote_ssh::workspace_state::get_remote_workspace_manager()
-                    .ok_or_else(|| unavailable("remote workspace state is not initialized"))?;
-            let ssh_manager = manager
-                .get_ssh_manager()
-                .await
-                .ok_or_else(|| unavailable("the SSH connection manager is not available"))?;
-            let file_service = manager
-                .get_file_service()
-                .await
-                .ok_or_else(|| unavailable("the remote file service is not available"))?;
-            log::info!(
-                "build_workspace_services: Built remote services for connection_id={}",
-                connection_id
-            );
-            Ok(Some(crate::agentic::workspace::remote_workspace_services(
-                connection_id.to_string(),
-                file_service,
-                ssh_manager,
-                binding.root_path_string(),
-            )))
-        }
+        let unavailable = |reason: &str| {
+            OpenBitFunError::service(format!(
+                "Remote workspace services are unavailable for connection {connection_id}: {reason}; no local fallback was attempted"
+            ))
+        };
+        let manager = remote_manager
+            .ok_or_else(|| unavailable("remote workspace state is not initialized"))?;
+        let ssh_manager = manager
+            .get_ssh_manager()
+            .await
+            .ok_or_else(|| unavailable("the SSH connection manager is not available"))?;
+        let file_service = manager
+            .get_file_service()
+            .await
+            .ok_or_else(|| unavailable("the remote file service is not available"))?;
+        log::info!(
+            "build_workspace_services: Built remote services for connection_id={}",
+            connection_id
+        );
+        Ok(Some(crate::agentic::workspace::remote_workspace_services(
+            connection_id.to_string(),
+            file_service,
+            ssh_manager,
+            binding.root_path_string(),
+        )))
     }
 
     fn normalize_agent_type(agent_type: &str) -> String {

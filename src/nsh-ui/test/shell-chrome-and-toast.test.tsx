@@ -13,14 +13,17 @@ test("a failed turn sends one system notification for both terminal events", asy
   backend.handlers["openbitfun.windowFocused"] = () => ({ ok: true, value: false });
   const app = await open("../App.tsx", { ...DESKTOP, platform: "windows", host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
-  const send = (event: string, turnId: string, success?: boolean) => app.host.send("openbitfun.event", {
+  const send = (event: string, turnId: string, success?: boolean, backgroundDelivery?: { disposition: string }) => app.host.send("openbitfun.event", {
     event: `agentic://dialog-turn-${event}`,
-    payload: { sessionId: "session-1", turnId, success },
+    payload: { sessionId: "session-1", turnId, success, ...(backgroundDelivery ? { backgroundDelivery } : {}) },
   });
   await send("failed", "turn-a");
   await send("completed", "turn-a", false);
   await send("completed", "turn-b", false);
   await send("failed", "turn-b");
+  // Quiet / pending background deliveries stay silent, while failures still notify.
+  await send("completed", "turn-quiet", true, { disposition: "quiet" });
+  await send("completed", "turn-pending", true, { disposition: "pending" });
   // A following successful turn still notifies, including on hosts that omit success.
   await send("completed", "turn-c");
 
