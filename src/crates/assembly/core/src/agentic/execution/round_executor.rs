@@ -116,12 +116,24 @@ fn normalize_deferred_tool_calls_for_replay(tool_calls: &mut [ToolCall]) {
         let Ok(parsed) = parse_call_deferred_tool_input(&tool_call.arguments) else {
             continue;
         };
-        let Ok(canonical_raw_arguments) = parsed.canonical_wire_json() else {
-            continue;
-        };
+        let canonical_arguments = parsed.canonical_wire_arguments();
+        // Keep the model's verbatim `raw_arguments` when it already parses to
+        // the canonical `{tool_name, args}` wire shape. Re-serializing through
+        // `serde_json::Value` (`BTreeMap`) would alphabetically re-sort keys
+        // inside `args` and strip whitespace, mutating the assistant tokens
+        // just emitted and breaking KV-cache prefix reuse on the next round.
+        let raw_matches_canonical = tool_call
+            .raw_arguments
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .is_some_and(|raw_value| raw_value == canonical_arguments);
 
-        tool_call.arguments = parsed.canonical_wire_arguments();
-        tool_call.raw_arguments = Some(canonical_raw_arguments);
+        tool_call.arguments = canonical_arguments;
+        if !raw_matches_canonical {
+            if let Ok(canonical_raw_arguments) = parsed.canonical_wire_json() {
+                tool_call.raw_arguments = Some(canonical_raw_arguments);
+            }
+        }
     }
 }
 
@@ -2878,7 +2890,7 @@ impl RoundExecutor {
     }
 }
 
-fn token_details_from_usage(
+pub(super) fn token_details_from_usage(
     usage: &crate::util::types::ai::GeminiUsage,
 ) -> Option<serde_json::Value> {
     let mut details = serde_json::Map::new();
@@ -3118,6 +3130,32 @@ pub(super) mod tests {
         assert_eq!(
             tool_calls[0].raw_arguments.as_deref(),
             Some(r##"{"tool_name":"CreatePlan","args":{"overview":"inside","plan":"# Plan"}}"##)
+        );
+    }
+
+    #[test]
+    fn deferred_tool_replay_preserves_verbatim_raw_arguments_key_order() {
+        let raw = r#"{"tool_name":"mcp__demo__echo","args":{"zeta":2,"alpha":1}}"#;
+        let mut tool_calls = vec![ToolCall {
+            tool_id: "call-verbatim".to_string(),
+            tool_name: openbitfun_agent_tools::CALL_DEFERRED_TOOL_NAME.to_string(),
+            arguments: json!({
+                "tool_name": "mcp__demo__echo",
+                "args": { "alpha": 1, "zeta": 2 }
+            }),
+            raw_arguments: Some(raw.to_string()),
+            is_error: false,
+            parse_error: None,
+            recovered_from_truncation: false,
+            repair_kind: Default::default(),
+        }];
+
+        normalize_deferred_tool_calls_for_replay(&mut tool_calls);
+
+        assert_eq!(
+            tool_calls[0].raw_arguments.as_deref(),
+            Some(raw),
+            "already-canonical deferred tool call must keep verbatim key order for KV cache reuse"
         );
     }
 

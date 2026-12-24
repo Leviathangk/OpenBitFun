@@ -3530,7 +3530,12 @@ impl SessionManager {
         // - the parent's latest snapshot becomes the child's own turn-0 snapshot so later child
         //   turns diff against the fork-time surface instead of diffing forever against the
         //   parent's original turn-0 baseline
-        let prompt_listing_baseline = self.turn_skill_agent_snapshot(parent_session_id, 0).await;
+        // Use the parent's effective listing baseline (including any inherited
+        // override from an earlier fork/branch/compaction) so nested forks and
+        // `/btw` side chats on branched sessions keep the exact same head prefix.
+        let prompt_listing_baseline = self
+            .skill_agent_listing_baseline_snapshot(parent_session_id)
+            .await;
         if let Some(snapshot) = prompt_listing_baseline.clone() {
             self.remember_skill_agent_baseline_override_snapshot(child_session_id, snapshot)
                 .await;
@@ -3541,7 +3546,7 @@ impl SessionManager {
                 .latest_turn_skill_agent_snapshot_at_or_before(parent_session_id, turn_index)
                 .await
                 .map(|(_, snapshot)| snapshot),
-            None => None,
+            None => self.turn_skill_agent_snapshot(parent_session_id, 0).await,
         };
 
         if let Some(snapshot) = latest_parent_snapshot.or(prompt_listing_baseline) {
