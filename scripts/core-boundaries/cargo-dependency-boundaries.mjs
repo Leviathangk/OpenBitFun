@@ -666,8 +666,9 @@ const THIRD_PARTY_CAPABILITY_PROFILES = new Map([
       // Responses upgrades use the existing Reqwest proxy/TLS policy. This owner
       // needs WebSocket framing/handshake, not a second TCP/TLS connector.
       ['obf-agent-providers', dependencyProfile(['handshake'], { useDefaultFeatures: false })],
-      ['openbitfun-core', { ...dependencyProfile([], { optional: true }),
-        devProfile: dependencyProfile([], { kind: 'dev' }),
+      ['openbitfun-core', {
+        ...dependencyProfile(['connect', 'handshake'], { optional: true, useDefaultFeatures: false }),
+        devProfile: dependencyProfile(['connect', 'handshake'], { kind: 'dev', useDefaultFeatures: false }),
       }],
       // OBP listener integration tests drive the real server as a plain and a
       // TLS WebSocket client; the listener itself is the Axum `ws` server. The
@@ -704,8 +705,9 @@ const THIRD_PARTY_CAPABILITY_PROFILES = new Map([
         kind: 'dev',
         useDefaultFeatures: false,
       })],
-      ['openbitfun-services-integrations', dependencyProfile([], {
+      ['openbitfun-services-integrations', dependencyProfile(['connect', 'handshake'], {
         optional: true,
+        useDefaultFeatures: false,
         ownerFeatureCapabilities: new Map([
           ['remote-connect', ['rustls-tls-native-roots']],
           ['speech-realtime', ['rustls-tls-native-roots']],
@@ -2692,6 +2694,7 @@ function loadCargoMetadata(manifestPath, root, { noDeps = false } = {}) {
       cwd: root,
       encoding: 'utf8',
       maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
     },
   );
   if (result.status !== 0) {

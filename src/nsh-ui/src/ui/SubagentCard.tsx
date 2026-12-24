@@ -181,18 +181,26 @@ function resolveSubagentCardModel(
   const inputPrompt = typeof input.prompt === "string" ? input.prompt : "";
   const description = firstString(input, ["description"]);
   const prompt = inputPrompt.trim() || description;
+  const isReviewWorker =
+    normalized === "launchreviewagent" ||
+    ((normalized === "task" || normalized === "agentspawn" || normalized === "agentfork") &&
+      (inputType.startsWith("Review") ||
+        (lineage?.subagentType ?? "").startsWith("Review") ||
+        (liveLink?.agentType ?? "").startsWith("Review")));
   const role = acp
     ? (description || prompt || "ACP").split("\n", 1)[0].trim()
-    : liveLink?.focusedReviewDisplayLabel?.trim() ||
-      lineage?.subagentType?.trim() ||
-      lineage?.agentType?.trim() ||
-      liveLink?.agentType?.trim() ||
-      inputType ||
-      (normalized === "agentfork" ? "Fork" : "") ||
-      description ||
-      (isFollowup ? prompt : "") ||
-      call.detail?.trim() ||
-      tr("subagent.unknownAgent");
+    : isReviewWorker
+      ? liveLink?.focusedReviewDisplayLabel?.trim() || tr("subagent.unknownAgent")
+      : liveLink?.focusedReviewDisplayLabel?.trim() ||
+        lineage?.subagentType?.trim() ||
+        lineage?.agentType?.trim() ||
+        liveLink?.agentType?.trim() ||
+        inputType ||
+        (normalized === "agentfork" ? "Fork" : "") ||
+        description ||
+        (isFollowup ? prompt : "") ||
+        call.detail?.trim() ||
+        tr("subagent.unknownAgent");
 
   const model =
     call.subagentModelDisplayName?.trim() ||

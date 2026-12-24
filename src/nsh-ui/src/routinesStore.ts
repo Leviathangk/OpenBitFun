@@ -3,6 +3,7 @@
 import { computed, signal } from "nsh";
 import { onAccountRecordsApplied } from "./accountRecordsStore";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent } from "./bridge";
+import { fleetDeviceById } from "./fleetStore";
 import { formatTime, formatTimestamp } from "./format";
 import { tr } from "./i18n";
 import { isCommandUnavailable } from "./hostCommands";
@@ -690,6 +691,17 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
   }
 }
 
+const BACKGROUND_RESULT_DELIVERY_CAPABILITY = "background_result_delivery_v1";
+
+/** Whether the targeted host advertises `background_result_delivery_v1` for routine report policies. */
+export function routineReportPolicySupported(): boolean {
+  if (!fleetActive()) return true;
+  const targetId = scopedWorkspaceId ? deviceContext() : "";
+  const device = targetId ? fleetDeviceById(targetId) : null;
+  if (!device || device.isClientDevice) return true;
+  return device.hostCapabilities.includes(BACKGROUND_RESULT_DELIVERY_CAPABILITY);
+}
+
 export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
   const scope = routineScopeKey();
   const workspaceId = scopedWorkspaceId;
@@ -697,7 +709,7 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
   routinesBusy.set(true);
   routinesError.set("");
   try {
-    const includePolicy = Boolean(job.reportPolicy);
+    const includePolicy = routineReportPolicySupported() && Boolean(job.reportPolicy);
     const updated = await invokeCommand<Record<string, unknown>>("update_cron_job", {
       jobId: job.id,
       name: job.name,
@@ -897,9 +909,10 @@ export async function saveRoutineDraft(): Promise<void> {
           },
         };
 
-  const reportPolicyPayload = draft.reportPolicy
-    ? { reportPolicy: draft.reportPolicy }
-    : {};
+  const reportPolicyPayload =
+    routineReportPolicySupported() && draft.reportPolicy
+      ? { reportPolicy: draft.reportPolicy }
+      : {};
 
   routineFormError.set("");
   routinesBusy.set(true);

@@ -37,6 +37,7 @@ import {
   routineDraft,
   routineFilter,
   routineFormError,
+  routineReportPolicySupported,
   routines,
   routinesBusy,
   routinesError,
@@ -1328,6 +1329,7 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
               size="md"
               options={policyOptions()}
               value={routineDraft().reportPolicy}
+              disabled={!routineReportPolicySupported()}
               accessibilityLabel="routine-policy-select"
               style={{ width: "100%" }}
               onChange={reportPolicy => updateRoutineDraft({ reportPolicy })}

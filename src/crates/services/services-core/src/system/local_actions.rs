@@ -678,7 +678,7 @@ fn linux_session_info_impl() -> (Option<String>, Option<String>) {
 fn read_os_version() -> Option<String> {
     #[cfg(target_os = "macos")]
     {
-        let out = std::process::Command::new("sw_vers")
+        let out = process_manager::create_command("sw_vers")
             .arg("-productVersion")
             .output()
             .ok()?;
