@@ -2,10 +2,11 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDesktopRecoveryTag } from './release-channel.mjs';
 
 // Recovery runs must satisfy the same complete producer set as a normal run.
 export function planReleaseArtifactDownloads(repository, tag, runs) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !/^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(tag)) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !isDesktopRecoveryTag(tag)) {
     throw new Error('Invalid release repository or tag');
   }
   const expected = [
@@ -79,7 +80,10 @@ function main() {
     command('git', ['merge-base', '--is-ancestor', run.head_sha, 'origin/main']);
     command('git', ['merge-base', '--is-ancestor', `${tag}^{commit}`, run.head_sha]);
   }
-  for (const item of plan) {
+  const platform = option('--desktop-platform');
+  const selected = platform ? plan.filter(item => item.directory === `release-assets/${platform}`) : plan;
+  if (platform && selected.length !== 1) throw new Error('Invalid desktop package selection');
+  for (const item of selected) {
     fs.mkdirSync(item.directory, { recursive: true });
     command('gh', ['run', 'download', item.runId, '--repo', repository, '--name', item.name, '--dir', item.directory], true);
   }

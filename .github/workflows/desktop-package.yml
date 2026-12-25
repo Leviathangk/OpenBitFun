@@ -153,7 +153,7 @@ jobs:
           steps.meta.outputs.release_channel == 'stable' &&
           steps.meta.outputs.upload_to_release == 'true' &&
           (inputs.target_platform || 'all') == 'all' &&
-          !inputs.artifact_run_ids &&
+          (!inputs.artifact_run_ids || steps.meta.outputs.version == '2.0.0-preview.2') &&
           !inputs.verification_recovery_run_id
         shell: bash
         env:
@@ -315,8 +315,8 @@ jobs:
         if: steps.capabilities.outputs.prebuilt_ui == 'true'
         run: pnpm install --frozen-lockfile
 
-      - name: Project beta build version
-        if: steps.capabilities.outputs.prebuilt_ui == 'true' && needs.prepare.outputs.release_channel == 'beta'
+      - name: Project prerelease build version
+        if: steps.capabilities.outputs.prebuilt_ui == 'true' && (needs.prepare.outputs.release_channel == 'beta' || needs.prepare.outputs.version == '2.0.0-preview.2')
         run: node scripts/set-build-version.mjs --version "${{ needs.prepare.outputs.version }}"
 
       - name: Verify release version metadata
@@ -619,8 +619,8 @@ jobs:
           OPENBITFUN_REQUIRE_APPLE_SIGNING: ${{ needs.prepare.outputs.upload_to_release }}
         run: bash scripts/ci/setup-macos-signing.sh
 
-      - name: Project beta build version
-        if: needs.prepare.outputs.release_channel == 'beta'
+      - name: Project prerelease build version
+        if: needs.prepare.outputs.release_channel == 'beta' || needs.prepare.outputs.version == '2.0.0-preview.2'
         run: node scripts/set-build-version.mjs --version "${{ needs.prepare.outputs.version }}"
 
       - name: Verify release version metadata
@@ -794,6 +794,15 @@ jobs:
             }
           }
 
+      - name: Archive Windows portable update for Preview
+        if: runner.os == 'Windows' && needs.prepare.outputs.version == '2.0.0-preview.2'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $archive = "target/desktop-nsh/OpenBitFun-Desktop-${env:RELEASE_VERSION}-windows-x64.zip"
+          Compress-Archive -Path 'target/desktop-nsh/windows/OpenBitFun' -DestinationPath $archive -Force
+
       - name: Build and sign Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -928,6 +937,7 @@ jobs:
           path: |
             target/*/release/bundle
             target/desktop-nsh/OpenBitFun-Desktop-*-windows-x64.exe
+            target/desktop-nsh/OpenBitFun-Desktop-*-windows-x64.zip
             target/desktop-nsh/OpenBitFun-Desktop-*-linux-*.tar.gz
 
   sign-windows-installer:
@@ -1080,16 +1090,77 @@ jobs:
       tag_name: ${{ needs.prepare.outputs.release_tag }}
       prebuilt_web_ui_artifact: ${{ needs.build-ui.outputs.prebuilt_ui == 'true' && format('openbitfun-shared-ui-{0}-common', needs.prepare.outputs.release_tag) || '' }}
 
+  preview-compat:
+    name: Verify 1.x upgrade (${{ matrix.platform }})
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.version == '2.0.0-preview.2' && inputs.artifact_run_ids &&
+      needs.prepare.outputs.upload_to_release == 'true'
+    permissions:
+      actions: read
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: windows-x64, os: windows-latest }
+          - { platform: linux-x64, os: ubuntu-24.04 }
+          - { platform: linux-arm64, os: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Restore verified Preview desktop
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN_IDS: ${{ inputs.artifact_run_ids }}
+        run: |
+          node scripts/download-desktop-release-artifacts.mjs --repo "$GITHUB_REPOSITORY" \
+            --tag "${{ needs.prepare.outputs.release_tag }}" --run-ids "$ARTIFACT_RUN_IDS" \
+            --desktop-platform "${{ matrix.platform }}"
+      - name: Build and test Linux migration packages
+        if: runner.os == 'Linux'
+        run: bash scripts/ci/preview/linux.sh
+      - name: Connect Certum for the 1.x Windows update installer
+        if: runner.os == 'Windows'
+        uses: dismine/windows-app-signing-setup-action@89ae3b032d4bc7a5b98d1a42a34e61ecb6faad64
+        with:
+          certum-username: ${{ secrets.CERTUM_USERNAME }}
+          certum-otp-uri: ${{ secrets.CERTUM_OTP_URI }}
+          certum-key-id: ${{ secrets.CERTUM_KEY_ID }}
+          capture-diagnostics: 'false'
+      - name: Build and test Windows migration installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_THUMBPRINT: ${{ secrets.CERTUM_KEY_ID }}
+        run: ./scripts/ci/preview/windows.ps1
+      - uses: actions/upload-artifact@v6
+        with:
+          name: preview-compat-${{ matrix.platform }}
+          path: preview-assets/
+          if-no-files-found: error
+          compression-level: 0
+
   upload-release-assets:
     name: Upload Release Assets
-    needs: [prepare, package, linux-binaries, cli-binaries]
+    needs: [prepare, package, linux-binaries, cli-binaries, preview-compat]
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.upload_to_release == 'true' &&
       needs.prepare.outputs.target_platform == 'all' &&
+      (needs.prepare.outputs.version != '2.0.0-preview.2' || needs.preview-compat.result == 'success') &&
       (inputs.artifact_run_ids ||
-       (needs.package.result == 'success' &&
+       (needs.prepare.outputs.version != '2.0.0-preview.2' &&
+        needs.package.result == 'success' &&
         needs.linux-binaries.result == 'success' &&
         needs.cli-binaries.result == 'success'))
     runs-on: ubuntu-latest
@@ -1100,10 +1171,10 @@ jobs:
       # The desktop ships as the native app. `darwin-<arch>-nsh` is its in-app
       # update package; `darwin-<arch>` carries the same signed archive for
       # installed Tauri builds (the upgrade bridge). Windows Installer updates
-      # use the native-only key. Linux remains a manual download on this feed.
-      REQUIRED_UPDATER_PLATFORMS: darwin-aarch64-nsh,darwin-x86_64-nsh,darwin-aarch64,darwin-x86_64,windows-x86_64-nsh
+      # use the native key. Preview also supports portable Windows and Linux updates.
+      REQUIRED_UPDATER_PLATFORMS: darwin-aarch64-nsh,darwin-x86_64-nsh,darwin-aarch64,darwin-x86_64,windows-x86_64-nsh${{ needs.prepare.outputs.version == '2.0.0-preview.2' && ',linux-x86_64-nsh,linux-aarch64-nsh' || '' }}
       BRIDGE_UPDATER_PLATFORMS: darwin-aarch64,darwin-x86_64
-      FORBIDDEN_UPDATER_PLATFORM_PREFIXES: linux-
+      FORBIDDEN_UPDATER_PLATFORM_PREFIXES: ${{ needs.prepare.outputs.version != '2.0.0-preview.2' && 'linux-' || '' }}
       REQUIRED_MANUAL_PLATFORMS: darwin-aarch64,darwin-x86_64,windows-x86_64,linux-x86_64,linux-aarch64
 
     steps:
@@ -1147,6 +1218,14 @@ jobs:
           node scripts/download-desktop-release-artifacts.mjs \
             --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --run-ids "$ARTIFACT_RUN_IDS"
 
+      - name: Download verified 1.x migration packages
+        if: needs.prepare.outputs.version == '2.0.0-preview.2'
+        uses: actions/download-artifact@v7
+        with:
+          pattern: preview-compat-*
+          path: preview-assets
+          merge-multiple: true
+
       - name: List release assets
         run: |
           echo "Release assets:"
@@ -1186,10 +1265,19 @@ jobs:
           set -euo pipefail
           node scripts/desktop-release-assets.mjs release-assets "${{ needs.prepare.outputs.version }}" > desktop-packages.txt
           mapfile -t assets < desktop-packages.txt
-          if [[ "${#assets[@]}" -ne 5 ]]; then
-            echo "Expected 5 desktop packages, found ${#assets[@]}." >&2
+          expected=5
+          if [[ "${{ needs.prepare.outputs.version }}" == 2.0.0-preview.2 ]]; then expected=6; fi
+          if [[ "${#assets[@]}" -ne "$expected" ]]; then
+            echo "Expected $expected desktop packages, found ${#assets[@]}." >&2
             cat desktop-packages.txt >&2
             exit 1
+          fi
+          if [[ "${{ needs.prepare.outputs.version }}" == 2.0.0-preview.2 ]]; then
+            node --input-type=module <<'NODE' >> desktop-packages.txt
+          import { previewLegacyPackages } from './scripts/desktop-release-assets.mjs';
+          for (const file of Object.values(previewLegacyPackages)) console.log('preview-assets/' + file);
+          NODE
+            mapfile -t assets < desktop-packages.txt
           fi
           bash scripts/sign-release-assets.sh "${assets[@]}"
 
@@ -1206,6 +1294,7 @@ jobs:
           node scripts/generate-tauri-latest-json.mjs \
             --assets-dir release-updater-assets \
             --installer-assets-dir release-assets \
+            --preview-assets-dir preview-assets \
             --version "${{ needs.prepare.outputs.version }}" \
             --tag "${{ needs.prepare.outputs.release_tag }}" \
             --repo "${{ github.repository }}" \
@@ -1252,14 +1341,20 @@ jobs:
             release-upload-assets/linux-binaries.json
           node -e 'const fs=require("node:fs");for(const f of ["release-upload-assets/latest.json","release-upload-assets/linux-binaries.json"]){const m=JSON.parse(fs.readFileSync(f,"utf8"));if(f.endsWith("latest.json")){if(m.version!=="0.2.20"||typeof m.notes!=="string"||m.notes.length===0)process.exit(1);}else if(m.version!=="0.2.19")process.exit(1);}'
 
+      - name: Check Preview migration baselines before uploading
+        if: needs.prepare.outputs.version == '2.0.0-preview.2'
+        env:
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: bash scripts/ci/preview/promote.sh check
+
       - name: Upload to release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
           RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
-          RELEASE_PRERELEASE: ${{ needs.prepare.outputs.release_channel == 'beta' }}
-          RELEASE_LATEST: ${{ needs.prepare.outputs.release_channel == 'stable' }}
+          RELEASE_PRERELEASE: ${{ needs.prepare.outputs.release_channel == 'beta' || needs.prepare.outputs.version == '2.0.0-preview.2' }}
+          RELEASE_LATEST: ${{ needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.version != '2.0.0-preview.2' }}
         run: |
           set -euo pipefail
           # The immutable tag was checked before building. Do not send
@@ -1308,10 +1403,21 @@ jobs:
           cmp release-upload-assets/linux-binaries.json legacy-linux-binaries.json
 
       - name: Verify published updater manifest
+        shell: bash
         run: |
-          curl -fsSL --retry 5 --retry-delay 3 \
-            "https://github.com/${{ github.repository }}/releases/download/${{ needs.prepare.outputs.release_tag }}/latest-v1.json" \
-            -o latest.published.json
+          set -euo pipefail
+          for ((attempt = 1; ; attempt++)); do
+            if curl -fsSL --max-time 30 \
+              "https://github.com/${{ github.repository }}/releases/download/${{ needs.prepare.outputs.release_tag }}/latest-v1.json" \
+              -o latest.published.json && cmp -s release-updater-assets/latest-v1.json latest.published.json; then
+              break
+            fi
+            if [[ "$attempt" -ge 60 ]]; then
+              echo 'Published updater manifest did not converge to the staged manifest.' >&2
+              exit 1
+            fi
+            sleep 5
+          done
           node scripts/verify-tauri-latest-json.mjs \
             --manifest latest.published.json \
             --version "${{ needs.prepare.outputs.version }}" \
@@ -1326,7 +1432,15 @@ jobs:
           bash scripts/cli/verify-release.sh release-upload-assets \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/${{ needs.prepare.outputs.release_tag }}"
 
+      - name: Promote verified Preview to Latest and confirm both migration paths
+        if: needs.prepare.outputs.version == '2.0.0-preview.2'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
+        run: bash scripts/ci/preview/promote.sh promote
+
       - name: Resolve beta channel promotion
+        if: needs.prepare.outputs.version != '2.0.0-preview.2'
         id: beta-channel
         shell: bash
         env:
@@ -1436,7 +1550,7 @@ jobs:
           echo "Mirror sync requested for ${RELEASE_TAG}."
 
       - name: Notify homebrew-tap (post-publication)
-        if: needs.prepare.outputs.release_channel == 'stable'
+        if: needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.version != '2.0.0-preview.2'
         env:
           GH_TOKEN: ${{ secrets.HOMEBREW_TAP_DISPATCH_TOKEN }}
           RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
