@@ -3,11 +3,11 @@
 id: setting.ai.permissions
 kind: setting
 category: assistant
-title_zh: "权限规则与自动审批"
-title_en: "Permission Rules & Auto-Approval"
+title_zh: "权限与自动审批"
+title_en: "Permissions & Auto-Approval"
 ---
 
-# 权限规则与自动审批 / Permission Rules & Auto-Approval
+# 权限与自动审批 / Permissions & Auto-Approval
 
 > 设置 / Setting
 
@@ -53,8 +53,8 @@ Set the default safety posture for agent tool calls (Ask, Auto-approve, or Full 
 
 ## 怎么用 / How to use it
 
-1. 按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入“模型与智能体 → 权限规则”
-   Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Models & Agents → Permission Rules
+1. 按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入「设备 → 权限」
+   Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Device → Permissions
 2. 在“默认权限模式”中选择“需要确认”、“自动审批”或“完全访问”，并按习惯决定是否在聊天输入框下方保留快捷切换器
    Under Default permission mode, pick Ask for confirmation, Automatic approval, or Full access, and choose whether to show the quick switcher below the chat input
 3. 若选择“自动审批”，在下方挑选聊天审查模型（推荐快速模型）或配置专用决策模型（Jev）及加密 API Key，再核对 30 秒超时与异常兜底策略
@@ -62,7 +62,7 @@ Set the default safety posture for agent tool calls (Ask, Auto-approve, or Full 
 4. 在“全局规则”行点击“管理规则”，添加并排序跨项目通用的允许、询问或拒绝规则后保存
    Click Manage rules beside Global rules to add, reorder, and save cross-workspace Allow, Ask, or Deny rules
 
-入口 / Entry: 设置 (⌘, / Ctrl+,) → 模型与智能体 → 权限规则 / Settings (⌘, / Ctrl+,) → Models & Agents → Permission Rules (`⌘, / Ctrl+,`)
+入口 / Entry: 设置 (⌘, / Ctrl+,) → 设备 → 权限 / Settings (⌘, / Ctrl+,) → Device → Permissions (`⌘, / Ctrl+,`)
 
 ## 智能体可替你做什么 / What an agent can do for you
 
@@ -82,8 +82,8 @@ Set the default safety posture for agent tool calls (Ask, Auto-approve, or Full 
 
 ## 可以直接对智能体说 / Try saying
 
-- “打开权限规则设置，我想开启自动审批”
-  - “Open Permission Rules settings so I can set up Auto-approve”
+- “打开权限设置，我想开启自动审批”
+  - “Open Permissions settings so I can set up Auto-approve”
 - “带我去配置全局 Allow 和 Deny 权限规则”
   - “Take me to global Allow and Deny permission rules”
 - “我想看看 Jev 决策模型在哪里配置”

@@ -11,9 +11,9 @@ title_en: "Models & providers"
 
 > 设置 / Setting
 
-一站式管理 AI 供应商，分配主模型、快速模型与经济模型等默认槽位，并配置智能路由、模型池、独立生图、网络代理与流式超时。
+按「模型」「模型池」「网络」三大页签管理 AI 供应商连接，分配主模型、快速模型、经济模型及视觉/生图/语音默认槽位，并配置多成员模型池、独立图像生成、网络代理与流式超时。
 
-Manage AI providers, assign Primary, Fast, and Economy default slots, and configure Smart Mode routing, model pools, standalone image generation, proxies, and streaming timeouts.
+Manage AI provider connections across three tabs—Models, Model pools, and Network—assign Primary, Fast, Economy, image, and speech default slots, and configure model pools, standalone image generation, proxies, and stream timeouts.
 
 ## 适用场景 / When to use it
 
@@ -26,10 +26,10 @@ Manage AI providers, assign Primary, Fast, and Economy default slots, and config
 
 ## 完整功能清单 / Everything included
 
-- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 添加内置或自定义供应商、探测 Magpie 网关与配置独立生图服务
-  - Add built-in or custom providers, probe Magpie gateways, and set up standalone image services
-  - 说明：除主流厂商与兼容端点外，还支持一键探测 Magpie 网关批量导入模型，以及选择独立生图厂商，填写该厂商支持的尺寸、宽高比等参数，并设置默认服务。
-  - Why & how: Supports built-in vendors, custom compatible endpoints, one-click Magpie gateway discovery, and standalone image generation with provider presets, model-specific settings, and a default service.
+- **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 按供应商连接添加内置或自定义模型服务、发现模型并配置独立生图服务
+  - Add built-in or custom provider connections, discover models, and set up standalone image services
+  - 说明：支持主流内置厂商与自定义兼容端点，按供应商连接集中归组展示并支持一键拉取可用模型列表，同时支持配置独立图像生成服务及默认生图厂商。
+  - Why & how: Supports built-in vendors and custom compatible endpoints grouped by provider connection with remote model discovery, plus standalone image generation presets and defaults.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 配置 API Key、Base URL、请求格式（含实时派生 URL 预览）与备用通道
   - Configure API keys, base URLs, API formats with live derived URL preview, and fallback channels
   - 说明：切换 chat/completions、responses、Anthropic messages、Gemini generateContent 或 Gemini Code Assist 时可实时查看最终请求路径，一键拉取远端模型清单，并为单模型绑定备用通道路由。
@@ -77,16 +77,16 @@ Manage AI providers, assign Primary, Fast, and Economy default slots, and config
 
 ## 怎么用 / How to use it
 
-1. 按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入“模型与智能体 → 模型”
-   Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Models & Agents → Models
-2. 添加内置/自定义供应商、Magpie 网关并点击“测试”确认连通
-   Add a built-in/custom provider or Magpie gateway and click Test to verify connectivity
-3. 在默认模型区指定主模型、快速模型与经济模型，按需绑定图像理解、独立图像生成或语音识别服务
-   Assign your Primary, Fast, and Economy default models, plus optional vision, standalone image-generation, or speech services
-4. 需要自动分流或高可用时，配置“智能模式”路由或新建多成员模型池；若调整了“更多设置”中的代理、首次响应超时或响应间隔超时，记得点击对应项的保存按钮（“保存”、“保存首次响应超时”或“保存响应超时”）
-   Optionally configure Smart Mode routing or a multi-member model pool; if you edited proxy or timeout fields under More settings, click each control’s save button (Save, Save first response timeout, or Save response timeouts)
+1. 按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入「设备 → 模型」
+   Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Device → Models
+2. 在「模型」页签添加内置或自定义供应商连接、发现或挑选模型并点击「测试」确认连通，按需配置独立图像生成服务
+   On the Models tab, add a built-in or custom provider connection, discover/pick models, click Test to verify connectivity, and optionally configure standalone image generation
+3. 在顶部「默认模型」区指定主模型、快速模型与经济模型，按需绑定图像理解与语音识别槽位
+   Assign Primary, Fast, Economy, image-understanding, and speech-recognition default slots at the top
+4. 需要高可用或负载均衡时切到「模型池」页签配置多成员模型池；需要设置代理或首次/间隔响应超时时切到「网络」页签
+   Switch to Model pools for multi-member failover/routing, or Network for HTTP/HTTPS/SOCKS5 proxy and streaming timeouts
 
-入口 / Entry: 设置 (⌘, / Ctrl+,) → 模型与智能体 → 模型 / Settings (⌘, / Ctrl+,) → Models & Agents → Models (`⌘, / Ctrl+,`)
+入口 / Entry: 设置 (⌘, / Ctrl+,) → 设备 → 模型 / Settings (⌘, / Ctrl+,) → Device → Models (`⌘, / Ctrl+,`)
 
 ## 智能体可替你做什么 / What an agent can do for you
 
@@ -117,14 +117,14 @@ Manage AI providers, assign Primary, Fast, and Economy default slots, and config
 
 ## 实用贴士 / Good to know
 
-- “更多设置”里的网络代理、“首次响应超时”和“响应间隔超时”（两项默认均为 600 秒，留空表示不限时）各自拥有独立的保存按钮——改完后记得分别点击代理的“保存”、“保存首次响应超时”或“保存响应超时”。
-  - Under More settings, the network proxy, First response timeout, and Response idle timeout (both default to 600s; leave blank for no timeout) each have their own save button—click Save, Save first response timeout, or Save response timeouts respectively so changes persist.
-- 自定义兼容端点若返回 404，优先核对“请求格式”（例如 OpenAI chat/completions 与 OpenAI responses 路径不同）以及表单底部实时显示的实际请求 URL。
-  - If a custom compatible endpoint returns 404, check the selected API format (for example OpenAI chat/completions vs OpenAI responses) against the live derived URL preview below Base URL.
-- 未单独指定快速模型或经济模型时会自动回退使用主模型；绑定一个低延迟小模型能让自动标题、候选建议和智能路由分类既快又省 Token。
-  - Fast and Economy slots fall back to your Primary model when unset, but pairing a snappy lightweight model keeps auto-titles, prompt suggestions, and Smart Mode classification fast and inexpensive.
-- 独立图像生成服务的“测试”按钮会真实生成一张校验图片并消耗对应供应商额度。
-  - Clicking Test on a standalone image-generation service produces a real sample image and may consume provider quota.
+- 代理与超时集中在「模型 → 网络」页签（首次响应超时与响应间隔超时默认均为 600 秒，留空表示不限时）。
+  - Proxy and streaming timeouts live on the Models → Network tab (First response timeout and Response idle timeout both default to 600 s; leave blank for no limit).
+- 自定义兼容端点若返回 404，优先核对「请求格式」（OpenAI chat/completions、OpenAI responses、Anthropic messages、Gemini generateContent）及表单下方的实时派生请求 URL。
+  - Getting 404 on a custom endpoint? Check the API format (OpenAI chat/completions, OpenAI responses, Anthropic messages, Gemini generateContent) and the live derived URL preview.
+- 订阅账号登录方式已在 2.0 退役（历史已保存配置仍被宽容保留）；推荐直接使用 API Key 或标准兼容网关，配合 Fleet 模型中继即可在同账号其他设备上免重复配密钥共享使用。
+  - Subscription auth was retired in 2.0 while preserving previously saved configurations; use API keys or standard gateways, and rely on Fleet model relay to share working models across your online devices without duplicating secrets.
+- 未单独指定快速模型或经济模型时会自动回退使用主模型；独立图像生成服务的「测试」按钮会真实生成一张校验图片并消耗对应额度。
+  - Fast and Economy slots fall back to Primary when unset; clicking Test on a standalone image service generates a real verification image using that provider’s quota.
 
 关联条目 / Related: `feature.ai-assistant`, `setting.ai.permissions`, `setting.tools.execution`, `setting.data.usage`
 

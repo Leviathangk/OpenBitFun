@@ -54,7 +54,7 @@ Browse archived sessions on the selected device, filter or search across workspa
 3. 确认会话所属工作区，点击“恢复”或“删除”
    Check the workspace and choose Restore or Delete
 
-入口 / Entry: 设置 → 设备 → 已归档会话 / Settings → Device → Archived sessions (`⌘, / Ctrl+,`)
+入口 / Entry: 设置 (⌘, / Ctrl+,) → 设备 → 已归档会话 / Settings (⌘, / Ctrl+,) → Device → Archived sessions (`⌘, / Ctrl+,`)
 
 ## 智能体可替你做什么 / What an agent can do for you
 

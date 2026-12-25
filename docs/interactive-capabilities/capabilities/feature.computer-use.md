@@ -77,8 +77,8 @@ Let agents connect to your everyday Chrome or Edge browser (reusing signed-in we
 
 ## 怎么用 / How to use it
 
-1. 按 ⌘, / Ctrl+, 打开设置，进入「工具与集成 → 浏览器与桌面控制」
-   Open Settings (⌘, / Ctrl+,) and go to Tools & Integrations → Browser & Desktop Control
+1. 按 ⌘, / Ctrl+, 打开设置，进入「设备 → 浏览器与桌面控制」
+   Open Settings (⌘, / Ctrl+,) and go to Device → Browser and desktop control
 2. 若需操控外部浏览器：在「浏览器控制」区域选择已安装的浏览器，按提示启用默认 CDP 调试端口并连接（必要时按提示重启浏览器）
    For external browser automation: pick your installed browser, enable default CDP setup (restarting the browser if prompted), and connect
 3. 若需操控桌面或原生应用：开启桌面控制并按引导在系统设置中授予「辅助功能」与「屏幕录制」权限
@@ -86,7 +86,7 @@ Let agents connect to your everyday Chrome or Edge browser (reusing signed-in we
 4. 在会话中发起任务后，选择要共享的 App 窗口与输入模式；执行期间可在聊天控制卡片查看画面预览，或随时点击「停止」收回控制
    When an agent requests access in chat, pick the target App window and input mode; monitor the live preview card or click Stop anytime
 
-入口 / Entry: 设置 → 设备 → 浏览器与桌面控制 / Settings → Device → Browser and desktop control (`⌘, / Ctrl+,`)
+入口 / Entry: 设置 (⌘, / Ctrl+,) → 设备 → 浏览器与桌面控制 / Settings (⌘, / Ctrl+,) → Device → Browser and desktop control (`⌘, / Ctrl+,`)
 
 ## 智能体可替你做什么 / What an agent can do for you
 
@@ -116,8 +116,8 @@ Let agents connect to your everyday Chrome or Edge browser (reusing signed-in we
 
 ## 实用贴士 / Good to know
 
-- 设置位置更新提示：旧版文档中的「执行控制」已拆分为独立的「工具与集成 → 浏览器与桌面控制」，查找外部浏览器和屏幕权限直接来这里即可。
-  - Updated settings path: Browser & Desktop Control now has its own dedicated page under Settings → Tools & Integrations → Browser & Desktop Control.
+- CLI 也共享同一套原生 Computer Use 能力：在有图形界面的终端中可运行 `openbitfun computer-use status` 查看权限，或运行 `openbitfun computer-use request-permission` 请求授权；桌面端同页还提供「本机 HTTP 外部控制」用于给本地脚本颁发按工作区隔离的 Token。
+  - CLI shares the same native Computer Use provider on graphical machines (`openbitfun computer-use status` / `request-permission`). On desktop, this same page also hosts Local HTTP external control for issuing workspace-scoped tokens to local integrations.
 - 内置浏览器 vs 外部浏览器：调试本地无需登录的前端页面直接用「内置浏览器」最快；需要复用日常账号 Cookie 时再连接外部浏览器。
   - Built-in vs External browser: use the Built-in Browser for zero-setup localhost previews, and connect your external CDP browser when you need existing login cookies.
 - 远程安全红线：在手机远控或远程 SSH 工作区场景下，绝不会静默截取或操控你手头控制端电脑的屏幕。
