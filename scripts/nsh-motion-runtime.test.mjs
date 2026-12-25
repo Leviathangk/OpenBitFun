@@ -243,6 +243,72 @@ test('NSH web omits zero rotations from flat transforms', async t => {
   assert.deepEqual(Array.from(played, frame => frame.transform), ['rotateX(0deg)', 'rotateX(90deg)']);
 });
 
+test('NSH web repositions clipped bars after a slide, move or resize without a scroll', async t => {
+  if (!hasWebRuntime(false)) return t.skip('NSH web component is not installed');
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const { document, navigator } = window;
+  const staged = webRuntimeEnv(process.env, false).NSH_RUNTIME;
+  const source = readFileSync(path.join(staged, 'web', 'nsh.js'), 'utf8');
+  const frames = [];
+  const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
+    '\nPlayer.prototype', {
+      document, navigator, window, TextEncoder, TextDecoder,
+      requestAnimationFrame: fn => frames.push(fn),
+    });
+  const player = Object.assign(Object.create(prototype), {
+    root: document.body, views: new Map(), batchCount: 0, changedStacks: new Set(),
+    removals: [], appearing: [], disappearing: [],
+  });
+  const root = player.root;
+  root._clips = true;
+  root._id = 0;
+  root.getBoundingClientRect = () => ({ left: 0, top: 0, right: 200, bottom: 200 });
+  player.op_c(['c', 1, 'view']);
+  player.op_c(['c', 2, 'scroll']);
+  player.op_c(['c', 3, 'view']);
+  const [pane, list, bar] = [1, 2, 3].map(id => player.view(id));
+  root.append(pane);
+  pane.append(list);
+  list.append(bar);
+  // Supply the geometry jsdom cannot lay out. Both axes move equally.
+  let position = 120;
+  let reads = 0;
+  Object.defineProperties(list, {
+    clientWidth: { get: () => list._frame[2] },
+    clientHeight: { get: () => list._frame[3] },
+  });
+  list.getBoundingClientRect = () => { reads++; return { left: position, top: position }; };
+  player.apply([
+    ['f', 1, 0, 0, 200, 200], ['f', 2, 0, 0, 200, 200], ['f', 3, 190, 0, 10, 200],
+    ['sticky', 2, [[3, 0, 2000, true]]], ['a', 1, 'transform', 'translate(120px,120px)'],
+  ]);
+  assert.equal(bar.style.translate, '-120px 0px');
+  assert.equal(reads, 1);
+  pane.animate = () => ({ playState: 'running', cancel() {} });
+  player.apply([['w', 1, 0, 160, [{ transform: 'translate(120px,120px)' }, { transform: 'none' }]]]);
+  position = 40;
+  frames.shift()();
+  assert.equal(bar.style.translate, '-40px 0px');
+  position = 0;
+  pane._handoff.onfinish();
+  frames.shift()();
+  assert.equal(frames.length, 0);
+  assert.equal(bar.style.translate, '');
+  position = 60;
+  player.apply([['f', 1, 60, 60, 200, 200]]);
+  assert.equal(bar.style.translate, '-60px 0px');
+  player.apply([['f', 2, 0, 0, 110, 110]]);
+  assert.equal(bar.style.translate, '');
+  list._horizontal = true;
+  player.apply([['f', 2, 0, 0, 200, 200]]);
+  assert.equal(bar.style.translate, '0px -60px');
+  position = 0;
+  player.apply([['a', 1, 'transform', '']]);
+  assert.equal(bar.style.translate, '');
+});
+
 test('NSH web snapshots only idle pixel-aligned icons and redraws them on zoom', async t => {
   if (!hasWebRuntime(false)) return t.skip('NSH web component is not installed');
   const { JSDOM } = await import('jsdom');
