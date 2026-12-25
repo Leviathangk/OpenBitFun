@@ -150,7 +150,7 @@ overrides the preferred loopback port (47610, ephemeral when taken).
 
 ### Device mesh: OBP between account devices over OpenBitFun Link (wave 4, Link core wave 7)
 
-The devices of one account connect through **OpenBitFun Link**, an EasyTier v2.7.1 fork
+The devices of one account connect through **OpenBitFun Link**, an EasyTier v2.7.2 fork
 (`third_party/easytier`, LGPL-3.0, changes in its `OPENBITFUN-PATCH.md`) that every end embeds, instead of
 the old relay transport. The account's device directory (names, X25519 public keys, the cloud node's row) is
 OpenBitFun 2.0's own directory, `https://super.openbitfun.com/directory` (a relay-service instance with its own

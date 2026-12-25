@@ -6,7 +6,7 @@ name = "easytier"
 description = "EasyTier native host runtime (OpenBitFun Link fork)"
 homepage = "https://github.com/EasyTier/EasyTier"
 repository = "https://github.com/EasyTier/EasyTier"
-version = "2.7.1"
+version = "2.7.2"
 edition.workspace = true
 rust-version.workspace = true
 authors = ["kkrainbow"]
@@ -59,7 +59,7 @@ atomic_refcell = "0.1.14"
 rustls = { workspace = true, features = ["ring", "tls12"], optional = true }
 
 # WebSocket tunnels (the wss:// relay path, domain-only over HTTPS). EasyTier's fork of
-# tokio-websockets, pinned to the commit upstream v2.7.1 locks.
+# tokio-websockets, pinned to the commit upstream v2.7.2 locks.
 tokio-websockets = { version = "0.13.2", git = "https://github.com/EasyTier/tokio-websockets", rev = "dc9771c7c215882349c3cb328877550a3593df21", optional = true, features = [
     "rustls-webpki-roots",
     "client",
