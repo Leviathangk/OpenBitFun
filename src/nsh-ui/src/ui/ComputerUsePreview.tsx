@@ -9,7 +9,7 @@ import { Icon } from "./icons";
 import { createPopupFade, isHeadlessMotionSync, MOTION_DURATION, MOTION_SPRING, tactileActiveStyle } from "./motion";
 import { createGlide } from "./paneTravel";
 import { usePopupOpen } from "./popupPresence";
-import { Button, focusRingStyle, IconButton, InlineBanner, resolveTooltip } from "./primitives";
+import { focusRingStyle, IconButton, InlineBanner, resolveTooltip } from "./primitives";
 
 /** Image uses contain, so the pointer must account for both letterboxing
  * and the target's own (possibly negative) desktop origin. */
@@ -186,14 +186,11 @@ export function ComputerUsePreview(props: {
                   tooltip={tr("files.openImageFullscreen")} accessibilityLabel={tr("files.openImageFullscreen")} onPress={enlarge} />
               </If>
               <If when={shown()?.status?.capabilities?.includes("stop-control")}>
-                <If when={narrow()} else={
-                  <Button accessibilityLabel="computer-use-stop" variant="secondary" tone="danger" leadingIcon="stop"
-                    size="sm" label={tr("computerUse.stop")} loading={!!shown()?.stopping} disabled={!!shown()?.stopping} onPress={() => void stop()} />
-                }>
-                  <IconButton icon="stop" tone="danger" variant="fill" tooltip={tr("computerUse.stop")}
-                    boxSize={compactLayout() ? layout.touchTarget : layout.phoneActionHeight}
-                    accessibilityLabel="computer-use-stop" loading={!!shown()?.stopping} disabled={!!shown()?.stopping} onPress={() => void stop()} />
-                </If>
+                <IconButton testID="computer-use-stop" icon="stop" shape="circle" tone="danger" variant="fill"
+                  iconColor={palette().danger} style={{ borderColor: palette().dangerBorder }}
+                  boxSize={compactLayout() ? layout.touchTarget : layout.phoneActionHeight}
+                  accessibilityLabel={tr("computerUse.stop")} tooltip={tr("computerUse.stop")}
+                  loading={!!shown()?.stopping} disabled={!!shown()?.stopping} onPress={() => void stop()} />
               </If>
             </View>
           </Collapsible>
