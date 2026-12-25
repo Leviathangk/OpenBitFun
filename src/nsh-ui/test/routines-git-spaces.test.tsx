@@ -723,7 +723,9 @@ test("routines: switching devices targets the new runtime for the list, agenda a
     navigator: {
       revision: 1, full: true, removedDeviceIds: [],
       devices: [
-        fleetDeviceRow("entry", "Entry desktop", [], { isClientDevice: true }),
+        fleetDeviceRow("entry", "Entry desktop", [], {
+          isClientDevice: true, hostCapabilities: ["fleet_v1", "background_result_delivery_v1"],
+        }),
         fleetDeviceRow("peer", "Peer desktop", []),
       ],
     },
@@ -746,6 +748,18 @@ test("routines: switching devices targets the new runtime for the list, agenda a
   await app.waitUntil(() => calls("update_cron_job").length === 1);
   expect(calls("update_cron_job")[0]).toMatchObject({
     target: "peer", args: { request: { jobId: "cron-1", enabled: false } },
+  });
+  const request = calls("update_cron_job")[0].args.request as Record<string, unknown>;
+  expect(Object.hasOwn(request, "reportPolicy")).toBe(false);
+
+  await app.press("library-scope-chip");
+  await app.press("library-scope-entry");
+  await app.waitFor("On Entry desktop");
+  await app.waitFor("routine-toggle-cron-1");
+  await app.press("routine-toggle-cron-1");
+  await app.waitUntil(() => calls("update_cron_job").length === 2);
+  expect(calls("update_cron_job")[1]).toMatchObject({
+    target: "entry", args: { request: { jobId: "cron-1", reportPolicy: "conditional" } },
   });
 });
 
@@ -1625,6 +1639,7 @@ test("assistant schedules read and write on the selected fleet desktop", async (
   await app.waitFor("No routines yet");
   await app.press("assistant-routines-new");
   await app.type("label:routine-name-input", "Peer planning");
+  expect(app.enabled("routine-policy-select")).toBe(false);
   await app.type("label:routine-prompt-input", "Prepare the daily plan.");
   await app.press("label:routine-save");
   await app.waitFor("Peer planning");
@@ -1634,6 +1649,8 @@ test("assistant schedules read and write on the selected fleet desktop", async (
   expect(host.fleetCalls.filter(call => call.command === "create_cron_job")).toMatchObject([
     { target: "peer", args: { request: { target: { workspace: { workspaceId: assistant.id } } } } },
   ]);
+  const request = host.fleetCalls.find(call => call.command === "create_cron_job")!.args.request as Record<string, unknown>;
+  expect(Object.hasOwn(request, "reportPolicy")).toBe(false);
 });
 
 test("routines: a routine can run in an existing session of the active workspace", async () => {

@@ -696,10 +696,9 @@ const BACKGROUND_RESULT_DELIVERY_CAPABILITY = "background_result_delivery_v1";
 /** Whether the targeted host advertises `background_result_delivery_v1` for routine report policies. */
 export function routineReportPolicySupported(): boolean {
   if (!fleetActive()) return true;
-  const targetId = scopedWorkspaceId ? deviceContext() : "";
-  const device = targetId ? fleetDeviceById(targetId) : null;
-  if (!device || device.isClientDevice) return true;
-  return device.hostCapabilities.includes(BACKGROUND_RESULT_DELIVERY_CAPABILITY);
+  // Both the device-wide task board and workspace schedules route mutations
+  // to the device in context. An entry can also be an older remote host.
+  return fleetDeviceById(deviceContext())?.hostCapabilities.includes(BACKGROUND_RESULT_DELIVERY_CAPABILITY) === true;
 }
 
 export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
@@ -909,11 +908,6 @@ export async function saveRoutineDraft(): Promise<void> {
           },
         };
 
-  const reportPolicyPayload =
-    routineReportPolicySupported() && draft.reportPolicy
-      ? { reportPolicy: draft.reportPolicy }
-      : {};
-
   routineFormError.set("");
   routinesBusy.set(true);
   routinesError.set("");
@@ -933,6 +927,10 @@ export async function saveRoutineDraft(): Promise<void> {
       return;
     }
 
+    const reportPolicyPayload =
+      routineReportPolicySupported() && draft.reportPolicy
+        ? { reportPolicy: draft.reportPolicy }
+        : {};
     if (draft.editingJobId) {
       const updated = await invokeCommand<Record<string, unknown>>("update_cron_job", {
         jobId: draft.editingJobId,
