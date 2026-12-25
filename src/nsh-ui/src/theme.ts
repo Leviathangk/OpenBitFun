@@ -187,8 +187,6 @@ export interface Palette {
   successBorder: string;
   /** Distinct level-0 surface for activity heatmaps across all 9 presets. */
   heatmapZero: string;
-  /** Legible loading skeleton shimmer fill across both Light and Dark presets. */
-  skeletonBg: string;
   /** Calm recessed ToggleSwitch track fill when OFF. */
   toggleTrackOff: string;
   /** Muted ToggleSwitch thumb fill when OFF (avoids glaring white on dark tracks). */
@@ -337,7 +335,6 @@ const openbitfunDarkPalette: Palette = {
   successSoft: "rgba(26, 167, 62, 0.12)",
   successBorder: "rgba(26, 167, 62, 0.30)",
   heatmapZero: "rgba(255, 255, 255, 0.065)",
-  skeletonBg: "rgba(255, 255, 255, 0.075)",
   toggleTrackOff: "#4a4a50",
   toggleThumbOff: "#d4d4d8",
   // Toggles follow the accent family: white on it is 4.85:1.
@@ -431,7 +428,6 @@ const openbitfunLightPalette: Palette = {
   successSoft: "rgba(17, 110, 51, 0.085)",
   successBorder: "rgba(17, 110, 51, 0.22)",
   heatmapZero: "rgba(15, 23, 42, 0.065)",
-  skeletonBg: "rgba(15, 23, 42, 0.075)",
   toggleTrackOff: "rgba(0, 0, 0, 0.12)",
   toggleThumbOff: "#ffffff",
   switchOn: "#08798a",
@@ -656,7 +652,6 @@ const openbitfunChinaStylePalette: Palette = {
   diffAddRail: "#09665e",
   diffDelRail: "#b81139",
   heatmapZero: "rgba(106, 92, 70, 0.085)",
-  skeletonBg: "rgba(106, 92, 70, 0.09)",
   toggleTrackOff: "#dad4c3",
   toggleThumbOff: "#fdfcf7",
   brandWarm: "#7eb09b",
@@ -773,7 +768,6 @@ const openbitfunCyberPalette: Palette = {
   dangerHoverBg: "rgba(251, 128, 128, 0.18)",
   dangerBorder: "rgba(251, 128, 128, 0.26)",
   heatmapZero: "rgba(0, 230, 255, 0.075)",
-  skeletonBg: "rgba(0, 230, 255, 0.085)",
   toggleTrackOff: "rgba(0, 230, 255, 0.12)",
   toggleThumbOff: "#86b4d2",
   brandWarm: "#a855f7",
@@ -843,7 +837,6 @@ const openbitfunTokyoNightPalette: Palette = {
   dangerHoverBg: "rgba(255, 148, 148, 0.18)",
   dangerBorder: "rgba(255, 148, 148, 0.26)",
   heatmapZero: "rgba(192, 202, 245, 0.08)",
-  skeletonBg: "rgba(192, 202, 245, 0.09)",
   toggleTrackOff: "rgba(192, 202, 245, 0.13)",
   toggleThumbOff: "#9aa5ce",
   brandWarm: "#bb9af7",
@@ -1475,7 +1468,6 @@ export const NEVER_ANIMATE: ReadonlyArray<string> = [
   "number tickers",
   "sidebar drag",
   "window resize",
-  "skeleton shimmer (static skeletonBg)",
   "anything looping while the window is hidden",
 ];
 

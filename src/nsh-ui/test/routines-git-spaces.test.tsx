@@ -679,6 +679,49 @@ function createWorkbenchBackend(
   };
 }
 
+test("routines: a slow first read shows one small spinner, and refresh keeps the rows", async () => {
+  const host = fleetObpHost(createWorkbenchBackend(), {
+    fleet: { protocol: 1, cursorState: {}, deviceId: "entry" },
+    navigator: {
+      revision: 1, full: true, removedDeviceIds: [],
+      devices: [fleetDeviceRow("entry", "Desktop", [], { isClientDevice: true })],
+    },
+  });
+  const pending: string[] = [];
+  const send = host.handlers["openbitfun.obpSend"]!;
+  host.handlers["openbitfun.obpSend"] = data => {
+    const frames = send(data) as string[];
+    if (!(data as { frame: string }).frame.includes("list_cron_jobs")) return frames;
+    pending.push(...frames);
+    return [];
+  };
+  const app = await open("./fixtures/obpApp.tsx", { ...DESKTOP, width: 1100, clock: {}, host: { handlers: host.handlers } });
+  app.clock!.pause();
+  await app.press("nav-task-board");
+  expect(pending.length).toBeGreaterThan(0);
+  const spinner = "id:routines-loading";
+  await app.clock!.runFor(100);
+  expect(app.shows(spinner)).toBe(false);
+  expect(app.shows("text:Schedules (0)")).toBe(false);
+  await app.clock!.runFor(200);
+  expect(app.layout(spinner)).toMatchObject({ width: 16, height: 16 });
+  expect(app.shows("label:gallery-skeleton")).toBe(false);
+  expect(app.shows("text:No routines yet")).toBe(false);
+  expect(app.shows("routines-due-section")).toBe(false);
+  app.clock!.resume();
+  await app.host.send("openbitfun.obpFrames", pending.splice(0));
+  await app.waitFor("routine-toggle-cron-1");
+  expect(app.shows(spinner)).toBe(false);
+  expect(app.shows("routines-due-section")).toBe(true);
+
+  await app.press("routines-refresh");
+  expect(pending.length).toBeGreaterThan(0);
+  await app.clock!.runFor(300);
+  expect(app.shows("routine-toggle-cron-1")).toBe(true);
+  expect(app.shows(spinner)).toBe(false);
+  await app.host.send("openbitfun.obpFrames", pending.splice(0));
+});
+
 test("routines: an empty device offers one create action without filters", async () => {
   const backend = createWorkbenchBackend({}, { cronJobs: [] });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });

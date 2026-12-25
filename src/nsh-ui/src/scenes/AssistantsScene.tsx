@@ -1,4 +1,4 @@
-import { ResourceList, ResourceRow, ResourceSkeleton } from "../ui/ResourceList";
+import { ResourceList, ResourceRow } from "../ui/ResourceList";
 import { cleanup, computed, effect, List, openUrl, Scroll, signal, Text, untracked, View, type ViewRef } from "nsh";
 import type { SessionSummary } from "../api";
 import { revealPath } from "../fileStore";
@@ -159,7 +159,7 @@ import {
   InputBox,
   SearchField,
   SegmentedTabs,
-  SkeletonBlock,
+  LoadingSpinner,
   UnderlineTabs,
   focusRingStyle,
 } from "../ui/primitives";
@@ -524,10 +524,7 @@ function CompanionsRail(props: { enter: ReturnType<typeof createGroupEntrance>; 
           }}
         >
           <If when={assistantsLoading() && assistants().length === 0}>
-            <View style={{ gap: space.sm, paddingVertical: space.xs }}>
-              <SkeletonBlock height={52} borderRadius={radii.md} />
-              <SkeletonBlock height={52} borderRadius={radii.md} />
-            </View>
+            <LoadingSpinner />
           </If>
           <If when={!assistantsLoading() && assistants().length === 0}>
             <StudioEmpty
@@ -623,7 +620,7 @@ function AssistantLibraryList(props: { enter: ReturnType<typeof createGroupEntra
           {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
         </If>
         <If when={assistantsLoading() && assistants().length === 0}>
-          <ResourceSkeleton />
+          <LoadingSpinner />
         </If>
         <If when={!assistantsLoading() && assistants().length === 0}>
           <StudioEmpty

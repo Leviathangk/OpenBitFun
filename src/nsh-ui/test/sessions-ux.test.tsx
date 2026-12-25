@@ -104,7 +104,9 @@ test("switching to a blank session keeps the welcome area visible while its tran
     // up and block on load.release, which only runs after the wait.
     await Promise.race([loadStarted, switchSession]);
     expect(load.release).not.toBeNull();
-    await app.waitFor("text:Loading…");
+    await app.waitFor("id:session-loading");
+    expect(app.layout("id:session-loading")).toMatchObject({ width: 16, height: 16 });
+    expect(app.shows("text:How can I help today?")).toBe(false);
     welcomeBounds = app.layout("id:session-welcome");
     expect(welcomeBounds).not.toBeNull();
     expect(app.shows("Port the session list.")).toBe(false);
@@ -114,6 +116,7 @@ test("switching to a blank session keeps the welcome area visible while its tran
   }
   await switchSession;
   await app.waitFor("How can I help today?");
+  expect(app.shows("id:session-loading")).toBe(false);
   expect(app.layout("id:session-welcome")).toEqual(welcomeBounds);
 });
 

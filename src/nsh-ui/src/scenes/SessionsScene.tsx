@@ -709,6 +709,7 @@ import {
   IconCircleButton,
   InlineBanner,
   InputBox,
+  LoadingSpinner,
   SearchField,
   SplitHandle,
   StatusDot,
@@ -4316,21 +4317,22 @@ function WelcomeStudio(props: {
       width={props.width}
       maxWidth={showAssistant() ? 640 : 520}
     >
-      <ConversationGreeting
-        title={props.loading ? tr("common.loading") : showAssistant() ? greeting() : tr("sessions.welcomeTitle")}
-        loading={props.loading}
-        narrow={narrow()}
-        avatar={showAssistant() ? <AssistantAvatar size={narrow() ? 40 : 56} /> : undefined}
-        markColor={palette().text}
-        titleTestID={props.greetingTestID ?? "assistant-welcome-greeting"}
-        enter={createGroupEntrance()}
-        titleStyle={showAssistant() ? textStyle("welcome") : {
-          color: props.loading ? palette().textMuted : palette().text,
-          fontSize: textSize(narrow() ? 18 : 22),
-          lineHeight: textLineHeight(narrow() ? 18 : 22, 1.28),
-          letterSpacing: textTracking(narrow() ? 18 : 22),
-        }}
-      />
+      <If when={!props.loading} else={<LoadingSpinner immediate testID="session-loading" />}>
+        <ConversationGreeting
+          title={showAssistant() ? greeting() : tr("sessions.welcomeTitle")}
+          narrow={narrow()}
+          avatar={showAssistant() ? <AssistantAvatar size={narrow() ? 40 : 56} /> : undefined}
+          markColor={palette().text}
+          titleTestID={props.greetingTestID ?? "assistant-welcome-greeting"}
+          enter={createGroupEntrance()}
+          titleStyle={showAssistant() ? textStyle("welcome") : {
+            color: palette().text,
+            fontSize: textSize(narrow() ? 18 : 22),
+            lineHeight: textLineHeight(narrow() ? 18 : 22, 1.28),
+            letterSpacing: textTracking(narrow() ? 18 : 22),
+          }}
+        />
+      </If>
     </SessionEmptyFrame>
   );
 }

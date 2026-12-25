@@ -1,4 +1,4 @@
-import { ResourceList, ResourceRow, ResourceSkeleton } from "../ui/ResourceList";
+import { ResourceList, ResourceRow } from "../ui/ResourceList";
 import { TabGroup } from "../ui/TabGroup";
 import { cleanup, computed, effect, lifecycle, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
 import { backendConnection, fleetActive, listenEvent } from "../bridge";
@@ -97,7 +97,6 @@ import { stateColor } from "../ui/fleet";
 import { Icon, type IconName } from "../ui/icons";
 import { MarkdownPreview } from "../ui/markdownEditor";
 import {
-  GallerySkeleton,
   InsetGroup,
   MoreMenu,
   STUDIO_TOUCH_MIN,
@@ -116,6 +115,7 @@ import {
   InlineBanner,
   InputBox,
   SearchField,
+  LoadingSpinner,
   SegmentedTabs,
   ToggleSwitch,
 } from "../ui/primitives";
@@ -1072,7 +1072,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
 
               <If when={skillsLoading() && installedSkills().length === 0}>
-                <ResourceSkeleton />
+                <LoadingSpinner />
               </If>
 
               <If when={!skillsLoading() && !skillsError() && filteredInstalledSkills().length === 0}>
@@ -1189,7 +1189,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
 
               <If when={marketLoading() && marketSkills().length === 0}>
-                <GallerySkeleton count={3} height={72} minColumn={560} />
+                <LoadingSpinner />
               </If>
 
               <If when={!marketLoading() && marketSkills().length === 0 && !marketError()}>
