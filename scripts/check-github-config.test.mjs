@@ -2715,6 +2715,9 @@ test('Trigger Release requires explicit manual dispatch, enforces preflight gate
   assert.equal(inputs.publish.default, false);
 
   const steps = workflow.jobs['trigger-release'].steps;
+  const setupNode = steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
+  assert.equal(setupNode.with['package-manager-cache'], false,
+    'release preflight uses Node built-ins without installing pnpm');
   const preflight = steps.find((step) => step.id === 'preflight');
   const tagStep = steps.find((step) => step.name === 'Create release tag');
   const dispatchStep = steps.find((step) => step.name === 'Dispatch Desktop Package');
