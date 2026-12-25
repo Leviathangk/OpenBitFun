@@ -322,23 +322,62 @@ pub struct FleetBotsResponse {
     pub legacy_unreported_devices: Vec<String>,
 }
 
+/// The same decision drives both channel selection and the reason shown to an agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NotificationReadiness {
+    Ready,
+    Unpaired,
+    HostOffline,
+    LiveStatusMissing,
+    LoginRequired,
+    Disabled,
+    ListenerStopped,
+    Unsupported,
+    WeixinUnavailable,
+    WeixinWindowExpired,
+}
+
 impl FleetBotChannelView {
-    pub fn can_notify_user(&self, now_ms: i64) -> bool {
-        self.source == FleetBotSource::Live
-            && self.owner_online
-            && self.owner_supports_bots_v1
-            && self.state == FleetBotState::Listening
-            && self.enabled
-            && self.paired
-            && self.listener_running
-            && !self.login_required
-            && match (self.bot_type.as_str(), self.agent_notification) {
-                ("feishu" | "telegram", BotNotificationAvailability::Ready) => true,
-                ("weixin", BotNotificationAvailability::WeixinWindow { last_inbound_ms }) => {
-                    weixin_notification_window_open(last_inbound_ms, now_ms)
+    pub fn notification_readiness(&self, now_ms: i64) -> NotificationReadiness {
+        use NotificationReadiness as Status;
+        if !self.paired {
+            return Status::Unpaired;
+        }
+        if !self.owner_online {
+            return Status::HostOffline;
+        }
+        if self.source != FleetBotSource::Live {
+            return Status::LiveStatusMissing;
+        }
+        if self.login_required || self.state == FleetBotState::LoginRequired {
+            return Status::LoginRequired;
+        }
+        if !self.enabled {
+            return Status::Disabled;
+        }
+        if !self.listener_running || self.state != FleetBotState::Listening {
+            return Status::ListenerStopped;
+        }
+        if !self.owner_supports_bots_v1 {
+            return Status::Unsupported;
+        }
+        match (self.bot_type.as_str(), self.agent_notification) {
+            ("feishu" | "telegram", BotNotificationAvailability::Ready) => Status::Ready,
+            ("weixin", BotNotificationAvailability::WeixinWindow { last_inbound_ms }) => {
+                if weixin_notification_window_open(last_inbound_ms, now_ms) {
+                    Status::Ready
+                } else {
+                    Status::WeixinWindowExpired
                 }
-                _ => false,
             }
+            ("weixin", BotNotificationAvailability::WeixinUnavailable) => Status::WeixinUnavailable,
+            _ => Status::Unsupported,
+        }
+    }
+
+    pub fn can_notify_user(&self, now_ms: i64) -> bool {
+        self.notification_readiness(now_ms) == NotificationReadiness::Ready
     }
 }
 

@@ -88,7 +88,7 @@ Follow sessions, approve permissions, and keep working from the OpenBitFun phone
 
 | 操作 / Action | 中文说明 | English description |
 | --- | --- | --- |
-| 查看远控状态 / Inspect Remote Connect status | 读取当前执行主机的监听、配对、停用与恢复错误；不返回凭据，监听任务存活不等于消息已完成往返。 | Read listener, pairing, disabled and restore-error state on the executing host without credentials. A live listener task does not prove a message round trip. |
+| 查看远控状态 / Inspect Remote Connect status | 通过 accountIm.boundChannels 查看同账号各渠道绑定在哪台设备、能否发送通知。bots 只显示当前执行主机的监听、配对、停用与恢复错误。监听中不保证送达。 | Read accountIm.boundChannels for paired channels across devices, their hosts and notification readiness. The bots list only covers the executing host's listener, pairing, disabled and restore-error state. A live listener does not guarantee delivery. |
 | 启动远控渠道 / Start a Remote Connect channel | 启动指定机器人。CLI 自动启动 daemon，退出当前聊天后继续监听。新机器人需将返回的配对码发给机器人。 | Start the selected bot. CLI starts its daemon and keeps listening after this chat exits. Send the returned pairing code to a new bot. |
 | 停用远控渠道 / Stop a Remote Connect channel | 停用选定渠道并保留配置和会话。机器人停用状态跨重启保留。 | Stop the selected channel while retaining configuration and sessions. Bot disablement survives restart. |
 | 解绑远控渠道 / Unbind a Remote Connect channel | 停止选定机器人监听并清除本机保存的该渠道凭据与配对状态。 | Stop the selected bot listener and clear its saved credentials and pairing state on the executing host. |
