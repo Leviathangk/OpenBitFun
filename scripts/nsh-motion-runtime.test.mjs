@@ -391,4 +391,22 @@ test('NSH web snapshots only idle pixel-aligned icons and redraws them on zoom',
   for (const el of [icon(14, [0.5]), icon(14.3), icon(15), icon(64)]) player.draw(el);
   await advance(500);
   assert.equal(encodes, 2, 'detached, animated, fractional and large drawings stay live');
+
+  // A GPU canvas can spend the whole frame budget inside toBlob before it returns.
+  const slow = icon(14);
+  const next = icon(14);
+  const encode = slow._canvas.toBlob;
+  slow._canvas.toBlob = done => { now += 9; encode(done); };
+  player.draw(slow);
+  player.draw(next);
+  await advance(500);
+  assert.equal(encodes, 3, 'a slow readback defers the next icon');
+  assert.equal(next.firstChild, next._canvas);
+  reads[2].onload();
+  await advance(16);
+  assert.equal(encodes, 4);
+  reads[3].onload();
+  await advance(16);
+  assert.equal(slow.firstChild.tagName, 'IMG');
+  assert.equal(next.firstChild.tagName, 'IMG');
 });

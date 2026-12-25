@@ -118,8 +118,10 @@ The web player omits zero-degree X/Y rotations from flat transforms
 ([longbridge/nsh#7996](https://github.com/longbridge/nsh/pull/7996)).
 It also releases the compositor layers of small vector icons after 500 ms
 at rest ([longbridge/nsh#7995](https://github.com/longbridge/nsh/pull/7995)).
-It starts up to 32 PNGs per frame with `toBlob` and `FileReader`. The canvas
-stays visible through decoding and returns on the next draw or zoom.
+A GPU canvas can read back pixels synchronously inside `toBlob`. The player
+yields after 4 ms of work or 32 starts in a frame, whichever comes first.
+A single readback can take longer. The canvas stays visible through the
+asynchronous read and decode, and returns on the next draw or zoom.
 Fractional sizes in points or pixels, animated slots, text and images keep
 their canvas. Check both upstream changes when upgrading.
 
