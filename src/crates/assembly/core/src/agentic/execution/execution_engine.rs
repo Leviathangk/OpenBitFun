@@ -1499,6 +1499,145 @@ impl ExecutionEngine {
         (user_context, cacheable)
     }
 
+    // Keep inspection and execution on the same cache identities. Inspection
+    // only reads a snapshot, so it must not populate or invalidate the live cache.
+    async fn user_context_identity(
+        current_agent: &dyn crate::agentic::agents::Agent,
+        prompt_context: &PromptBuilderContext,
+    ) -> UserContextCacheIdentity {
+        let mut key = current_agent.user_context_cache_identity().scope_key;
+        // Append the remote connection to the cache scope so a failed overlay
+        // (cached without remote hints) does not persist across reconnects.
+        if let Some(remote) = &prompt_context.remote_execution {
+            key.push_str("|remote:");
+            key.push_str(&remote.connection_display_name.replace('|', "/"));
+        }
+        if prompt_context.include_workspace_persona {
+            if prompt_context.remote_execution.is_some() {
+                key.push_str("|persona:remote");
+            } else {
+                let persona_text = crate::service::bootstrap::build_workspace_persona_prompt(
+                    std::path::Path::new(&prompt_context.workspace_path),
+                )
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_default();
+                let digest = <sha2::Sha256 as sha2::Digest>::digest(persona_text.as_bytes());
+                key.push_str(&format!("|persona:{digest:x}"));
+            }
+        }
+        UserContextCacheIdentity::new(key)
+    }
+
+    fn runtime_context_identity(
+        current_agent: &dyn crate::agentic::agents::Agent,
+        prompt_context: &PromptBuilderContext,
+        session_id: &str,
+    ) -> RuntimeContextCacheIdentity {
+        let mut key = format!(
+            "agent:{}|needs:{}|vision:{}",
+            current_agent.name(),
+            prompt_context.runtime_context_needs.cache_key_suffix(),
+            match prompt_context.supports_image_understanding {
+                Some(true) => "1",
+                Some(false) => "0",
+                None => "u",
+            }
+        );
+        if let Some(remote) = prompt_context.remote_execution.as_ref() {
+            key.push_str("|remote:");
+            key.push_str(&remote.connection_display_name.replace('|', "/"));
+        }
+        if prompt_context.include_deep_research_session {
+            key.push_str("|research:");
+            key.push_str(session_id);
+            key.push_str("|rfd:");
+            key.push_str(if prompt_context.remote_file_delivery_channel {
+                "1"
+            } else {
+                "0"
+            });
+        }
+        RuntimeContextCacheIdentity::new(key)
+    }
+
+    fn ptc_guide_identity(
+        current_agent: &dyn crate::agentic::agents::Agent,
+        prompt_context: &PromptBuilderContext,
+        vars: &HashMap<String, String>,
+    ) -> PtcToolCallingGuideCacheIdentity {
+        let mut guide_key = format!(
+            "agent:{}|lang:{}|vision:{}",
+            current_agent.name(),
+            vars.get("ptc_language")
+                .map(String::as_str)
+                .unwrap_or("typescript"),
+            match prompt_context.supports_image_understanding {
+                Some(true) => "1",
+                Some(false) => "0",
+                None => "u",
+            }
+        );
+        if let Some(remote) = prompt_context.remote_execution.as_ref() {
+            guide_key.push_str("|remote:");
+            guide_key.push_str(&remote.connection_display_name.replace('|', "/"));
+        }
+        PtcToolCallingGuideCacheIdentity::new(guide_key)
+    }
+
+    async fn system_prompt_identity(
+        current_agent: &dyn crate::agentic::agents::Agent,
+        prompt_context: Option<&PromptBuilderContext>,
+        prompt_policy_id: Option<&str>,
+    ) -> SystemPromptCacheIdentity {
+        let base_identity = match prompt_policy_id {
+            Some(policy_id) => SystemPromptCacheIdentity::new(format!("harness:{policy_id}")),
+            None => current_agent.system_prompt_cache_identity(
+                prompt_context.and_then(|context| context.model_name.as_deref()),
+            ),
+        };
+        let language_code = crate::service::config::get_app_language_code().await;
+        let mut scope_key = format!("{}|lang:{}", base_identity.scope_key, language_code);
+        if let Some(ctx) = prompt_context {
+            scope_key.push_str(&format!(
+                "|remote:{}|needs:{}",
+                u8::from(ctx.remote_execution.is_some()),
+                ctx.runtime_context_needs.cache_key_suffix(),
+            ));
+        }
+        SystemPromptCacheIdentity::new(scope_key)
+    }
+
+    async fn build_system_prompt_for_cache_miss(
+        current_agent: &dyn crate::agentic::agents::Agent,
+        prompt_context: Option<&PromptBuilderContext>,
+        prompt_policy_id: Option<&str>,
+    ) -> OpenBitFunResult<String> {
+        let mut system_prompt = if let Some(policy_id) = prompt_policy_id {
+            let context = prompt_context.ok_or_else(|| {
+                OpenBitFunError::Agent("Prompt build context is required".to_string())
+            })?;
+            let template = get_embedded_prompt(policy_id).ok_or_else(|| {
+                OpenBitFunError::Agent(format!("{policy_id} not found in embedded files"))
+            })?;
+            PromptBuilder::new(context.clone())
+                .build_prompt_from_template(template)
+                .await?
+        } else {
+            current_agent.get_system_prompt(prompt_context).await?
+        };
+        // Keep whiteboard guidance inside the cached system prompt (keyed by
+        // `wb` in `needs`) so multi-slot session prompt cache preserves it cleanly.
+        if prompt_context.is_some_and(|ctx| ctx.runtime_context_needs.whiteboard) {
+            if let Some(guidance) = get_embedded_prompt("session_whiteboard") {
+                system_prompt.push_str("\n\n");
+                system_prompt.push_str(guidance);
+            }
+        }
+        Ok(system_prompt)
+    }
+
     async fn build_cached_prepended_prompt_reminders(
         &self,
         execution_context: &ExecutionContext,
@@ -1509,12 +1648,6 @@ impl ExecutionEngine {
             return PrependedPromptReminders::default();
         };
         let session_id = &execution_context.session_id;
-
-        // Extract remote execution info before prompt_context is moved into PromptBuilder.
-        let remote_connection_for_cache = prompt_context
-            .remote_execution
-            .as_ref()
-            .map(|remote| remote.connection_display_name.replace('|', "/"));
 
         let current_tool_sections = prompt_context.tool_listing_sections.clone();
         let prompt_builder = PromptBuilder::new(prompt_context.clone());
@@ -1534,31 +1667,8 @@ impl ExecutionEngine {
                 session_id
             );
         }
-        let user_context_identity = {
-            let mut key = current_agent.user_context_cache_identity().scope_key;
-            // Append the remote connection to the cache scope so a failed overlay
-            // (cached without remote hints) does not persist across reconnects.
-            if let Some(connection) = &remote_connection_for_cache {
-                key.push_str("|remote:");
-                key.push_str(connection);
-            }
-            if prompt_context.include_workspace_persona {
-                if prompt_context.remote_execution.is_some() {
-                    key.push_str("|persona:remote");
-                } else {
-                    let persona_text = crate::service::bootstrap::build_workspace_persona_prompt(
-                        std::path::Path::new(&prompt_context.workspace_path),
-                    )
-                    .await
-                    .ok()
-                    .flatten()
-                    .unwrap_or_default();
-                    let digest = <sha2::Sha256 as sha2::Digest>::digest(persona_text.as_bytes());
-                    key.push_str(&format!("|persona:{digest:x}"));
-                }
-            }
-            UserContextCacheIdentity::new(key)
-        };
+        let user_context_identity =
+            Self::user_context_identity(current_agent, &prompt_context).await;
         let user_context = if let Some(cached_user_context) = self
             .session_manager
             .cached_user_context(session_id, &user_context_identity)
@@ -1612,33 +1722,8 @@ impl ExecutionEngine {
             }
             built_user_context
         };
-        let runtime_context_identity = {
-            let mut key = format!(
-                "agent:{}|needs:{}|vision:{}",
-                current_agent.name(),
-                prompt_context.runtime_context_needs.cache_key_suffix(),
-                match prompt_context.supports_image_understanding {
-                    Some(true) => "1",
-                    Some(false) => "0",
-                    None => "u",
-                }
-            );
-            if let Some(remote) = prompt_context.remote_execution.as_ref() {
-                key.push_str("|remote:");
-                key.push_str(&remote.connection_display_name.replace('|', "/"));
-            }
-            if prompt_context.include_deep_research_session {
-                key.push_str("|research:");
-                key.push_str(session_id);
-                key.push_str("|rfd:");
-                key.push_str(if prompt_context.remote_file_delivery_channel {
-                    "1"
-                } else {
-                    "0"
-                });
-            }
-            RuntimeContextCacheIdentity::new(key)
-        };
+        let runtime_context_identity =
+            Self::runtime_context_identity(current_agent, &prompt_context, session_id);
         let runtime_context = if let Some(cached_runtime_context) = self
             .session_manager
             .cached_runtime_context(session_id, &runtime_context_identity)
@@ -1664,25 +1749,11 @@ impl ExecutionEngine {
         };
         let ptc_tool_calling_guide =
             if let Some(current_guide) = current_tool_sections.ptc_tool_calling_guide.as_ref() {
-                let mut guide_key = format!(
-                    "agent:{}|lang:{}|vision:{}",
-                    current_agent.name(),
-                    execution_context
-                        .context
-                        .get("ptc_language")
-                        .map(String::as_str)
-                        .unwrap_or("typescript"),
-                    match prompt_context.supports_image_understanding {
-                        Some(true) => "1",
-                        Some(false) => "0",
-                        None => "u",
-                    }
+                let guide_identity = Self::ptc_guide_identity(
+                    current_agent,
+                    &prompt_context,
+                    &execution_context.context,
                 );
-                if let Some(remote) = prompt_context.remote_execution.as_ref() {
-                    guide_key.push_str("|remote:");
-                    guide_key.push_str(&remote.connection_display_name.replace('|', "/"));
-                }
-                let guide_identity = PtcToolCallingGuideCacheIdentity::new(guide_key);
                 if let Some(cached_guide) = self
                     .session_manager
                     .cached_ptc_tool_calling_guide(session_id, &guide_identity)
@@ -1733,23 +1804,8 @@ impl ExecutionEngine {
         prompt_context: Option<&PromptBuilderContext>,
         prompt_policy_id: Option<&str>,
     ) -> OpenBitFunResult<String> {
-        let base_identity = match prompt_policy_id {
-            Some(policy_id) => SystemPromptCacheIdentity::new(format!("harness:{policy_id}")),
-            None => current_agent.system_prompt_cache_identity(
-                prompt_context.and_then(|context| context.model_name.as_deref()),
-            ),
-        };
-        let language_code = crate::service::config::get_app_language_code().await;
-        let mut scope_key = format!("{}|lang:{}", base_identity.scope_key, language_code);
-        if let Some(ctx) = prompt_context {
-            scope_key.push_str(&format!(
-                "|remote:{}|needs:{}",
-                u8::from(ctx.remote_execution.is_some()),
-                ctx.runtime_context_needs.cache_key_suffix(),
-            ));
-        }
-        let identity = SystemPromptCacheIdentity::new(scope_key);
-
+        let identity =
+            Self::system_prompt_identity(current_agent, prompt_context, prompt_policy_id).await;
         if let Some(cached_system_prompt) = self
             .session_manager
             .cached_system_prompt(session_id, &identity)
@@ -1766,27 +1822,12 @@ impl ExecutionEngine {
             "System prompt cache miss: session_id={}, scope_key={}",
             session_id, identity.scope_key
         );
-        let mut system_prompt = if let Some(policy_id) = prompt_policy_id {
-            let context = prompt_context.ok_or_else(|| {
-                OpenBitFunError::Agent("Prompt build context is required".to_string())
-            })?;
-            let template = get_embedded_prompt(policy_id).ok_or_else(|| {
-                OpenBitFunError::Agent(format!("{policy_id} not found in embedded files"))
-            })?;
-            PromptBuilder::new(context.clone())
-                .build_prompt_from_template(template)
-                .await?
-        } else {
-            current_agent.get_system_prompt(prompt_context).await?
-        };
-        // Keep whiteboard guidance inside the cached system prompt (keyed by
-        // `wb` in `needs`) so multi-slot session prompt cache preserves it cleanly.
-        if prompt_context.is_some_and(|ctx| ctx.runtime_context_needs.whiteboard) {
-            if let Some(guidance) = get_embedded_prompt("session_whiteboard") {
-                system_prompt.push_str("\n\n");
-                system_prompt.push_str(guidance);
-            }
-        }
+        let system_prompt = Self::build_system_prompt_for_cache_miss(
+            current_agent,
+            prompt_context,
+            prompt_policy_id,
+        )
+        .await?;
         self.session_manager
             .remember_system_prompt(session_id, identity, system_prompt.clone())
             .await;

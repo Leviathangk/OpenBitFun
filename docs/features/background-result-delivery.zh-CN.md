@@ -69,7 +69,7 @@ Peer Host 与 Remote Connect 均声明 `background_result_delivery_v1` 能力。
 | 本地工作区 | Rust 单元/契约测试覆盖可移植运行时判定、增量 DTO、落盘完成/检查点/恢复以及未读契约；`src/nsh-ui` 测试覆盖桌面通知 `quiet`/`pending` 静默与失败去重（`shell-chrome-and-toast.test.tsx`）以及定时任务 `reportPolicy` 持久化（`routines-git-spaces.test.tsx`）。对话记录折叠回执、`decisionUsage` 展示与 `Resync records` 尚未移植到 `src/nsh-ui`。 |
 | 远程工作区 | 运行与记录复用现有的执行主机与会话存储归属。真实 SSH 或 Docker 执行需要目标主机实测，本地测试夹具不能替代。 |
 | 远程控制 | Rust 契约测试覆盖远端对话历史投影（`remote_connect_contracts.rs`）、Remote Connect 的 `background_result_delivery_v1` 能力声明，以及微信主动投递的静默抑制与错误可见性（`weixin.rs`）。已退役的 `src/web-ui`、`src/mobile-web` 及 1.x relay 浏览器测试套件不再存在；真实 IM 投递未实测。 |
-| Peer Device | Rust 契约测试覆盖 Peer Host 与 Remote Connect 的 `background_result_delivery_v1` 能力声明；`src/nsh-ui` 已接入定时任务编辑器的能力门控并在对端不支持时省略 `reportPolicy`。真实第二台设备执行与专用的 NSH UI 旧对端拒绝测试尚未实测。 |
+| Peer Device | Rust 契约测试覆盖能力声明。NSH 测试在任务看板和助手定时任务中模拟旧设备，验证编辑器禁用策略选择、创建和更新请求省略 `reportPolicy`，以及切回支持该能力的设备后恢复发送该字段。尚未在真实第二台设备上执行。 |
 | Detached Dispatch | `src/nsh-ui/src/dispatchObserver.ts` 通过游标观察目标事件重放，而不读取控制端本地会话存储。Detached job 尚未实现静默投递策略。 |
 
 各模块的针对性验证命令见所属 `AGENTS.md`。配置模型的语义判定准确率仍需针对实际提供商进行评估，解析器与策略测试无法替代。

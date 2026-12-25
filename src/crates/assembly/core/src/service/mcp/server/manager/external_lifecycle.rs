@@ -33,6 +33,10 @@ impl MCPServerManager {
         config.validate()?;
 
         let server_id = config.id.clone();
+        // Reserve the id before publishing either the config or its owner.
+        // A competing registration must not roll back the winner's scope.
+        let _operation_guard = self.try_begin_persisted_server_operation(&server_id)?;
+        let _lifecycle_guard = self.persisted_lifecycle.read().await;
         if self.runtime.contains(&server_id).await {
             return Err(OpenBitFunError::Configuration(format!(
                 "MCP server already exists: {}",
@@ -64,8 +68,11 @@ impl MCPServerManager {
         }
 
         if config.enabled && config.auto_start {
-            if let Err(error) = self.start_server(&server_id).await {
-                let _ = self.remove_ephemeral_server(&server_id).await;
+            if let Err(error) = self
+                .start_server_with_external_token(&server_id, None)
+                .await
+            {
+                let _ = self.remove_ephemeral_server_unlocked(&server_id).await;
                 return Err(error);
             }
         }
@@ -383,30 +390,34 @@ impl MCPServerManager {
 
     /// Removes a runtime-only MCP server and its registered tools without touching persisted config.
     pub async fn remove_ephemeral_server(&self, server_id: &str) -> OpenBitFunResult<()> {
+        let _operation_guard = self.try_begin_persisted_server_operation(server_id)?;
+        let _lifecycle_guard = self.persisted_lifecycle.read().await;
+        self.remove_ephemeral_server_unlocked(server_id).await
+    }
+
+    async fn remove_ephemeral_server_unlocked(&self, server_id: &str) -> OpenBitFunResult<()> {
         info!("Removing ephemeral MCP server: id={}", server_id);
 
-        if !self.runtime.contains(server_id).await {
-            self.runtime.remove_runtime_config(server_id).await;
-            self.clear_reconnect_state(server_id).await;
-            self.runtime.remove_catalog(server_id).await;
-            self.ephemeral_workspace_scopes
-                .write()
-                .await
-                .remove(server_id);
-            self.ephemeral_session_scopes
-                .write()
-                .await
-                .remove(server_id);
-            Self::unregister_mcp_tools(server_id).await;
-            return Ok(());
-        }
-
-        let stop_result = self.stop_server(server_id).await;
-        self.stop_connection_event_listener(server_id).await;
-        self.clear_reconnect_state(server_id).await;
-        self.runtime.remove_catalog(server_id).await;
         self.ephemeral_ready_servers.write().await.remove(server_id);
         self.ephemeral_start_tokens.write().await.remove(server_id);
+        if self.runtime.contains(server_id).await {
+            // Failed teardown retains its owner for the next retry. A refresh
+            // must never turn a session-only server into a global one.
+            if let Err(error) = self.stop_server_unlocked(server_id).await {
+                warn!(
+                    "Failed to stop ephemeral MCP server, retaining runtime ownership for retry: id={} error={}",
+                    server_id, error
+                );
+                return Err(error);
+            }
+            self.runtime.unregister(server_id).await?;
+        } else {
+            Self::unregister_mcp_tools(server_id).await;
+        }
+
+        self.runtime.remove_runtime_config(server_id).await;
+        self.clear_reconnect_state(server_id).await;
+        self.runtime.remove_catalog(server_id).await;
         self.ephemeral_workspace_scopes
             .write()
             .await
@@ -416,16 +427,6 @@ impl MCPServerManager {
             .await
             .remove(server_id);
 
-        if let Err(error) = stop_result {
-            warn!(
-                "Failed to stop ephemeral MCP server; retaining runtime ownership for retry: id={} error={}",
-                server_id, error
-            );
-            return Err(error);
-        }
-
-        self.runtime.unregister(server_id).await?;
-        self.runtime.remove_runtime_config(server_id).await;
         info!("Unregistered ephemeral MCP server: id={}", server_id);
         Ok(())
     }

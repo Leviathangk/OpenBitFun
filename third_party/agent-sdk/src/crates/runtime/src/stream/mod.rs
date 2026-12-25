@@ -867,11 +867,8 @@ impl StreamProcessor {
 
     /// Handle usage statistics
     fn handle_usage(&self, ctx: &mut StreamContext, response_usage: &UnifiedTokenUsage) {
-        match ctx.usage.as_mut() {
-            Some(existing) => existing.merge_from(response_usage),
-            None => ctx.usage = Some(response_usage.clone()),
-        }
-        let current = ctx.usage.as_ref().unwrap_or(response_usage);
+        let current = ctx.usage.get_or_insert_default();
+        current.merge_from(response_usage);
         debug!(
             "Received token usage stats: input={}, output={}, cached={:?}, total={}",
             current.prompt_token_count,
@@ -2179,6 +2176,26 @@ mod tests {
             cached_content_token_count: None,
             cache_creation_token_count: None,
         }
+    }
+
+    #[tokio::test]
+    async fn single_usage_chunk_without_total_counts_input_and_output() {
+        let response = UnifiedResponse {
+            text: Some("answer".into()),
+            usage: Some(UnifiedTokenUsage {
+                total_token_count: 0,
+                ..sample_usage(7)
+            }),
+            ..Default::default()
+        };
+        let result = process_params_stream(
+            &build_processor(),
+            iter([Ok(response)]),
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(result.usage.unwrap().total_token_count, 7);
     }
 
     fn memory_hidden_tag() -> HiddenTextTag {
