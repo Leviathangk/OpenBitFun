@@ -172,7 +172,7 @@ test('packaged NSH can generate turn ids on both HTTP LAN and secure origins', t
   }
 });
 
-test('NSH web paints native input text only once and leaves ordinary text runs intact', async t => {
+test('NSH web keeps native field values separate from ordinary text runs', async t => {
   if (!hasWebRuntime(false) || !hasWebRuntime(true)) {
     return t.skip('NSH web component is not installed');
   }
@@ -186,34 +186,29 @@ test('NSH web paints native input text only once and leaves ordinary text runs i
     // Exercise the staged mount operations without a WebAssembly engine or a graphics context.
     const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
       '\nPlayer.prototype', { document, navigator, window, TextEncoder, TextDecoder });
+    // NSH 0.11 queues text runs only for text blocks, even after a resize (longbridge/nsh#5973).
+    const player = Object.assign(Object.create(prototype), {
+      views: new Map(), styleClass: () => '', placeRun() {}, contentChanged() {}, wireInput() {},
+      fieldStop() {}, inputScrolled() {}, linkStops() {}, linkRing() {},
+    });
+    player.op_c(['c', 1, 'text']);
+    player.op_c(['c', 2, 'input']);
+    const el = player.view(2);
+    el._props = { label: 'Field' };
+    player.op_t(['t', 1, 0, 0, 0, 0, [[0, 0, 'Caption', 0, 0]], []]);
     for (const config of [{}, { multiline: true }, { secure: true }]) {
-      for (const textFirst of [true, false]) {
-        const el = document.createElement('div');
-        el._animation = {};
-        el._props = { label: 'Field' };
-        const player = Object.assign(Object.create(prototype), {
-          view: () => el, styleClass: () => '', placeRun() {}, contentChanged() {}, wireInput() {},
-          fieldStop() {}, inputScrolled() {}, linkStops() {}, linkRing() {},
-        });
-        const paint = text => player.op_t(['t', 1, 0, 0, 0, 0, [[0, 0, text, 0, 0]], []]);
-        const placeholder = 'Example';
-        if (textFirst) {
-          paint(placeholder);
-          assert.equal(el.querySelector('.nsh-run').textContent, placeholder);
-        }
-        player.op_in(['in', 1, { ...config, placeholder, editable: true }]);
-        const field = el.querySelector(config.multiline ? 'textarea' : 'input');
-        assert.equal(field.placeholder, placeholder);
-        assert.equal(field.getAttribute('aria-label'), 'Field');
-        if (config.secure) assert.equal(field.type, 'password');
-        assert.equal(el.querySelector('.nsh-run'), null);
-        const text = config.multiline ? 'Line 1\n\u4e2d\u6587' : 'Sample \u4e2d\u6587';
-        player.op_iv(['iv', 1, text, 0]);
-        paint(text);
-        assert.equal(field.value, text);
-        assert.equal(el.textContent, '');
-        assert.equal(field.getAttribute('aria-label'), 'Field');
-      }
+      player.op_in(['in', 2, { ...config, placeholder: 'Example', editable: true }]);
+      const field = el.querySelector(config.multiline ? 'textarea' : 'input');
+      assert.equal(field.placeholder, 'Example');
+      assert.equal(el.querySelectorAll('.nsh-field').length, 1);
+      if (config.secure) assert.equal(field.type, 'password');
+      const text = config.multiline ? 'Line 1\n\u4e2d\u6587' : 'Sample \u4e2d\u6587';
+      player.op_iv(['iv', 2, text, 0]);
+      assert.equal(field.value, text);
+      assert.equal(field.getAttribute('aria-label'), 'Field');
+      assert.equal(el.textContent, '');
+      assert.equal(el.querySelector('.nsh-run'), null);
+      assert.equal(player.view(1).querySelector('.nsh-run').textContent, 'Caption');
     }
   }
 });

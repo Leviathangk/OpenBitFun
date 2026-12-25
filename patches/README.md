@@ -59,6 +59,9 @@ CLI + `crates.io` `=0.11.0` crates) and keeps only product-essential patches
 under `patches/nsh-0.11.0/`.
 
 Retired in `v0.11.0` (shipped upstream in `longbridge/nsh` `v0.11.0`):
+- Web input text guard ([longbridge/nsh#5973](https://github.com/longbridge/nsh/pull/5973)).
+  The core queues text runs only for text blocks, including after an offscreen
+  input returns to view following a resize.
 - Desktop `TextView` link-scheme menus, the whole of `base.patch`
   ([longbridge/nsh#6495](https://github.com/longbridge/nsh/pull/6495)). Upstream
   matches local paths with the scheme `"path"`, not an empty string.
@@ -99,8 +102,11 @@ before `src/apps/desktop-nsh/native/src/file_dialogs.rs` moved to NSH's.
 
 ### Web runtime (`web.patch`)
 
-`web.patch` prevents `nsh.js` from painting a duplicate DOM text run layer on
-views backed by a native `<input>` or `<textarea>` (`op_t` / `op_in`).
+`web.patch` reduces compositor layers by omitting zero-degree X/Y rotations
+from flat transforms and showing small idle canvases as images until the
+next draw. Track [longbridge/nsh#7996](https://github.com/longbridge/nsh/pull/7996)
+and [longbridge/nsh#7995](https://github.com/longbridge/nsh/pull/7995) when
+upgrading.
 
 Verify the web runtime (including upstream's LAN `randomUUID` fix) with:
 

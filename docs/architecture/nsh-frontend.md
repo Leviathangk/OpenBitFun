@@ -657,8 +657,8 @@ generated `.d.ts` contracts. Check every item below in the same change:
      already shipped instead of carrying dead patches forward.
    - Rebase remaining minimal patches (`OPENBITFUN_NSH_DEV_SERVER` exit code
      `75`, Windows 125% DirectWrite hinting threshold and file-dialog working
-     directory, `web.patch` native input guard and layer savings, and
-     `harmonyos.patch`) into
+     directory, `web.patch` layer savings for flat transforms and small
+     canvases, and `harmonyos.patch`) into
      `patches/nsh-<version>/`, and delete the previous `patches/nsh-<old>/`
      directory. Prefer an adapter revision that supports the new NSH over the
      version port in `harmonyos.patch`, and drop that part once there is one.
