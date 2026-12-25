@@ -1900,12 +1900,12 @@ const DEV_FIXTURES = {
     DEV_SESSION_TURNS[sessionId] = [];
     return created;
   },
-  save_session_metadata: args => {
-    const req = payloadOf(args);
-    const id = req.session_id || req.sessionId;
-    const found = devSessions.find(s => s.sessionId === id);
-    if (found && typeof req.session_name === "string") found.sessionName = req.session_name;
-    return null;
+  update_session_title: args => {
+    const { sessionId, title } = payloadOf(args);
+    const found = devSessions.find(s => s.sessionId === sessionId);
+    if (!found) throw new Error(`Session not found: ${sessionId}`);
+    found.sessionName = title.trim();
+    return found.sessionName;
   },
   list_device_archived_sessions: args => {
     const { filter_workspace_id: workspace, query } = payloadOf(args);

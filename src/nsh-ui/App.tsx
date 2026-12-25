@@ -152,7 +152,6 @@ import {
   flushShellLayout,
   persistShellLayout,
   recentWorkspaces,
-  renameSession,
   runningTurns,
   selectSession,
   sessionGrouping,

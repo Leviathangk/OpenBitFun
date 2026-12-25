@@ -723,8 +723,11 @@ test("sessions scene repaints reactively across the shared dark and light palett
   expect(app.spanStyle("NavPanel.tsx").color).toBe("#6a6a6aff");
 });
 
-test("rename sends the whole session record the host deserializes", async () => {
+test("a refused rename keeps the original session title and reports the error", async () => {
   const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => (data as { action: string }).action === "update_session_title"
+    ? { ok: false, error: "Rename refused by the host" } : invoke(data);
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.press("thread-actions-trigger");
@@ -733,21 +736,10 @@ test("rename sends the whole session record the host deserializes", async () => 
   await app.clear("session-rename");
   await app.type("session-rename", "Renamed session");
   await app.press("Save");
-  const request = backend.calls.find(call => call.action === "save_session_metadata")?.request as
-    | { metadata: Record<string, unknown>; fields: string[] }
-    | undefined;
-  expect(request?.fields).toEqual(["sessionName"]);
-  expect(request?.metadata).toMatchObject({
-    sessionId: "session-1",
-    sessionName: "Renamed session",
-    agentType: "Standard",
-    status: "active",
-  });
-  for (const field of ["modelName", "createdAt", "lastActiveAt", "turnCount", "messageCount", "toolCallCount"]) {
-    expect(field in (request?.metadata ?? {})).toBe(true);
-  }
-  // Fields this surface adds while normalizing never reach the host record.
-  expect("persistedStatus" in (request?.metadata ?? {})).toBe(false);
+  await app.waitFor("Rename refused by the host");
+  expect(app.shows("id:session-header >> text:NSH skeleton")).toBe(true);
+  expect(app.shows("id:sidebar-session-session-1 >> text:NSH skeleton")).toBe(true);
+  expect(backend.actions()).not.toContain("save_session_metadata");
 });
 
 test("a persisted round keeps its order and every tool card shows its result", async () => {
