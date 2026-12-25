@@ -176,7 +176,7 @@ export const DEFAULT_DIRECTORY_GROUPS = [
     kind: 'feature',
     order: 6,
     titleZh: '应用创作、发布与桌面伴侣',
-    titleEn: 'Creative apps, publishing, voice & companions',
+    titleEn: 'Creative apps, publishing & companions',
     descriptionZh: '一句话创作 Mini Apps 与对话可视化图表、通过智能体发布 Pages 网页，以及在桌面摆放像素伙伴与实时小卡片。',
     descriptionEn: 'Build Mini Apps and chat visualizations, publish Pages through your agent, and keep a pixel companion or live cards on your desktop.',
   },
