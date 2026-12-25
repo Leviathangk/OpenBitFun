@@ -9,6 +9,8 @@ import test from 'node:test';
 import { findMatchingNsh } from '../../scripts/ci/install-nsh.mjs';
 
 import {
+  DEFAULT_DIRECTORY_GROUPS,
+  deriveFallbackEntryPath,
   normalizePlaybookCatalog,
   resolveAdjacentCapabilities,
   resolveRelatedCapabilities,
@@ -239,4 +241,53 @@ test('playbook normalizer provides human fallbacks and honors additive schema en
   const adjacent = resolveAdjacentCapabilities(enriched, enriched.capabilities[1].id);
   assert.equal(adjacent.previous?.id, enriched.capabilities[0].id);
   assert.equal(adjacent.next?.id, enriched.capabilities[2].id);
+});
+
+test('playbook fallback defaults stay aligned with the 2.0 capability roster and language-neutral shortcuts', () => {
+  assert.equal(DEFAULT_DIRECTORY_GROUPS.length, 11);
+  assert.deepEqual(
+    DEFAULT_DIRECTORY_GROUPS.map(({ id }) => id),
+    [
+      'start-workspace',
+      'ai-collaboration',
+      'coding-workbench',
+      'remote-devices',
+      'skills-automation',
+      'creative-companion',
+      'settings-ai',
+      'settings-tools',
+      'settings-dev',
+      'settings-app',
+      'settings-data',
+    ],
+  );
+
+  const stripped = normalizePlaybookCatalog({
+    ...catalog,
+    playbook: undefined,
+    capabilities: catalog.capabilities.map(({
+      directoryGroupId: _directoryGroupId,
+      order: _order,
+      entryPathZh: _entryPathZh,
+      entryPathEn: _entryPathEn,
+      shortcut: _shortcut,
+      relatedIds: _relatedIds,
+      ...rest
+    }) => rest),
+  });
+
+  assert.equal(stripped.playbook.hero.quickQueriesZh.length, 6);
+  assert.equal(stripped.playbook.hero.quickQueriesEn.length, 6);
+  assert.equal(stripped.playbook.gettingStarted.length, 5);
+  assert.equal(stripped.playbook.scenarios.length, 6);
+  assert.equal(stripped.playbook.directoryGroups.length, 11);
+  assert.equal(stripped.capabilities.length, catalog.capabilities.length);
+
+  for (const capability of stripped.capabilities) {
+    assert.notEqual(capability.entryPathZh, deriveFallbackEntryPath(capability, 'zh'), `${capability.id} fell back to generic ZH path`);
+    assert.notEqual(capability.entryPathEn, deriveFallbackEntryPath(capability, 'en'), `${capability.id} fell back to generic EN path`);
+    assert.equal(/[\u4e00-\u9fff]/u.test(capability.shortcut), false, `${capability.id} fallback shortcut must stay language-neutral`);
+    assert.equal(capability.relatedIds.includes('feature.desktop-cards'), false, `${capability.id} references retired feature.desktop-cards`);
+    assert.ok(resolveRelatedCapabilities(stripped, capability).length >= 2, `${capability.id} needs >= 2 related guides`);
+  }
 });
