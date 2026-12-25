@@ -104,6 +104,7 @@ import {
   IconButton,
   InlineBanner,
   InlineDeleteConfirm,
+  LoadingSpinner,
   SegmentedTabs,
   type SegmentedTabOption,
 } from "../ui/primitives";
@@ -119,7 +120,7 @@ import {
 } from "../ui/studio";
 import { CardsSection } from "../ui/cardView"; // wave22-p3
 import { SpacePinButton, SpaceStatusLabel, SpaceSystemAppRow, SpaceWindowButton } from "../ui/SpaceDetailActions";
-import { ResourceList, ResourceRow, ResourceSkeleton } from "../ui/ResourceList";
+import { ResourceList, ResourceRow } from "../ui/ResourceList";
 import { SpaceIcon, spaceIconName } from "../ui/SpaceIcon";
 import { changeSpaceSystemApp, spaceSystemAppBusy, spaceSystemAppScope } from "../spaceSystemAppStore";
 import { cardsDeviceForLibrary, loadDeviceCards } from "../desktopCardsStore"; // wave22-p3
@@ -1205,7 +1206,7 @@ export function SpacesScene(props: { embedded?: boolean; artwork: ArtworkFlight 
                   }
                 >
                   <If when={spaces().length === 0 && spacesBusy() && spacesInitialLoad()}>
-                    <ResourceSkeleton />
+                    <LoadingSpinner />
                   </If>
                   <If when={!hasFilters() && spaces().length === 0 && !spacesError() && !(spacesBusy() && spacesInitialLoad())}>
                     <StudioEmpty

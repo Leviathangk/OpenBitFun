@@ -14,7 +14,7 @@ import {
 import { compactLayout, controlHeight, layout, palette, radii, space, textStyle } from "../theme";
 import { Icon } from "./icons";
 import { FloatingNotice, ModalDialog, pushToast } from "./overlays";
-import { Badge, Button, focusRingStyle, InlineDeleteConfirm, SkeletonBlock } from "./primitives";
+import { Badge, Button, focusRingStyle, InlineDeleteConfirm, LoadingSpinner } from "./primitives";
 import { externalSessionSourceLabel } from "../externalSession";
 import type { WorkspaceActionTarget } from "./workspaceActions";
 
@@ -243,7 +243,7 @@ export function WorkspaceSessionBatchDialog(): JSX.Element {
             {tr("sessionBatch.selection", { count: selected().size, total: rows().length })}
           </Text>
         </View>
-        <If when={loading()}><SkeletonBlock height={sessionRowMinHeight()} /></If>
+        <If when={loading()}><LoadingSpinner /></If>
         <If when={notice()}>
           {message => <FloatingNotice tone="danger" message={message()} />}
         </If>

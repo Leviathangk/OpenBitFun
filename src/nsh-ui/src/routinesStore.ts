@@ -103,6 +103,8 @@ export interface CalendarCell {
 }
 
 export const routines = signal<CronJobRecord[]>([]);
+/** A loaded empty list stays on screen during refresh, just like a populated one. */
+export const routinesLoaded = signal(false);
 export const routinesBusy = signal(false);
 export const routinesError = signal("");
 export const routineFilter = signal<RoutineFilter>("all");
@@ -659,6 +661,7 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
   const ticket = ++routinesLoadTicket;
   if (scope !== routinesScope) {
     routinesScope = scope;
+    routinesLoaded.set(false);
     routines.set([]);
     selectedCalendarDay.set("");
     const today = new Date();
@@ -683,6 +686,7 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
     if (!isCurrent()) return;
     const list = (Array.isArray(raw) ? raw : []).map(item => normalizeJob(item ?? {}));
     routines.set(list);
+    routinesLoaded.set(true);
     if (!workspaceId) void refreshRoutineOccurrences();
   } catch (error) {
     if (isCurrent()) routinesError.set(error instanceof Error ? error.message : String(error));

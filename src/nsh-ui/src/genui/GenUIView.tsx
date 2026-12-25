@@ -38,7 +38,7 @@ import { ChoiceIndicator } from "../ui/ChoiceIndicator";
 import { createMarkdownStyles } from "../ui/markdown";
 import { createPopupFade, MOTION_DURATION, paintTransition, pressTransition, tactileActiveStyle, desktopWheelLineHeight } from "../ui/motion";
 import { SelectDropdown, pushToast } from "../ui/overlays";
-import { Button, IconButton, SegmentedTabs, focusRingStyle, type ButtonVariant } from "../ui/primitives";
+import { Button, IconButton, LoadingSpinner, SegmentedTabs, focusRingStyle, type ButtonVariant } from "../ui/primitives";
 import type { ToolRunState } from "../ui/toolCards";
 import { svgDrawing, type SvgShape } from "./svgDrawing";
 import { genuiDocumentOf, type GenUIDocument } from "./genuiSource";
@@ -90,8 +90,8 @@ interface GenContext {
 // --- Entry point -------------------------------------------------------------------
 
 /**
- * The transcript item of a GenerativeUI call: the rendered application, a quiet
- * placeholder while its first statements stream, or nothing for a failed
+ * The transcript item of a GenerativeUI call: the rendered application, a small
+ * spinner while its first statements stream, or nothing for a failed
  * candidate (the model repairs it in a later call, as on the desktop).
  */
 export function GenUIToolItem(props: {
@@ -114,7 +114,7 @@ export function GenUIToolItem(props: {
       when={doc()}
       else={
         <If when={props.status === "running"} else={<If when={props.status !== "failed"}>{props.fallback}</If>}>
-          <GenUIPlaceholder />
+          <LoadingSpinner accessibilityLabel="genui-generating" accessibilityDescription={tr("genui.generating")} />
         </If>
       }
     >
@@ -156,31 +156,6 @@ export function GenUIToolItem(props: {
         </If>
       )}
     </If>
-  );
-}
-
-function GenUIPlaceholder() {
-  return (
-    <View
-      accessibilityLabel="genui-generating"
-      style={{
-        width: "100%",
-        minWidth: 0,
-        maxWidth: "100%",
-        gap: themeSpace.sm,
-        paddingVertical: themeSpace.md,
-        paddingHorizontal: themeSpace.lg,
-        borderRadius: radii.lg,
-        borderCurve: "continuous",
-        backgroundColor: palette().surfaceSubtle,
-      }}
-    >
-      <View style={{ width: "40%", height: themeSpace.md, borderRadius: radii.sm, backgroundColor: palette().skeletonBg }} />
-      <View style={{ width: "70%", height: themeSpace.sm + themeSpace.hair, borderRadius: radii.sm, backgroundColor: palette().skeletonBg }} />
-      <Text style={{ color: palette().textMuted, fontSize: textSize(12), lineHeight: textLineHeight(12, 1.4) }}>
-        {tr("genui.generating")}
-      </Text>
-    </View>
   );
 }
 
