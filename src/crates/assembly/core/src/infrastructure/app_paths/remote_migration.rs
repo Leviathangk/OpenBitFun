@@ -107,9 +107,9 @@ pub(super) fn migrate_legacy_remote_runtime_dir(
     if legacy_root == runtime_root || !legacy_root.is_dir() {
         return runtime_root.to_path_buf();
     }
-    if is_symlink_or_reparse(legacy_root) {
+    if is_symlink_or_reparse(legacy_root) || is_symlink_or_reparse(runtime_root) {
         warn!(
-            "Cannot migrate legacy remote workspace runtime from a linked directory: source={}, destination={}",
+            "Cannot migrate legacy remote workspace runtime across a linked directory: source={}, destination={}",
             legacy_root.display(),
             runtime_root.display()
         );
@@ -371,6 +371,15 @@ fn merge_legacy_sessions_dir(
     }
 
     let staging_root = runtime_root.join(LEGACY_MIGRATION_STAGING_DIR);
+    if is_symlink_or_reparse(&staging_root) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!(
+                "linked migration staging directory: {}",
+                staging_root.display()
+            ),
+        ));
+    }
     let mut merged_any = false;
     let mut merge_result: io::Result<()> = Ok(());
 
@@ -389,30 +398,24 @@ fn merge_legacy_sessions_dir(
         }
 
         let dest_path = dest_sessions.join(&name);
-        let step_result = if is_dir {
-            if !dest_path.exists() {
-                fs::rename(&src_path, &dest_path).map(|()| true)
-            } else {
-                merge_conflicting_session_dir(
-                    &src_path,
-                    &name,
-                    source_sessions,
-                    dest_sessions,
-                    &staging_root,
-                    fault_hook,
-                )
-            }
-        } else if !dest_path.exists() {
-            fs::rename(&src_path, &dest_path).map(|()| true)
-        } else {
-            merge_conflicting_root_file(
+        let step_result = match entry_exists(&dest_path) {
+            Err(error) => Err(error),
+            Ok(false) => fs::rename(&src_path, &dest_path).map(|()| true),
+            Ok(true) if is_dir => merge_conflicting_session_dir(
+                &src_path,
+                &name,
+                source_sessions,
+                dest_sessions,
+                &staging_root,
+                fault_hook,
+            ),
+            Ok(true) => merge_conflicting_root_file(
                 &src_path,
                 &dest_path,
                 &name,
                 source_sessions,
                 dest_sessions,
-                &staging_root,
-            )
+            ),
         };
 
         match step_result {
@@ -440,7 +443,9 @@ fn merge_legacy_sessions_dir(
         }
     }
 
-    cleanup_staging_root(&staging_root);
+    // Only remove an empty staging directory. Other temporary entries may
+    // still belong to another process or an interrupted migration.
+    let _ = fs::remove_dir(&staging_root);
 
     fs::remove_dir(source_sessions)?;
     info!(
@@ -449,6 +454,16 @@ fn merge_legacy_sessions_dir(
         dest_sessions.display()
     );
     Ok(())
+}
+
+// Rename replaces a dangling link even though Path::exists follows it and
+// reports false. Only a missing directory entry is safe to use.
+fn entry_exists(path: &Path) -> io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 fn merge_conflicting_session_dir(
@@ -476,7 +491,7 @@ fn merge_conflicting_session_dir(
         }
 
         let candidate_dest = dest_sessions.join(&candidate);
-        if candidate_dest.exists() {
+        if entry_exists(&candidate_dest)? {
             if !is_symlink_or_reparse(&candidate_dest)
                 && candidate_dest.is_dir()
                 && verify_migrated_session_matches(src_dir, &candidate_dest, old_id, &candidate)?
@@ -488,7 +503,7 @@ fn merge_conflicting_session_dir(
             }
             continue;
         }
-        if source_sessions.join(&candidate).exists() {
+        if entry_exists(&source_sessions.join(&candidate))? {
             continue;
         }
         chosen_id = Some(candidate);
@@ -538,7 +553,6 @@ fn merge_conflicting_root_file(
     file_name: &str,
     source_sessions: &Path,
     dest_sessions: &Path,
-    staging_root: &Path,
 ) -> io::Result<bool> {
     let src_bytes = fs::read(src_file)?;
     if !is_symlink_or_reparse(dest_file) && dest_file.is_file() && fs::read(dest_file)? == src_bytes
@@ -562,7 +576,7 @@ fn merge_conflicting_root_file(
             None => format!("{stem}{suffix}"),
         };
         let candidate_dest = dest_sessions.join(&candidate);
-        if candidate_dest.exists() {
+        if entry_exists(&candidate_dest)? {
             if !is_symlink_or_reparse(&candidate_dest)
                 && candidate_dest.is_file()
                 && fs::read(&candidate_dest)? == src_bytes
@@ -572,7 +586,7 @@ fn merge_conflicting_root_file(
             }
             continue;
         }
-        if source_sessions.join(&candidate).exists() {
+        if entry_exists(&source_sessions.join(&candidate))? {
             continue;
         }
         chosen_name = Some(candidate);
@@ -586,11 +600,8 @@ fn merge_conflicting_root_file(
         )
     })?;
 
-    fs::create_dir_all(staging_root)?;
-    let staging_file = staging_root.join(format!("{preserved_name}.tmp"));
-    write_file_durable(&staging_file, &src_bytes)?;
-    fs::rename(&staging_file, dest_sessions.join(&preserved_name))?;
-    fs::remove_file(src_file)?;
+    // Like non-conflicting files, these require no content rewrite.
+    fs::rename(src_file, dest_sessions.join(&preserved_name))?;
     Ok(true)
 }
 
@@ -609,29 +620,6 @@ fn invalidate_destination_derived_caches(dest_sessions: &Path) {
             }
         }
     }
-}
-
-fn cleanup_staging_root(staging_root: &Path) {
-    if !staging_root.is_dir() {
-        return;
-    }
-    if let Ok(entries) = fs::read_dir(staging_root) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path
-                .file_name()
-                .and_then(OsStr::to_str)
-                .is_some_and(|name| name.ends_with(".tmp"))
-            {
-                if path.is_dir() {
-                    let _ = fs::remove_dir_all(&path);
-                } else {
-                    let _ = fs::remove_file(&path);
-                }
-            }
-        }
-    }
-    let _ = fs::remove_dir(staging_root);
 }
 
 fn is_derived_source_session_root_file(name: &str) -> bool {
@@ -698,7 +686,9 @@ fn relative_posix_path(root: &Path, path: &Path) -> io::Result<String> {
     let text = rel
         .to_str()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "non-UTF8 relative path"))?;
-    Ok(text.replace('\\', "/"))
+    // These are host-local artifact names. On Unix a backslash is a literal
+    // filename byte, so replacing it could collapse two files into one.
+    Ok(text.replace(std::path::MAIN_SEPARATOR, "/"))
 }
 
 fn tree_fingerprint_hex8(root: &Path) -> io::Result<String> {
@@ -774,7 +764,7 @@ fn verify_migrated_session_matches(
 }
 
 fn write_file_durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let mut file = fs::File::create(path)?;
+    let mut file = fs::File::create_new(path)?;
     file.write_all(bytes)?;
     file.sync_all()?;
     Ok(())
@@ -1364,6 +1354,79 @@ mod tests {
             b"legacy-copy"
         );
         assert!(!fx.runtime.join(LEGACY_MIGRATION_STAGING_DIR).exists());
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn remote_runtime_migration_keeps_distinct_unix_artifact_names() {
+        let fx = RemoteMigrationFixture::new();
+        let legacy = fx.legacy.join("sessions/dup");
+        fs::create_dir_all(legacy.join("artifacts")).unwrap();
+        fs::create_dir_all(fx.runtime.join("sessions/dup")).unwrap();
+        fs::write(legacy.join("artifacts/note"), b"nested").unwrap();
+        fs::write(legacy.join(r"artifacts\note"), b"literal").unwrap();
+        let preserved = fx.runtime.join("sessions").join(format!(
+            "dup-legacy-{}",
+            tree_fingerprint_hex8(&legacy).unwrap()
+        ));
+
+        assert_eq!(
+            fx.pm.remote_workspace_runtime_root(fx.host, fx.remote_root),
+            fx.runtime
+        );
+        assert_eq!(
+            fs::read(preserved.join("artifacts/note")).unwrap(),
+            b"nested"
+        );
+        assert_eq!(
+            fs::read(preserved.join(r"artifacts\note")).unwrap(),
+            b"literal"
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn remote_runtime_migration_preserves_dangling_links_and_unrelated_staging_files() {
+        let fx = RemoteMigrationFixture::new();
+        let dest = fx.runtime.join("sessions");
+        let staging = fx.runtime.join(LEGACY_MIGRATION_STAGING_DIR);
+        fs::create_dir_all(&dest).unwrap();
+        fs::create_dir(&staging).unwrap();
+        fs::write(staging.join("other.tmp"), b"other").unwrap();
+        fs::create_dir_all(fx.legacy.join("sessions")).unwrap();
+        fs::write(fx.legacy.join("sessions/note.txt"), b"legacy").unwrap();
+        let hash = super::bytes_fingerprint_hex8(b"legacy");
+        let first = dest.join("note.txt");
+        let second = dest.join(format!("note-legacy-{hash}.txt"));
+        for link in [&first, &second] {
+            std::os::unix::fs::symlink("unavailable", link).unwrap();
+        }
+
+        let root = fx.pm.remote_workspace_runtime_root(fx.host, fx.remote_root);
+        assert_eq!(root, fx.runtime);
+        assert!(first.is_symlink() && second.is_symlink());
+        assert_eq!(
+            fs::read(dest.join(format!("note-legacy-{hash}-2.txt"))).unwrap(),
+            b"legacy"
+        );
+        assert_eq!(fs::read(staging.join("other.tmp")).unwrap(), b"other");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn remote_runtime_migration_refuses_linked_staging_before_moving_sessions() {
+        let fx = RemoteMigrationFixture::new();
+        fs::create_dir_all(fx.legacy.join("sessions/one")).unwrap();
+        fs::create_dir_all(fx.runtime.join("sessions")).unwrap();
+        let other = fx.runtime.join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("keep.tmp"), b"keep").unwrap();
+        std::os::unix::fs::symlink(&other, fx.runtime.join(LEGACY_MIGRATION_STAGING_DIR)).unwrap();
+
+        let root = fx.pm.remote_workspace_runtime_root(fx.host, fx.remote_root);
+        assert!(other.join("keep.tmp").is_file());
+        assert_eq!(root, fx.legacy);
+        assert!(fx.legacy.join("sessions/one").is_dir());
     }
 
     #[test]
