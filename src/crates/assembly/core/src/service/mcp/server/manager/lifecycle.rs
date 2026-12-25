@@ -263,7 +263,7 @@ impl MCPServerManager {
         self.stop_server_unlocked(server_id).await
     }
 
-    async fn stop_server_unlocked(&self, server_id: &str) -> OpenBitFunResult<()> {
+    pub(super) async fn stop_server_unlocked(&self, server_id: &str) -> OpenBitFunResult<()> {
         info!("Stopping MCP server: id={}", server_id);
 
         self.stop_connection_event_listener(server_id).await;
@@ -568,22 +568,27 @@ impl MCPServerManager {
     pub async fn shutdown(&self) -> OpenBitFunResult<()> {
         info!("Shutting down all MCP servers");
 
+        let _lifecycle_guard = self.persisted_lifecycle.write().await;
         for (_, cancelled) in self.ephemeral_retirements.write().await.drain() {
             cancelled.store(true, Ordering::Release);
         }
         self.ephemeral_ready_servers.write().await.clear();
         self.ephemeral_start_tokens.write().await.clear();
-        self.ephemeral_workspace_scopes.write().await.clear();
-        self.ephemeral_session_scopes.write().await.clear();
-
         let server_ids = self.runtime.get_all_server_ids().await;
-        for server_id in server_ids {
-            if let Err(e) = self.stop_server(&server_id).await {
+        for server_id in &server_ids {
+            if let Err(e) = self.stop_server_unlocked(server_id).await {
                 error!("Failed to stop MCP server: id={} error={}", server_id, e);
             }
         }
 
         self.runtime.clear_registry().await?;
+        // Clearing the process registry leaves runtime-only configs intact.
+        // Discard those before dropping scopes so they cannot restart unscoped.
+        for server_id in server_ids {
+            self.runtime.remove_runtime_config(&server_id).await;
+        }
+        self.ephemeral_workspace_scopes.write().await.clear();
+        self.ephemeral_session_scopes.write().await.clear();
         self.runtime.clear_all_reconnect_state().await;
         self.runtime.clear_catalog().await;
         self.pending_interactions.write().await.clear();
