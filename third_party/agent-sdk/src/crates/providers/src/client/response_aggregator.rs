@@ -1,4 +1,4 @@
-use crate::stream::UnifiedResponse;
+use crate::stream::{UnifiedResponse, UnifiedTokenUsage};
 use crate::tool_call_accumulator::{PendingToolCalls, ToolCallBoundary, ToolCallStreamKey};
 use crate::types::{GeminiResponse, GeminiUsage, ToolCall};
 use anyhow::Result;
@@ -31,7 +31,7 @@ async fn aggregate_stream_response_inner(
     let mut full_text = String::new();
     let mut full_reasoning = String::new();
     let mut finish_reason = None;
-    let mut usage: Option<crate::types::GeminiUsage> = None;
+    let mut usage: Option<UnifiedTokenUsage> = None;
     let mut provider_metadata: Option<serde_json::Value> = None;
 
     let mut tool_calls: Vec<ToolCall> = Vec::new();
@@ -130,21 +130,7 @@ async fn aggregate_stream_response_inner(
                 }
 
                 if let Some(chunk_usage) = chunk_usage {
-                    match usage.as_mut() {
-                        Some(existing) => {
-                            let mut merged = crate::stream::UnifiedTokenUsage {
-                                prompt_token_count: existing.prompt_token_count,
-                                candidates_token_count: existing.candidates_token_count,
-                                total_token_count: existing.total_token_count,
-                                reasoning_token_count: existing.reasoning_token_count,
-                                cached_content_token_count: existing.cached_content_token_count,
-                                cache_creation_token_count: existing.cache_creation_token_count,
-                            };
-                            merged.merge_from(&chunk_usage);
-                            *existing = unified_usage_to_gemini_usage(merged);
-                        }
-                        None => usage = Some(unified_usage_to_gemini_usage(chunk_usage)),
-                    }
+                    usage.get_or_insert_default().merge_from(&chunk_usage);
                 }
 
                 if let Some(chunk_provider_metadata) = chunk_provider_metadata {
@@ -187,15 +173,13 @@ async fn aggregate_stream_response_inner(
         reasoning_content: (!full_reasoning.is_empty()).then_some(full_reasoning),
         tool_calls: (!tool_calls.is_empty() || (preserve_tool_presence && saw_tool_call))
             .then_some(tool_calls),
-        usage,
+        usage: usage.map(unified_usage_to_gemini_usage),
         finish_reason,
         provider_metadata,
     })
 }
 
-pub(crate) fn unified_usage_to_gemini_usage(
-    usage: crate::stream::UnifiedTokenUsage,
-) -> GeminiUsage {
+pub(crate) fn unified_usage_to_gemini_usage(usage: UnifiedTokenUsage) -> GeminiUsage {
     GeminiUsage {
         prompt_token_count: usage.prompt_token_count,
         candidates_token_count: usage.candidates_token_count,
@@ -203,5 +187,41 @@ pub(crate) fn unified_usage_to_gemini_usage(
         reasoning_token_count: usage.reasoning_token_count,
         cached_content_token_count: usage.cached_content_token_count,
         cache_creation_token_count: usage.cache_creation_token_count,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn aggregate_usage_with_missing_or_partial_totals() {
+        let chunk = |input, output, total| {
+            Ok(UnifiedResponse {
+                usage: Some(UnifiedTokenUsage {
+                    prompt_token_count: input,
+                    candidates_token_count: output,
+                    total_token_count: total,
+                    cached_content_token_count: (input > 0).then_some(80),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            })
+        };
+        for chunks in [
+            vec![chunk(100, 4, 0)],
+            vec![chunk(100, 0, 100), chunk(0, 4, 4)],
+        ] {
+            let response = aggregate_stream_response(StreamResponse {
+                stream: Box::pin(futures::stream::iter(chunks)),
+                raw_sse_rx: None,
+                trace_handle: None,
+            })
+            .await
+            .unwrap();
+            let usage = response.usage.unwrap();
+            assert_eq!(usage.total_token_count, 104);
+            assert_eq!(usage.cached_content_token_count, Some(80));
+        }
     }
 }

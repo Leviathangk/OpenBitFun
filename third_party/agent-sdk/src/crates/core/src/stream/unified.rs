@@ -90,7 +90,7 @@ impl fmt::Debug for UnifiedResponse {
 }
 
 /// Unified token usage statistics
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UnifiedTokenUsage {
     pub prompt_token_count: u32,
     pub candidates_token_count: u32,
@@ -122,13 +122,18 @@ impl UnifiedTokenUsage {
         if next.candidates_token_count > 0 {
             self.candidates_token_count = next.candidates_token_count;
         }
-        if next.total_token_count > 0 {
-            self.total_token_count = next.total_token_count;
-        } else {
-            self.total_token_count = self
-                .prompt_token_count
-                .saturating_add(self.candidates_token_count);
-        }
+        // A complete report can count reasoning differently from the unified
+        // fields. Trust its total, but never substitute a chunk's subtotal for
+        // the full request when retaining an earlier input or output count.
+        let sum = self
+            .prompt_token_count
+            .saturating_add(self.candidates_token_count);
+        self.total_token_count = match (next.prompt_token_count, next.candidates_token_count) {
+            (0, 0) => self.total_token_count.max(next.total_token_count),
+            (0, _) | (_, 0) => self.total_token_count.max(next.total_token_count).max(sum),
+            _ if next.total_token_count > 0 => next.total_token_count,
+            _ => sum,
+        };
         if let Some(reasoning) = next.reasoning_token_count {
             if reasoning > 0 || self.reasoning_token_count.is_none() {
                 self.reasoning_token_count = Some(reasoning);
@@ -144,5 +149,43 @@ impl UnifiedTokenUsage {
                 self.cache_creation_token_count = Some(creation);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UnifiedTokenUsage;
+
+    fn usage(input: u32, output: u32, total: u32) -> UnifiedTokenUsage {
+        UnifiedTokenUsage {
+            prompt_token_count: input,
+            candidates_token_count: output,
+            total_token_count: total,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn complete_provider_total_survives_empty_updates() {
+        let mut accumulated = UnifiedTokenUsage::default();
+        let mut chunk = usage(10, 6, 14);
+        chunk.reasoning_token_count = Some(2);
+        accumulated.merge_from(&chunk);
+        accumulated.merge_from(&UnifiedTokenUsage::default());
+        assert_eq!(accumulated.total_token_count, 14);
+    }
+
+    #[test]
+    fn partial_usage_keeps_total_consistent_with_merged_counts() {
+        let mut accumulated = usage(1000, 0, 1000);
+        accumulated.cached_content_token_count = Some(800);
+        accumulated.merge_from(&usage(0, 40, 40));
+        assert_eq!(accumulated.total_token_count, 1040);
+        assert_eq!(accumulated.cached_content_token_count, Some(800));
+        accumulated.merge_from(&usage(1000, 45, 1050));
+        accumulated.merge_from(&usage(0, 0, 0));
+        assert_eq!(accumulated.total_token_count, 1050);
+        accumulated.merge_from(&usage(0, u32::MAX, 0));
+        assert_eq!(accumulated.total_token_count, u32::MAX);
     }
 }
