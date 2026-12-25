@@ -941,8 +941,10 @@ Each source has its own name, API format (**skills.sh** or **SkillHub**), deploy
 root URL, optional Bearer API token and enabled state. Include any deployment
 subpath, but do not append `/api/search` or `/api/v1` to the root URL.
 
-All enabled sources are searched concurrently. Results are interleaved, labelled
-with their market name, and retain their installation identity. Errors from one
+All enabled sources are searched concurrently. You can add the same URL more
+than once with different accounts. Give each account a distinct name so you can
+identify its results. If two sources return the same Skill, both entries appear.
+SkillHub downloads use the credentials of the selected source. Errors from one
 source are shown without hiding successful sources. The original `SKILLS_API_URL`
 environment override applies to the default official skills.sh URL; an explicitly
 configured custom URL takes precedence. Disabling or deleting the official source

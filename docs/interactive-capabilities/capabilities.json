@@ -4,8 +4,8 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "4dcc708c9d94f1e18e81fd235241bd7b95ae8a80b55240a3eca410a6a6ce87a6",
-  "ownerDigest": "6b7e3ff34a3a8e35c5a10892053f247752d02963e535699ea4d58954aa500e0a",
+  "digest": "53cf0d59b1f1c255c4bc7884157cc5e51d4aeb69d493aaa3d4ebca8096dce025",
+  "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
   "searchAcceptance": [
     {
       "id": "native-office-generation",
@@ -7614,6 +7614,11 @@
           },
           "package": {
             "maxLength": 512,
+            "minLength": 1,
+            "type": "string"
+          },
+          "sourceId": {
+            "description": "Source ID returned with the chosen marketplace result.",
             "minLength": 1,
             "type": "string"
           },
@@ -32049,6 +32054,11 @@
               },
               "package": {
                 "maxLength": 512,
+                "minLength": 1,
+                "type": "string"
+              },
+              "sourceId": {
+                "description": "Source ID returned with the chosen marketplace result.",
                 "minLength": 1,
                 "type": "string"
               },

@@ -16,6 +16,7 @@ async function openLibraryTab(app: OpenApp, tab: "agents" | "skills"): Promise<v
 interface StudioMockOptions extends BackendOptions {
   skillConfigsShape?: "report" | "array";
   marketShape?: "diagnostics" | "array" | "invalid";
+  marketItems?: Array<Record<string, unknown>>;
   getMarketSettings?: () => unknown;
   saveMarketSources?: () => unknown;
   initialDisabledSkills?: string[];
@@ -23,7 +24,7 @@ interface StudioMockOptions extends BackendOptions {
 }
 
 const marketSettings = {
-  sources: [{ id: "skills-sh", name: "skills.sh", provider: "skills-sh", url: "https://skills.sh", enabled: true, hasToken: true }],
+  sources: [{ id: "skills-sh", name: "skills.sh", provider: "skills-sh", url: "https://skills.sh", enabled: true, hasToken: true, tokenRevision: "revision-1" }],
   newSource: { name: "", provider: "skills-sh", url: "", enabled: true },
 };
 
@@ -210,7 +211,7 @@ function createAgentsSkillsBackend(options: StudioMockOptions = {}) {
 
   let disabledSkills = [...(options.initialDisabledSkills ?? [])];
 
-  const marketItems: Array<Record<string, unknown>> = [
+  const marketItems: Array<Record<string, unknown>> = options.marketItems ?? [
     {
       id: "skills-sh:https://skills.sh#team/skills/reviewer",
       name: "reviewer",
@@ -1540,6 +1541,26 @@ test("SkillsScene marketplace lists, searches, shows Installed badge, downloads,
   expect(app.enabled("agents-create-bot")).toBe(true);
 });
 
+test("SkillsScene keeps matching packages from two accounts distinct and installs from the selected source", async () => {
+  const url = "https://team.example/hub";
+  const installId = `skillhub:${url}#team--review`;
+  const mock = createAgentsSkillsBackend({
+    marketItems: ["work", "personal"].map(sourceId => ({
+      id: installId, installId, sourceId, marketName: sourceId, source: url, name: "Review",
+    })),
+  });
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: mock.handlers } });
+  await openLibraryTab(app, "skills");
+  await app.press("skills-tab-marketplace");
+  await app.waitFor(`work · ${url}`);
+  await app.waitFor(`personal · ${url}`);
+  await app.press(`label:market-install-user-personal:${installId}`);
+  await app.waitUntil(() => mock.callFor("download_skill_market").length === 1);
+  expect(mock.callFor("download_skill_market")[0].request).toMatchObject({
+    package: installId, sourceId: "personal", level: "user",
+  });
+});
+
 test("SkillsScene renders marketplace { skills, sourceErrors } object responses", async () => {
   const mock = createAgentsSkillsBackend({ marketShape: "diagnostics" });
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: mock.handlers } });
@@ -1654,7 +1675,9 @@ test("SkillsScene marketplace keeps failed edits and only clears a stored token 
   await app.press("market-token-clear");
   await app.press("market-sources-save");
   await app.waitFor("Sources changed on the device. Reload to discard this draft and review the latest settings.");
-  expect(mock.callFor("set_skill_market_sources")[1].request).toMatchObject({ sources: [{ apiToken: "" }] });
+  expect(mock.callFor("set_skill_market_sources")[1].request).toMatchObject({
+    expected: [{ tokenRevision: "revision-1" }], sources: [{ apiToken: "" }],
+  });
   await app.press("market-sources-reload");
   await app.waitUntil(() => mock.callFor("get_skill_market_settings").length === 2);
   await app.waitFor("id:market-source-1");
@@ -1680,9 +1703,11 @@ test("SkillsScene marketplace still browses on older hosts without the source ed
 });
 
 test("SkillsScene marketplace targets the selected CLI peer and gates edits on an older fleet device", async () => {
+  const installId = "skillhub:https://team.example/hub#testing";
   const mock = createAgentsSkillsBackend({
+    marketItems: [{ id: installId, installId, sourceId: "team", name: "testing" }],
     accountRecords: { skillMarketsNeedToken: ["skills-sh"] },
-    getMarketSettings: () => ({ ...marketSettings, sources: [{ ...marketSettings.sources[0], hasToken: false }] }),
+    getMarketSettings: () => ({ ...marketSettings, sources: [{ ...marketSettings.sources[0], hasToken: false, tokenRevision: undefined }] }),
   });
   const host = fleetObpHost({ ...mock.base, handlers: mock.handlers }, {
     fleet: { protocol: 1, cursorState: {}, deviceId: "desktop" },
@@ -1715,6 +1740,11 @@ test("SkillsScene marketplace targets the selected CLI peer and gates edits on a
   expect(targets("get_skill_market_settings")).toEqual(["cli"]);
   expect(targets("set_skill_market_sources")).toEqual(["cli"]);
   expect(targets("list_skill_market")).toEqual(["desktop", "cli", "cli"]);
+  await app.waitFor("testing");
+  await app.press(`label:market-install-user-team:${installId}`);
+  await app.waitUntil(() => targets("download_skill_market").length > 0);
+  expect(targets("download_skill_market")).toEqual(["cli"]);
+  expect(mock.callFor("download_skill_market")[0].request).toMatchObject({ package: installId, sourceId: "team" });
   expect(host.pageHostCalls).toEqual([]);
 });
 

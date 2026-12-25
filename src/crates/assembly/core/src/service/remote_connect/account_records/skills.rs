@@ -428,6 +428,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn market_replacement_token_does_not_rebind_a_legacy_receivers_secret() {
+        let a = side("a").await;
+        let source = SkillMarketSource {
+            id: "team".into(),
+            provider: "skillhub".into(),
+            url: "https://original.example/hub".into(),
+            api_token: "original-token".into(),
+            ..Default::default()
+        };
+        a.config.set_config(MARKET_PATH, [&source]).await.unwrap();
+        let settings = serde_json::to_value(a.config.skill_market_settings().await).unwrap();
+        let mut edit = settings["sources"][0].clone();
+        edit["url"] = json!("https://new.example/hub/");
+        edit["apiToken"] = json!("replacement-token");
+        let request = serde_json::from_value(json!({
+            "expected": settings["sources"], "sources": [edit]
+        }))
+        .unwrap();
+        let result = a.config.set_skill_market_sources(request).await.unwrap();
+        assert_eq!(serde_json::to_value(result).unwrap()["status"], "saved");
+        settle(&[&a.device]).await;
+        let record = live(&a.device, SKILLS_COLLECTION)
+            .into_iter()
+            .find(|r| r.id == "settings:market")
+            .unwrap();
+        let incoming = &record.value.as_ref().unwrap()["v"]["sources"][0];
+        assert_eq!(incoming["url"], "https://new.example/hub");
+        assert!(secret_ref_id(&incoming["api_token"]).is_some());
+        assert!(!replica_text(&a.device).contains("replacement-token"));
+        // The previous receiver resolved token placeholders by source ID alone.
+        let legacy_tokens =
+            std::collections::HashMap::from([(source.id.as_str(), "other-device-token")]);
+        let reused = legacy_tokens
+            .get(incoming["id"].as_str().unwrap())
+            .copied()
+            .unwrap_or_default();
+        assert_eq!(reused, "");
+        let stored: Vec<SkillMarketSource> = a.config.get_config(Some(MARKET_PATH)).await.unwrap();
+        assert_eq!(stored[0].id, incoming["id"]);
+        assert_eq!(stored[0].api_token, "replacement-token");
+    }
+
+    #[tokio::test]
     async fn market_edits_do_not_clear_another_devices_token_or_send_it_to_a_new_url() {
         let a = side("a").await;
         let b = side("b").await;

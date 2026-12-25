@@ -35,9 +35,11 @@ struct SourceView {
     url: String,
     enabled: bool,
     has_token: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_revision: Option<String>,
 }
 
-fn source_views(sources: &[SkillMarketSource]) -> Vec<SourceView> {
+fn source_views(sources: &[SkillMarketSource], revision: &str) -> Vec<SourceView> {
     sources
         .iter()
         .map(|source| SourceView {
@@ -47,6 +49,7 @@ fn source_views(sources: &[SkillMarketSource]) -> Vec<SourceView> {
             url: source.url.clone(),
             enabled: source.enabled,
             has_token: !source.api_token.is_empty(),
+            token_revision: (!source.api_token.is_empty()).then(|| revision.to_owned()),
         })
         .collect()
 }
@@ -59,10 +62,10 @@ pub struct SkillMarketSettings {
 }
 
 impl SkillMarketSettings {
-    pub fn new(sources: &[SkillMarketSource]) -> Self {
+    pub fn new(sources: &[SkillMarketSource], revision: &str) -> Self {
         let defaults = SkillMarketSource::default();
         Self {
-            sources: source_views(sources),
+            sources: source_views(sources, revision),
             new_source: SourceEdit {
                 id: None,
                 name: String::new(),
@@ -106,16 +109,16 @@ pub enum SkillMarketSaveResult {
 }
 
 impl SetSkillMarketSourcesRequest {
-    /// Apply the whole edit under the config lock. A concurrent sync must
-    /// never silently lose a source or copy a token to a different endpoint.
-    pub fn apply(
+    /// Resolve the whole edit against the locked, committed snapshot.
+    pub fn into_sources(
         self,
-        current: &mut Vec<SkillMarketSource>,
+        current: &[SkillMarketSource],
+        revision: &str,
         mut mint_id: impl FnMut() -> String,
-    ) -> SkillMarketSaveResult {
+    ) -> Result<Vec<SkillMarketSource>, SkillMarketSaveResult> {
         use SkillMarketSaveResult::*;
-        if source_views(current) != self.expected {
-            return Conflict;
+        if source_views(current, revision) != self.expected {
+            return Err(Conflict);
         }
         let mut next = Vec::with_capacity(self.sources.len());
         let mut ids = HashSet::new();
@@ -123,23 +126,26 @@ impl SetSkillMarketSourcesRequest {
             let existing = match &edit.id {
                 Some(id) => match current.iter().find(|source| source.id == *id) {
                     Some(source) if ids.insert(id.clone()) => Some(source),
-                    _ => return Conflict,
+                    _ => return Err(Conflict),
                 },
                 None => None,
             };
             if !matches!(edit.provider.as_str(), "skills-sh" | "skillhub")
                 && !existing.is_some_and(|source| source.provider == edit.provider)
             {
-                return InvalidProvider { index };
+                return Err(InvalidProvider { index });
             }
             let Ok(url) = deployment_root(&edit.url) else {
-                return InvalidUrl { index };
+                return Err(InvalidUrl { index });
             };
+            // Older account-sync receivers match local tokens by ID alone.
+            // Even an explicit replacement token must not rebind that ID.
+            let same = existing.filter(|source| same_deployment(source, &edit.provider, &url));
             let api_token = match (edit.api_token, existing) {
                 (Some(token), _) => token.trim().to_owned(),
                 (None, Some(source)) if !source.api_token.is_empty() => {
-                    if !same_deployment(source, &edit.provider, &url) {
-                        return ConfirmToken { index };
+                    if same.is_none() {
+                        return Err(ConfirmToken { index });
                     }
                     source.api_token.clone()
                 }
@@ -147,7 +153,9 @@ impl SetSkillMarketSourcesRequest {
             };
             let name = edit.name.trim();
             next.push(SkillMarketSource {
-                id: edit.id.unwrap_or_else(&mut mint_id),
+                id: same
+                    .map(|source| source.id.clone())
+                    .unwrap_or_else(&mut mint_id),
                 name: if name.is_empty() {
                     url.clone()
                 } else {
@@ -159,10 +167,7 @@ impl SetSkillMarketSourcesRequest {
                 api_token,
             });
         }
-        *current = next;
-        Saved {
-            settings: SkillMarketSettings::new(current),
-        }
+        Ok(next)
     }
 }
 
@@ -173,18 +178,19 @@ mod tests {
 
     #[test]
     fn skill_market_rejects_invalid_urls_atomically_and_requires_explicit_token_changes() {
-        let mut sources = vec![SkillMarketSource {
+        let sources = vec![SkillMarketSource {
             api_token: "stored".into(),
             ..Default::default()
         }];
-        let expected = to_value(source_views(&sources)).unwrap();
+        let expected = to_value(source_views(&sources, "revision")).unwrap();
         let mut edit = json!({"expected": expected, "sources": [expected[0], {
             "name": "Internal", "provider": "skills-sh", "enabled": false
         }]});
-        let apply = |edit: &serde_json::Value, sources: &mut Vec<SkillMarketSource>| {
+        let apply = |edit: &serde_json::Value| {
+            let mut ids = ["replacement", "new"].into_iter();
             serde_json::from_value::<SetSkillMarketSourcesRequest>(edit.clone())
                 .unwrap()
-                .apply(sources, || "new".into())
+                .into_sources(&sources, "revision", || ids.next().unwrap().into())
         };
         edit["sources"][0]["name"] = json!("Renamed");
         for url in [
@@ -196,26 +202,55 @@ mod tests {
         ] {
             edit["sources"][1]["url"] = json!(url);
             assert!(matches!(
-                apply(&edit, &mut sources),
-                SkillMarketSaveResult::InvalidUrl { index: 1 }
+                apply(&edit),
+                Err(SkillMarketSaveResult::InvalidUrl { index: 1 })
             ));
-            assert_eq!(to_value(source_views(&sources)).unwrap(), expected);
+            assert_eq!(
+                to_value(source_views(&sources, "revision")).unwrap(),
+                expected
+            );
         }
         edit["sources"][1]["url"] = json!("http://localhost:8080/hub");
         edit["sources"][0]["url"] = json!("https://new.example");
         assert!(matches!(
-            apply(&edit, &mut sources),
-            SkillMarketSaveResult::ConfirmToken { index: 0 }
+            apply(&edit),
+            Err(SkillMarketSaveResult::ConfirmToken { index: 0 })
         ));
         assert_eq!(sources[0].api_token, "stored");
         edit["sources"][0]["apiToken"] = json!("");
-        assert!(matches!(
-            apply(&edit, &mut sources),
-            SkillMarketSaveResult::Saved { .. }
-        ));
-        assert_eq!(sources[0].id, "skills-sh");
-        assert!(sources[0].api_token.is_empty());
-        assert_eq!(sources[1].id, "new");
-        assert!(!sources[1].enabled);
+        let next = apply(&edit).ok().unwrap();
+        assert_eq!(next[0].id, "replacement");
+        assert!(next[0].api_token.is_empty());
+        assert_eq!(next[1].id, "new");
+        assert!(!next[1].enabled);
+    }
+
+    #[test]
+    fn skill_market_identity_follows_the_normalized_deployment_and_provider() {
+        let sources = [SkillMarketSource {
+            id: "team".into(),
+            url: "https://team.example/hub".into(),
+            ..Default::default()
+        }];
+        let expected = to_value(source_views(&sources, "revision")).unwrap();
+        let edit = |provider: &str, url: &str| {
+            let request = json!({"expected": expected, "sources": [{
+                "id": "team", "name": "Renamed", "enabled": false, "provider": provider, "url": url
+            }]});
+            serde_json::from_value::<SetSkillMarketSourcesRequest>(request)
+                .unwrap()
+                .into_sources(&sources, "revision", || "fresh".into())
+                .ok()
+                .unwrap()
+        };
+        assert_eq!(
+            edit("skills-sh", " https://TEAM.example:443/hub/// ")[0].id,
+            "team"
+        );
+        assert_eq!(
+            edit("skills-sh", "https://team.example/other")[0].id,
+            "fresh"
+        );
+        assert_eq!(edit("skillhub", "https://team.example/hub")[0].id, "fresh");
     }
 }

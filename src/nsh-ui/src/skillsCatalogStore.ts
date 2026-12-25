@@ -47,6 +47,7 @@ export interface SkillDiagnostic {
 }
 
 export interface SkillMarketRecord {
+  key: string;
   id: string;
   name: string;
   description: string;
@@ -54,6 +55,7 @@ export interface SkillMarketRecord {
   installs: number;
   url: string;
   installId: string;
+  sourceId?: string;
   marketName?: string;
 }
 
@@ -182,8 +184,10 @@ function normalizeMarketRow(raw: unknown): SkillMarketRecord | null {
   const id = readString(record, ["id", "installId", "install_id"]);
   const name = readString(record, ["name"]) || id;
   const installId = readString(record, ["installId", "install_id"]) || id;
+  const sourceId = readOptionalString(record, ["sourceId", "source_id"]);
   if (!id && !name) return null;
   return {
+    key: sourceId ? `${encodeURIComponent(sourceId)}:${installId}` : id || name,
     id: id || name,
     name,
     description: readString(record, ["description"]),
@@ -191,6 +195,7 @@ function normalizeMarketRow(raw: unknown): SkillMarketRecord | null {
     installs: readNumber(record, ["installs"], 0),
     url: readString(record, ["url"]),
     installId,
+    sourceId,
     marketName: readOptionalString(record, ["marketName", "market_name"]),
   };
 }
@@ -716,12 +721,13 @@ export async function installMarketSkill(
   }
 
   const pkg = item.installId || item.id;
-  downloadingPackage.set(pkg);
+  downloadingPackage.set(item.key);
   skillsNotice.set(null);
   marketError.set(null);
   try {
     await invokeCommand<unknown>("download_skill_market", {
       package: pkg,
+      ...(item.sourceId ? { sourceId: item.sourceId } : {}),
       level,
       ...(workspaceId ? { workspaceId, workspacePath } : {}),
     });

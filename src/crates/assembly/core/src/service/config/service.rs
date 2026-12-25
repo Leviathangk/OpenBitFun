@@ -191,17 +191,37 @@ impl ConfigService {
 
     pub async fn skill_market_settings(&self) -> SkillMarketSettings {
         let manager = self.manager.read().await;
-        SkillMarketSettings::new(&manager.get_config().app.skill_market.sources)
+        SkillMarketSettings::new(
+            &manager.get_config().app.skill_market.sources,
+            &manager.skill_market_revision,
+        )
     }
 
     pub async fn set_skill_market_sources(
         &self,
         request: SetSkillMarketSourcesRequest,
     ) -> OpenBitFunResult<SkillMarketSaveResult> {
-        self.update_config(SOURCES_PATH, |sources| {
-            Ok(request.apply(sources, || uuid::Uuid::new_v4().to_string()))
-        })
-        .await
+        let mut manager = self.manager.write().await;
+        let current = &manager.get_config().app.skill_market.sources;
+        let next = match request.into_sources(current, &manager.skill_market_revision, || {
+            uuid::Uuid::new_v4().to_string()
+        }) {
+            Ok(sources) => sources,
+            Err(result) => return Ok(result),
+        };
+        let changed = next != *current;
+        if changed {
+            manager.set(SOURCES_PATH, next).await?;
+        }
+        let settings = SkillMarketSettings::new(
+            &manager.get_config().app.skill_market.sources,
+            &manager.skill_market_revision,
+        );
+        drop(manager);
+        if changed {
+            self.after_config_change(SOURCES_PATH).await;
+        }
+        Ok(SkillMarketSaveResult::Saved { settings })
     }
 
     /// Project the permissions page from one committed device configuration.
@@ -1629,6 +1649,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn skill_market_stale_clear_cannot_erase_a_rotated_token() {
+        use serde_json::{json, to_value};
+        let (service, _dir) = test_service("market-rotation").await;
+        let source = SkillMarketSource {
+            api_token: "first-token".into(),
+            ..Default::default()
+        };
+        service.set_config(SOURCES_PATH, [source]).await.unwrap();
+        let before = to_value(service.skill_market_settings().await).unwrap();
+        let edit = |token: &str| {
+            let mut sources = before["sources"].clone();
+            sources[0]["apiToken"] = json!(token);
+            serde_json::from_value(json!({"expected": before["sources"], "sources": sources}))
+                .unwrap()
+        };
+        let stale_clear = edit("");
+        let saved = service
+            .set_skill_market_sources(edit("second-token"))
+            .await
+            .unwrap();
+        assert!(matches!(saved, SkillMarketSaveResult::Saved { .. }));
+        assert!(matches!(
+            service.set_skill_market_sources(stale_clear).await.unwrap(),
+            SkillMarketSaveResult::Conflict
+        ));
+        let stored: Vec<SkillMarketSource> = service.get_config(Some(SOURCES_PATH)).await.unwrap();
+        assert_eq!(stored[0].api_token, "second-token");
+        let after = to_value(service.skill_market_settings().await).unwrap();
+        assert_eq!(after, to_value(saved).unwrap()["settings"]);
+        assert_eq!(after["sources"][0]["hasToken"], true);
+        assert_eq!(after["sources"][0]["id"], before["sources"][0]["id"]);
+        assert_ne!(
+            after["sources"][0]["tokenRevision"],
+            before["sources"][0]["tokenRevision"]
+        );
+        assert!(!after.to_string().contains("second-token"));
+    }
+
+    #[tokio::test]
     async fn skill_market_edits_persist_without_echoing_or_reassigning_tokens() {
         use serde_json::{json, to_value};
         let (service, dir) = test_service("markets").await;
@@ -1651,7 +1710,13 @@ mod tests {
         assert!(!response.to_string().contains("private-key"));
         let restarted = restart_test_service(&dir, "markets").await;
         let view = to_value(restarted.skill_market_settings().await).unwrap();
-        assert_eq!(view, response["settings"]);
+        // The edit guard is local to this manager. All persisted fields survive a restart.
+        let mut previous = response["settings"].clone();
+        let revision = &view["sources"][1]["tokenRevision"];
+        assert!(revision.is_string());
+        assert_ne!(previous["sources"][1]["tokenRevision"], *revision);
+        previous["sources"][1]["tokenRevision"] = revision.clone();
+        assert_eq!(view, previous);
         let sources = &view["sources"];
         assert_eq!(sources[0]["enabled"], false);
         assert_ne!(sources[1]["id"], "skills-sh");

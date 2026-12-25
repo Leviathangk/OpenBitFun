@@ -23,6 +23,7 @@ interface SourceFields {
 interface SourceView extends SourceFields {
   id: string;
   hasToken: boolean;
+  tokenRevision?: string;
 }
 
 interface MarketSettings {
@@ -77,7 +78,7 @@ export function SkillMarketSettings(props: { onClose: () => void; onSaved: () =>
       if (!Array.isArray(view?.sources) || !view.newSource) throw new Error(tr("settings.notice.hostUpdateRequired"));
       void loadAccountRecords(target);
       settings.set(view);
-      rows.set(view.sources.map(source => ({ ...source, key: nextKey++ })));
+      rows.set(view.sources.map(({ tokenRevision, ...source }) => ({ ...source, key: nextKey++ })));
       expanded.set(null);
       conflict.set(false);
     } catch (cause) {

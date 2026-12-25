@@ -207,8 +207,8 @@ function semanticSkillIcon(text: string, fallback: IconName): IconName {
 
 function marketMetadataLine(item: SkillMarketRecord): string {
   const parts: string[] = [];
-  parts.push(item.source || item.id);
   if (item.marketName) parts.push(item.marketName);
+  parts.push(item.source || item.id);
   if (item.installs > 0) {
     parts.push(formatPlural(item.installs, "skills.installsOne", "skills.installsOther"));
   }
@@ -643,7 +643,7 @@ function SkillInspectModal() {
 /** One marketplace package row inside `InsetGroup`. */
 function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
   const installed = () => isMarketItemInstalled(props.item);
-  const busy = () => downloadingPackage() === (props.item.installId || props.item.id);
+  const busy = () => downloadingPackage() === props.item.key;
   const projectReason = () => projectScopeUnavailableReason();
 
   return (
@@ -740,13 +740,13 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
           leadingIcon="download"
           loading={busy()}
           disabled={busy()}
-          accessibilityLabel={`market-install-user-${props.item.id}`}
+          accessibilityLabel={`market-install-user-${props.item.key}`}
           style={libraryTouchStyle()}
           onPress={() => void installMarketSkill(props.item, "user")}
         />
         <MoreMenu
           size="xs"
-          accessibilityLabel={`market-actions-${props.item.id}`}
+          accessibilityLabel={`market-actions-${props.item.key}`}
           tooltip={tr("skills.packageActions")}
           disabled={busy()}
           items={[
@@ -756,7 +756,7 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
               hint: projectReason() ?? undefined,
               icon: "folder",
               disabled: Boolean(projectReason()),
-              accessibilityLabel: `market-install-project-${props.item.id}`,
+              accessibilityLabel: `market-install-project-${props.item.key}`,
               onSelect: () => void installMarketSkill(props.item, "project"),
             },
           ]}
@@ -1231,7 +1231,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
 
               <If when={marketSkills().length > 0}>
                 <InsetGroup>
-                  <List<SkillMarketRecord> viewport="parent" each={marketSkills()} keyExtractor={item => item.installId || item.id}
+                  <List<SkillMarketRecord> viewport="parent" each={marketSkills()} keyExtractor={item => item.key}
                     estimatedItemSize={compactLayout() ? 144 : 84}>
                     {(item, index) => <MarketSkillRow item={item()} first={index() === 0} />}
                   </List>
