@@ -95,11 +95,14 @@ at both 100% (96 DPI) and 125% (120 DPI), switching to symmetric antialiasing at
 
 ### Web runtime (`web.patch`)
 
-`web.patch` reduces compositor layers by omitting zero-degree X/Y rotations
-from flat transforms and showing small idle canvases as images until the
-next draw. Track [longbridge/nsh#7996](https://github.com/longbridge/nsh/pull/7996)
-and [longbridge/nsh#7995](https://github.com/longbridge/nsh/pull/7995) when
-upgrading.
+The web player omits zero-degree X/Y rotations from flat transforms
+([longbridge/nsh#7996](https://github.com/longbridge/nsh/pull/7996)).
+It also releases the compositor layers of small vector icons after 500 ms
+at rest ([longbridge/nsh#7995](https://github.com/longbridge/nsh/pull/7995)).
+It starts up to 32 PNGs per frame with `toBlob` and `FileReader`. The canvas
+stays visible through decoding and returns on the next draw or zoom.
+Fractional sizes in points or pixels, animated slots, text and images keep
+their canvas. Check both upstream changes when upgrading.
 
 Verify the web runtime (including upstream's LAN `randomUUID` fix) with:
 
