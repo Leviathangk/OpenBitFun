@@ -1,5 +1,5 @@
 {
-  "digest": "48c0fad85886f4c3be44dd5e56cdb5028b4759cd07821828191878c380d2ada5",
+  "digest": "cbc7d2b7f20d5d47c86e34c2876aeedc12344c007de3b9fff06c470779e3f6c0",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -2487,12 +2487,12 @@
         "Check the current Remote Connect and bot status",
         "Stop the Telegram bot for now while keeping its configuration",
         "NotifyUser",
-        "仅在用户明确要求的通知条件已满足，或确实需要用户介入才能继续时，调用 NotifyUser 发送简短通知。",
+        "仅在用户明确要求的通知条件已满足，或确实需要用户介入才能继续时，直接调用 NotifyUser。它自动查找同账号所有设备，本机未绑定不代表其他设备未绑定。",
         "系统按飞书、微信、Telegram 的顺序选择一个可用渠道。微信要求用户在过去 12 小时内发过消息且仍有回复额度。",
-        "通知不保证送达。未绑定、发送失败或超时时，继续原会话，不重试也不换渠道补发。",
-        "Call NotifyUser with a short message only when the user's requested notification is due or their intervention is indispensable.",
+        "只有 no_bound_im 表示账号未绑定。通知不保证送达，失败后继续原会话，不重试、不换渠道，也不查找凭据或绕过工具补发。",
+        "Call NotifyUser directly only when the user's requested notification is due or their intervention is indispensable. It checks all devices on the account, even if this host has no paired bots.",
         "OpenBitFun selects one available channel in order of preference, Feishu, WeChat, then Telegram. WeChat requires a user message within the past 12 hours and remaining reply quota.",
-        "Delivery is best effort. If no IM is paired or delivery fails or times out, continue the session without retrying or switching channels."
+        "Only no_bound_im means no account binding. Delivery is best effort. Continue the session without retrying, switching channels, looking up credentials or bypassing NotifyUser."
       ],
       "destination": {
         "kind": "event",

@@ -1,5 +1,7 @@
 //! Tool implementation module
 
+#[cfg(feature = "remote-connect")]
+mod account_im;
 pub mod agent_collaboration;
 pub mod ask_user_question_tool;
 pub mod code_review_tool;

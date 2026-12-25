@@ -449,7 +449,12 @@ any of them can be the entry, there is no home device, and the user never picks 
   account-wide `FleetModels` (`fleet:<deviceId>/<modelId>`).
 - **Agent IM notifications.** The deferred `NotifyUser` tool is for a notification explicitly requested
   in the user's prompt when its condition is met, or a blocker that requires their intervention.
-  It selects one live account binding advertising support via `agentNotification`, preferring Feishu, then
+  For `feature.remote-connect`, the agent's `OpenBitFunControl` get and status results distinguish the
+  inspected host's `bots` from `accountIm.boundChannels` across the account. The latter uses the same
+  Fleet projection as `NotifyUser` and shows the owning device label and notification readiness.
+  A paired channel can be offline or unable to send. An incomplete view cannot establish that the
+  account has no bindings. Only `no_bound_im` reports an unbound account.
+  `NotifyUser` selects one live account binding advertising support via `agentNotification`, preferring Feishu, then
   WeChat, then Telegram. The owner checks the paired recipient again. WeChat also requires a reply
   token, available quota and a user message in the past 12 hours. The three providers store the latest
   inbound time in `last_inbound_ms`. The live WeChat digest includes this timestamp so the caller
