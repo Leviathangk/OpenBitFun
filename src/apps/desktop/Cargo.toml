@@ -78,6 +78,10 @@ keepawake = { workspace = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
+# Isolated workspace catalogs for in-process session runtime fixtures
+# (`WorkspaceService::new_isolated_for_tests`), the same sanctioned test
+# constructor the CLI runtime-client tests use.
+openbitfun-core = { path = "../../crates/assembly/core", features = ["test-support"] }
 # Remote Connect route tests run the real Relay router as a loopback fixture.
 openbitfun-relay-service = { path = "../../crates/services/relay-service" }
 # OBP over the mesh: loopback stand-ins for Link in the desktop's mesh tests.
