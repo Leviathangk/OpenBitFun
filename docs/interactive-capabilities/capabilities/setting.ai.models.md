@@ -42,10 +42,10 @@ Manage AI provider connections across three tabs—Models, Model pools, and Netw
   - Choose reasoning presets or a custom thinking budget per model
   - 说明：针对支持思考链的模型调节推理强度挡位，让复杂重构获得充分推演，或让日常简单问答更快返回首包。
   - Why & how: Adjust reasoning effort per model so complex refactors get deep deliberation while everyday questions respond quickly.
-- **智能体可直接控制 / Direct Agent control** · 配置智能模式路由：联动主模型、经济模型与路由分类模型
-  - Configure Smart Mode routing with Primary, Economy, and router classifier models
-  - 说明：当执行宿主支持模型路由时，可在“智能模式”弹窗中绑定主模型、经济模型与路由分类模型并一键测试连通性，在会话中选择智能模式后即可按任务复杂度自动分流。
-  - Why & how: When the execution host supports model routing, open the Smart Mode dialog to pair Primary, Economy, and router classifier models with built-in connectivity checks so turns automatically route by complexity.
+- **智能体可直接控制 / Direct Agent control** · 配置后端模型路由：联动主模型、经济模型与路由分类模型
+  - Configure host model routing with Primary, Economy, and router classifier models
+  - 说明：当执行宿主启用模型路由能力时，可通过后端产品控制（`set-task-model`）或配置绑定主模型、经济模型与路由分类模型，让不同复杂度轮次自动分流（2.0 NSH 界面未单独设置智能模式弹窗）。
+  - Why & how: When the execution host supports model routing, pair Primary, Economy, and router classifier models via host product control (`set-task-model`) or config so turns route by complexity (the 2.0 NSH UI does not ship a separate Smart Mode dialog).
 - **智能体可直接控制 / Direct Agent control** · 管理多成员模型池、路由策略、健康状态与会话模型选择
   - Manage multi-member model pools, routing strategies, health status, and session selection
   - 说明：将多个已启用模型组合成池并设定按序故障转移或轮询策略，既可在会话选择器中直接选用，也能查看成员冷却状态并手动重试恢复。
@@ -56,12 +56,12 @@ Manage AI provider connections across three tabs—Models, Model pools, and Netw
   - Why & how: Verify provider credentials and network reachability anytime; note that testing a standalone image service generates a real sample image and may consume provider quota.
 - **智能体可直接控制 / Direct Agent control** · 设置或取消首次响应超时与响应间隔超时（默认均 600 秒）
   - Set or disable First response timeout and Response idle timeout (600s default)
-  - 说明：两项默认均为 600 秒，留空（或设为 null）表示不设超时；深度推理模型首段输出较慢时可调高“首次响应超时”，修改后分别点击“保存首次响应超时”或“保存响应超时”。
-  - Why & how: Both default to 600 seconds, and leaving a field blank (or null) disables that timeout; raise First response timeout for long-thinking models, then click Save first response timeout or Save response timeouts.
+  - 说明：在「设置 → 设备 → 模型 → 网络」页签直接配置，两项默认均为 600 秒，留空（或设为 null）表示不设超时；深度推理模型首段输出较慢时可调高「首次响应超时」，修改直接保存。
+  - Why & how: Configured directly on the Settings → Device → Models → Network tab; both default to 600 seconds and leaving a field blank (or null) disables that timeout. Raise First response timeout for long-thinking models—edits save directly.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 配置 AI 请求使用的 HTTP / HTTPS / SOCKS5 网络代理与绕过规则
   - Configure HTTP, HTTPS, or SOCKS5 network proxies and bypass rules for AI requests
-  - 说明：仅作用于模型请求流量，支持认证凭据与免代理域名列表（如内网网关或本地地址），在“更多设置”填写后点击代理区块的“保存”生效。
-  - Why & how: Applies specifically to AI model traffic with optional proxy credentials and bypass hosts (such as localhost or intranet gateways); click Save in the proxy section under More settings after editing.
+  - 说明：在「设置 → 设备 → 模型 → 网络」页签配置，仅作用于模型请求流量，支持认证凭据与免代理域名列表（如内网网关或本地地址），修改后直接保存生效。
+  - Why & how: Configured on the Settings → Device → Models → Network tab; applies specifically to AI model traffic with optional proxy credentials and bypass hosts (such as localhost or intranet gateways) and saves directly.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 按供应商添加自定义 Header、请求体扩展字段与 SSL 证书校验行为
   - Add custom headers, extra request-body fields, and SSL verification behavior per provider
   - 说明：满足企业网关自定义鉴权头、厂商特有 JSON 参数透传以及自签名内网证书跳过 SSL 校验的需求。

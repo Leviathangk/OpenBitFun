@@ -40,8 +40,8 @@ Jump into assets and activity heatmaps from Home, manage Assistants, Agents, Ski
   - Why & how: Opening files, Git, Whiteboard, or terminals reveals the auxiliary pane beside your chat; dock panels left, right, or bottom, compare two sessions side by side, toggle the side pane with ⌘J / Ctrl+J, and close tabs with ⌘W / Ctrl+W.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 自定义左侧边栏固定入口与顺序，并固定常用的 Mini App 快捷图标
   - Customize pinned items and ordering in the left sidebar, plus pin favorite Mini App shortcuts
-  - 说明：桌面端默认固定「首页」和「定时任务」。在「设置 → 外观 → 左侧导航栏」中可以固定资源库、助理、智能体、技能或空间，并调整顺序。
-  - Why & how: The desktop sidebar starts with Home and Routines. In Settings → Appearance → Left sidebar, pin Library, Assistants, Agents, Skills, or Spaces and reorder the entries.
+  - 说明：桌面端默认固定「首页」和「定时任务」。在「设置 → 偏好设置 → 外观 → 左侧导航栏」中可以固定资源库、助理、智能体、技能或空间，并调整顺序。
+  - Why & how: The desktop sidebar starts with Home and Routines. In Settings → Preferences → Appearance → Left sidebar, pin Library, Assistants, Agents, Skills, or Spaces and reorder the entries.
 
 ## 怎么用 / How to use it
 

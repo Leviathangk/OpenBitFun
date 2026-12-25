@@ -40,8 +40,8 @@ Inspect diffs, stage, commit (with Amend and AI commit messages), browse branch/
   - Why & how: Split mixed edits into clean atomic commits by staging selectively; destructive reset flags remain gated by permission checks.
 - **由专用智能体工具控制 / Delegated Agent tool** · `ExecCommand` · 结合真实改动自动拟定规范提交说明并创建 Git Commit
   - Generate clear commit messages from actual diffs and create commits after your review
-  - 说明：智能体会先比对暂存内容与仓库近期提交规范生成标题和正文，并可在「设置 → 工作区与 Git」中配置是否附带协作署名。
-  - Why & how: Drafts accurate commit titles and bodies grounded in your staged diff and recent commit conventions, respecting your Git attribution settings.
+  - 说明：智能体会先比对暂存内容与仓库近期提交规范生成标题和正文，并可在「设置 → 设备 → 工作区与 Git」中配置是否附带协作署名。
+  - Why & how: Drafts accurate commit titles and bodies grounded in your staged diff and recent commit conventions, respecting your Git attribution settings in Settings → Device → Workspaces and Git.
 - **由专用智能体工具控制 / Delegated Agent tool** · `ExecCommand` · 查看本地与远端跟踪分支，新建特性分支、切换分支或清理已合并分支
   - List local and tracking branches, create feature branches, switch branches, or clean up merged ones
   - 说明：开启新功能前让智能体先基于最新主干切好规范命名的分支，省去手敲命令或切错基准分支的烦恼。

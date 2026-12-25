@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "de16f3750f2eaf41c92e8964236b91e91671b2e06ee670460a7c20121c538a8e",
+  "digest": "a1b78569f44597d36e5119a008c5f78ef159da4b7209dbeca8c5482be927867a",
   "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
   "searchAcceptance": [
     {
@@ -26632,7 +26632,7 @@
         "kind": "feature",
         "order": 6,
         "titleZh": "应用创作、发布与桌面伴侣",
-        "titleEn": "Creative apps, publishing, voice & companions",
+        "titleEn": "Creative apps, publishing & companions",
         "descriptionZh": "一句话创作 Mini Apps 与对话可视化图表、通过智能体发布 Pages 网页，以及在桌面摆放像素伙伴与实时小卡片。",
         "descriptionEn": "Build Mini Apps and chat visualizations, publish Pages through your agent, and keep a pixel companion or live cards on your desktop."
       },
@@ -26787,8 +26787,8 @@
           "id": "sidebar-pins",
           "titleZh": "自定义左侧边栏固定入口与顺序，并固定常用的 Mini App 快捷图标",
           "titleEn": "Customize pinned items and ordering in the left sidebar, plus pin favorite Mini App shortcuts",
-          "descriptionZh": "桌面端默认固定「首页」和「定时任务」。在「设置 → 外观 → 左侧导航栏」中可以固定资源库、助理、智能体、技能或空间，并调整顺序。",
-          "descriptionEn": "The desktop sidebar starts with Home and Routines. In Settings → Appearance → Left sidebar, pin Library, Assistants, Agents, Skills, or Spaces and reorder the entries.",
+          "descriptionZh": "桌面端默认固定「首页」和「定时任务」。在「设置 → 偏好设置 → 外观 → 左侧导航栏」中可以固定资源库、助理、智能体、技能或空间，并调整顺序。",
+          "descriptionEn": "The desktop sidebar starts with Home and Routines. In Settings → Preferences → Appearance → Left sidebar, pin Library, Assistants, Agents, Skills, or Spaces and reorder the entries.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
@@ -30100,8 +30100,8 @@
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree」涉及仓库安全信任确认及多会话工作树生命周期管理，可在会话工作树入口或「设置 → 工作区与 Git → Worktrees」中直观操作。",
-            "reasonEn": "“Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees” involves repository trust confirmation and worktree lifecycle choices managed in session worktree controls and Workspace & Git settings."
+            "reasonZh": "「管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree」涉及仓库安全信任确认及多会话工作树生命周期管理，可在会话工作树入口或「设置 → 设备 → 工作区与 Git → Worktrees」中直观操作。",
+            "reasonEn": "“Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees” involves repository trust confirmation and worktree lifecycle choices managed in session worktree controls and Settings → Device → Workspaces and Git."
           }
         },
         {
@@ -30129,8 +30129,8 @@
           "id": "commit",
           "titleZh": "结合真实改动自动拟定规范提交说明并创建 Git Commit",
           "titleEn": "Generate clear commit messages from actual diffs and create commits after your review",
-          "descriptionZh": "智能体会先比对暂存内容与仓库近期提交规范生成标题和正文，并可在「设置 → 工作区与 Git」中配置是否附带协作署名。",
-          "descriptionEn": "Drafts accurate commit titles and bodies grounded in your staged diff and recent commit conventions, respecting your Git attribution settings.",
+          "descriptionZh": "智能体会先比对暂存内容与仓库近期提交规范生成标题和正文，并可在「设置 → 设备 → 工作区与 Git」中配置是否附带协作署名。",
+          "descriptionEn": "Drafts accurate commit titles and bodies grounded in your staged diff and recent commit conventions, respecting your Git attribution settings in Settings → Device → Workspaces and Git.",
           "control": {
             "kind": "delegate",
             "tools": [
@@ -30990,7 +30990,7 @@
       "scenariosEn": [
         "Spotted a misaligned card on localhost but don’t know which component owns it? Click the Element Picker icon, click the card on the page, and tell the Agent \"Add 16px padding and fix the hover border on this element.\"",
         "Just built a multi-step checkout form? Ask the Agent to open `http://localhost:3000` in the built-in browser, fill out the fields, click submit, and verify the confirmation state.",
-        "Need to automate a site where you are already logged in? Connect your external Chrome/Edge browser in Settings → Browser & Desktop Control instead of re-entering credentials."
+        "Need to automate a site where you are already logged in? Connect your external Chrome/Edge browser in Settings → Device → Browser and desktop control instead of re-entering credentials."
       ],
       "items": [
         {
@@ -40057,10 +40057,10 @@
         },
         {
           "id": "smart-routing",
-          "titleZh": "配置智能模式路由：联动主模型、经济模型与路由分类模型",
-          "titleEn": "Configure Smart Mode routing with Primary, Economy, and router classifier models",
-          "descriptionZh": "当执行宿主支持模型路由时，可在“智能模式”弹窗中绑定主模型、经济模型与路由分类模型并一键测试连通性，在会话中选择智能模式后即可按任务复杂度自动分流。",
-          "descriptionEn": "When the execution host supports model routing, open the Smart Mode dialog to pair Primary, Economy, and router classifier models with built-in connectivity checks so turns automatically route by complexity.",
+          "titleZh": "配置后端模型路由：联动主模型、经济模型与路由分类模型",
+          "titleEn": "Configure host model routing with Primary, Economy, and router classifier models",
+          "descriptionZh": "当执行宿主启用模型路由能力时，可通过后端产品控制（`set-task-model`）或配置绑定主模型、经济模型与路由分类模型，让不同复杂度轮次自动分流（2.0 NSH 界面未单独设置智能模式弹窗）。",
+          "descriptionEn": "When the execution host supports model routing, pair Primary, Economy, and router classifier models via host product control (`set-task-model`) or config so turns route by complexity (the 2.0 NSH UI does not ship a separate Smart Mode dialog).",
           "control": {
             "kind": "direct",
             "operations": [
@@ -40102,8 +40102,8 @@
           "id": "stream-timeouts",
           "titleZh": "设置或取消首次响应超时与响应间隔超时（默认均 600 秒）",
           "titleEn": "Set or disable First response timeout and Response idle timeout (600s default)",
-          "descriptionZh": "两项默认均为 600 秒，留空（或设为 null）表示不设超时；深度推理模型首段输出较慢时可调高“首次响应超时”，修改后分别点击“保存首次响应超时”或“保存响应超时”。",
-          "descriptionEn": "Both default to 600 seconds, and leaving a field blank (or null) disables that timeout; raise First response timeout for long-thinking models, then click Save first response timeout or Save response timeouts.",
+          "descriptionZh": "在「设置 → 设备 → 模型 → 网络」页签直接配置，两项默认均为 600 秒，留空（或设为 null）表示不设超时；深度推理模型首段输出较慢时可调高「首次响应超时」，修改直接保存。",
+          "descriptionEn": "Configured directly on the Settings → Device → Models → Network tab; both default to 600 seconds and leaving a field blank (or null) disables that timeout. Raise First response timeout for long-thinking models—edits save directly.",
           "control": {
             "kind": "direct",
             "operations": [],
@@ -40121,8 +40121,8 @@
           "id": "proxy",
           "titleZh": "配置 AI 请求使用的 HTTP / HTTPS / SOCKS5 网络代理与绕过规则",
           "titleEn": "Configure HTTP, HTTPS, or SOCKS5 network proxies and bypass rules for AI requests",
-          "descriptionZh": "仅作用于模型请求流量，支持认证凭据与免代理域名列表（如内网网关或本地地址），在“更多设置”填写后点击代理区块的“保存”生效。",
-          "descriptionEn": "Applies specifically to AI model traffic with optional proxy credentials and bypass hosts (such as localhost or intranet gateways); click Save in the proxy section under More settings after editing.",
+          "descriptionZh": "在「设置 → 设备 → 模型 → 网络」页签配置，仅作用于模型请求流量，支持认证凭据与免代理域名列表（如内网网关或本地地址），修改后直接保存生效。",
+          "descriptionEn": "Configured on the Settings → Device → Models → Network tab; applies specifically to AI model traffic with optional proxy credentials and bypass hosts (such as localhost or intranet gateways) and saves directly.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
@@ -40427,8 +40427,8 @@
         "Choose Primary, Fast, Economy, image-understanding, image-generation, and speech-recognition defaults",
         "按模型能力选择推理预设或自定义思考预算",
         "Choose reasoning presets or a custom thinking budget per model",
-        "配置智能模式路由：联动主模型、经济模型与路由分类模型",
-        "Configure Smart Mode routing with Primary, Economy, and router classifier models",
+        "配置后端模型路由：联动主模型、经济模型与路由分类模型",
+        "Configure host model routing with Primary, Economy, and router classifier models",
         "管理多成员模型池、路由策略、健康状态与会话模型选择",
         "Manage multi-member model pools, routing strategies, health status, and session selection",
         "测试模型连接或实测图像生成服务，并刷新运行时客户端",

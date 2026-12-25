@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "de16f3750f2eaf41c92e8964236b91e91671b2e06ee670460a7c20121c538a8e",
+  "catalogDigest": "a1b78569f44597d36e5119a008c5f78ef159da4b7209dbeca8c5482be927867a",
   "count": 152,
   "reasonCounts": {
     "externalAuth": 3,
@@ -829,8 +829,8 @@
       "titleZh": "管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree",
       "titleEn": "Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees",
       "reasonCode": "unstructuredInteraction",
-      "reasonZh": "「管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree」涉及仓库安全信任确认及多会话工作树生命周期管理，可在会话工作树入口或「设置 → 工作区与 Git → Worktrees」中直观操作。",
-      "reasonEn": "“Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees” involves repository trust confirmation and worktree lifecycle choices managed in session worktree controls and Workspace & Git settings.",
+      "reasonZh": "「管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree」涉及仓库安全信任确认及多会话工作树生命周期管理，可在会话工作树入口或「设置 → 设备 → 工作区与 Git → Worktrees」中直观操作。",
+      "reasonEn": "“Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees” involves repository trust confirmation and worktree lifecycle choices managed in session worktree controls and Settings → Device → Workspaces and Git.",
       "presentationTarget": {
         "kind": "scene",
         "sceneId": "git"

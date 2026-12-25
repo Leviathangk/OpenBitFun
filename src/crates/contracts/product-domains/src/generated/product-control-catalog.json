@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "de16f3750f2eaf41c92e8964236b91e91671b2e06ee670460a7c20121c538a8e",
+  "digest": "a1b78569f44597d36e5119a008c5f78ef159da4b7209dbeca8c5482be927867a",
   "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
   "searchAcceptance": [
     {
@@ -29539,8 +29539,8 @@
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
-            "reasonZh": "「管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree」涉及仓库安全信任确认及多会话工作树生命周期管理，可在会话工作树入口或「设置 → 工作区与 Git → Worktrees」中直观操作。",
-            "reasonEn": "“Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees” involves repository trust confirmation and worktree lifecycle choices managed in session worktree controls and Workspace & Git settings."
+            "reasonZh": "「管理仓库信任授权，以及创建、绑定、提升、重建和清理隔离的 Git Worktree」涉及仓库安全信任确认及多会话工作树生命周期管理，可在会话工作树入口或「设置 → 设备 → 工作区与 Git → Worktrees」中直观操作。",
+            "reasonEn": "“Manage repository trust and create, bind, promote, recreate, or clean up isolated Git worktrees” involves repository trust confirmation and worktree lifecycle choices managed in session worktree controls and Settings → Device → Workspaces and Git."
           }
         },
         {
@@ -39093,8 +39093,8 @@
         },
         {
           "id": "smart-routing",
-          "titleZh": "配置智能模式路由：联动主模型、经济模型与路由分类模型",
-          "titleEn": "Configure Smart Mode routing with Primary, Economy, and router classifier models",
+          "titleZh": "配置后端模型路由：联动主模型、经济模型与路由分类模型",
+          "titleEn": "Configure host model routing with Primary, Economy, and router classifier models",
           "control": {
             "kind": "direct",
             "operations": [
@@ -39467,8 +39467,8 @@
         "Choose Primary, Fast, Economy, image-understanding, image-generation, and speech-recognition defaults",
         "按模型能力选择推理预设或自定义思考预算",
         "Choose reasoning presets or a custom thinking budget per model",
-        "配置智能模式路由：联动主模型、经济模型与路由分类模型",
-        "Configure Smart Mode routing with Primary, Economy, and router classifier models",
+        "配置后端模型路由：联动主模型、经济模型与路由分类模型",
+        "Configure host model routing with Primary, Economy, and router classifier models",
         "管理多成员模型池、路由策略、健康状态与会话模型选择",
         "Manage multi-member model pools, routing strategies, health status, and session selection",
         "测试模型连接或实测图像生成服务，并刷新运行时客户端",

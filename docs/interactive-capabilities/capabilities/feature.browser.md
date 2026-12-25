@@ -22,7 +22,7 @@ Preview local dev servers and web pages right beside your chat: click any DOM no
 - 刚让智能体写完一个注册表单，想验证交互逻辑通不通：直接说「在内置浏览器打开 `http://localhost:3000/signup`，填一组测试数据提交看看有没有报错」。
   - Just built a multi-step checkout form? Ask the Agent to open `http://localhost:3000` in the built-in browser, fill out the fields, click submit, and verify the confirmation state.
 - 连接了 SSH 远程工作区并在服务器上跑起了 Web 服务：先让智能体把远端监听端口转发回本地（PortForward），再在内置浏览器里实时预览与调试。
-  - Need to automate a site where you are already logged in? Connect your external Chrome/Edge browser in Settings → Browser & Desktop Control instead of re-entering credentials.
+  - Need to automate a site where you are already logged in? Connect your external Chrome/Edge browser in Settings → Device → Browser and desktop control instead of re-entering credentials.
 
 ## 完整功能清单 / Everything included
 
