@@ -1,5 +1,5 @@
 {
-  "digest": "beca88e3fdb1634036b3aea6170283ab8f3c5111d0003304dd56295b4c60be46",
+  "digest": "53cf0d59b1f1c255c4bc7884157cc5e51d4aeb69d493aaa3d4ebca8096dce025",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -1699,6 +1699,8 @@
         "Browse built-in, user, project, and imported Skills in one unified catalog",
         "逛 Skill 市场：搜索、分类浏览与刷新社区精选技能",
         "Explore, search, and refresh community workflows in the Skill Market",
+        "配置技能市场源",
+        "Configure Skill marketplace sources",
         "将市场中的 Skill 一键安装到个人全局或当前项目",
         "Install a Marketplace Skill to your user profile or active project",
         "校验本地文件夹（含 SKILL.md）并添加为个人或项目 Skill",
@@ -1739,6 +1741,11 @@
           "id": "market",
           "titleZh": "逛 Skill 市场：搜索、分类浏览与刷新社区精选技能",
           "titleEn": "Explore, search, and refresh community workflows in the Skill Market"
+        },
+        {
+          "id": "market-sources",
+          "titleZh": "配置技能市场源",
+          "titleEn": "Configure Skill marketplace sources"
         },
         {
           "id": "market-install",
