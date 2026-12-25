@@ -8,7 +8,7 @@ The directory and guide views live in `src/nsh/` and share controls from `@openb
 
 ## Architecture & UX Highlights
 
-- **Task-Oriented Functional Directory**: Organizes features and settings into practical workflow groups in pedagogical order, paired with a 4-step Quick Start path and real-world scenario guides on the home page.
+- **Task-Oriented Functional Directory**: Organizes features and settings into practical workflow groups in pedagogical order, paired with a 5-step Quick Start path and real-world scenario guides on the home page.
 - **Additive Playbook Schema Support**: Consumes optional `catalog.playbook` (`hero`, `gettingStarted`, `scenarios`, `directoryGroups`), per-capability guide metadata (`directoryGroupId`, `order`, `entryPathZh/En`, `shortcut`, `highlightsZh/En`, `scenariosZh/En`, `tipsZh/En`, `relatedIds`), and per-item `descriptionZh/En`, with built-in fallbacks when fields are omitted.
 - **In-Page Quick Jump (`⌘K` / `Ctrl+K`)**: Opens an instant bilingual search modal from any page without losing reading context, and deep-links matched sub-capabilities (`?focus=<itemId>#item-<itemId>`).
 - **Canonical Theme Governance**: Consumes `@openbitfun/design-tokens` and `@openbitfun/theme-openbitfun` (`System`, `Light`, `Dark`) with zero raw color literals or token fallbacks.

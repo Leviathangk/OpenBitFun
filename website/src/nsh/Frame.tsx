@@ -327,7 +327,7 @@ function Footer(props: { ui: Playbook }) {
       <View style={{ flexShrink: 1, minWidth: 0, gap: 4 }}>
         <TextLabel weight="800">OpenBitFun Playbook</TextLabel>
         <TextLabel tone="muted" size={13} style={{ maxWidth: 515 }}>
-          {t("本手册与 OpenBitFun 桌面端全局搜索（⌘K）及智能体控制能力实时同源更新——既能自己照着做，也能随时交给 AI 代劳。",
+          {t("本手册与 OpenBitFun 全局搜索（⌘K）及智能体控制能力实时同源更新——既能自己照着做，也能随时交给 AI 代劳。",
             "Built from the same live capability catalog as OpenBitFun Global Search (⌘K) and Agent Control—follow steps yourself or hand them straight to your agent.")}
         </TextLabel>
       </View>
