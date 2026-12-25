@@ -447,6 +447,16 @@ any of them can be the entry, there is no home device, and the user never picks 
   execute natively on the target runtime via `bot_channel_run_turn` (no 2-second polling; older 2.0 peers fall
   back cleanly). Inside the bot command router, `/devices` reads the live `FleetNavigator` and `/model` merges
   account-wide `FleetModels` (`fleet:<deviceId>/<modelId>`).
+- **Agent IM notifications.** The deferred `NotifyUser` tool is for a notification explicitly requested
+  in the user's prompt when its condition is met, or a blocker that requires their intervention.
+  It selects one live account binding advertising support via `agentNotification`, preferring Feishu, then
+  WeChat, then Telegram. The owner checks the paired recipient again. WeChat also requires a reply
+  token, available quota and a user message in the past 12 hours. The three providers store the latest
+  inbound time in `last_inbound_ms`. The live WeChat digest includes this timestamp so the caller
+  can skip an expired window. Restoring a listener preserves the original `connected_at` binding
+  time. Older records without a known inbound time need a new WeChat message to open the window.
+  A notification never changes the selected session, waits for a user reply, queues a retry or
+  switches channels after a delivery attempt. The agent continues the session regardless of delivery.
 - **Compatibility.** An entry without `fleet` on its hello leaves the UI on that one backend as a single device
   (with an "update this device" notice; legacy Peer Device Mode was retired in 2.0, see
   [peer-device-mode.md](peer-device-mode.md)). Fleet DTOs

@@ -53,6 +53,7 @@ pub mod miniapp_init_tool;
 pub mod miniapp_publish_tool;
 #[cfg(feature = "tools-agent-control")]
 pub mod native_ui_tool;
+mod notify_user_tool;
 pub mod openbitfun_control_tool;
 #[cfg(feature = "tools-pages")]
 pub mod page_deploy_tool;
@@ -136,6 +137,7 @@ pub use miniapp_init_tool::InitMiniAppTool;
 pub use miniapp_publish_tool::PublishMiniAppTool;
 #[cfg(feature = "tools-agent-control")]
 pub use native_ui_tool::NativeUiTool;
+pub use notify_user_tool::NotifyUserTool;
 pub use openbitfun_control_tool::OpenBitFunControlTool;
 #[cfg(feature = "tools-pages")]
 pub use page_deploy_tool::PageDeployTool;

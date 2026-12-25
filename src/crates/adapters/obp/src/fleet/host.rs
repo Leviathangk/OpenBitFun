@@ -2026,11 +2026,17 @@ impl FleetHost {
         }
         request.bot_type = bot_type.clone();
         let bots = self.bots();
+        let notification = matches!(
+            request.payload,
+            BotChannelDeliveryPayload::AgentNotification { .. }
+        );
         let owner_device_id = bots
             .channels
             .into_iter()
             .find(|ch| ch.bot_type == bot_type)
             .filter(|ch| ch.owner_online && ch.owner_supports_bots_v1 && ch.listener_running)
+            // The channel may have migrated since the caller selected it.
+            .filter(|ch| !notification || ch.can_notify_user(crate::now_ms() as i64))
             .and_then(|ch| ch.owner_device_id)
             .ok_or_else(|| {
                 format!("bot_channel_offline: Channel '{bot_type}' has no online listening host")
@@ -2039,10 +2045,12 @@ impl FleetHost {
         let raw = self
             .call_bot_device(&owner_device_id, "bot_channel_deliver", payload)
             .await?;
+        // Legacy turn pushes accepted an empty acknowledgement. A one-shot
+        // notification requires positive confirmation from the actual owner.
         let mut resp: BotChannelDeliverResponse =
-            serde_json::from_value(raw).unwrap_or(BotChannelDeliverResponse {
-                delivered: true,
-                owner_device_id: Some(owner_device_id.clone()),
+            serde_json::from_value(raw).unwrap_or_else(|_| BotChannelDeliverResponse {
+                delivered: !notification,
+                owner_device_id: None,
             });
         if resp.owner_device_id.is_none() {
             resp.owner_device_id = Some(owner_device_id);
