@@ -1,5 +1,5 @@
 diff --git a/nsh.js b/nsh.js
-index e6533aa..2a6db4c 100644
+index e6533aa..46d95e3 100644
 --- a/nsh.js
 +++ b/nsh.js
 @@ -329,6 +329,23 @@ const NAVIGATED = new Set(["stack", "screen", "modal", "header", "accessory"]);
@@ -29,7 +29,7 @@ index e6533aa..2a6db4c 100644
 @@ -1764,6 +1781,21 @@ function parseCssColor(value) {
    return [p[0] / 255, p[1] / 255, p[2] / 255, p.length > 3 ? p[3] : 1];
  }
- 
+
 +/**
 + * An animated transform names every axis. A turn of nothing in depth still
 + * makes the browser keep a layer for the view, for as long as it is shown.
@@ -48,7 +48,7 @@ index e6533aa..2a6db4c 100644
  class Player {
    /** The player that last took input (keys go to it while nothing has the focus). */
    static active = null;
-@@ -3082,6 +3114,10 @@ class Player {
+@@ -3082,6 +3114,12 @@ class Player {
      for (const id of [...this.requests.keys()]) this.fetchCancel(id);
      for (const id of [...this.websockets.keys()]) this.websocketCancel(id);
      clearTimeout(this.timer);
@@ -56,10 +56,28 @@ index e6533aa..2a6db4c 100644
 +    clearTimeout(this.canvasStills?.timer);
 +    if (this.canvasStills?.frame != null) cancelAnimationFrame(this.canvasStills.frame);
 +    this.canvasStills = null;
++    if (this.barFrame != null) cancelAnimationFrame(this.barFrame);
++    this.barFrame = this.barMoves = null;
      cancelAnimationFrame(this.frame);
      this.frame = 0;
      clearTimeout(this.keeper?.timer);
-@@ -4116,6 +4152,10 @@ class Player {
+@@ -3547,6 +3585,7 @@ class Player {
+       for (const el of focusing) if (this.view(el._id) === el) this.focusPressable(el);
+     }
+     if (this.autoFocusing?.size) this.focusAppeared();
++    if (this.barMoves?.size && this.barFrame == null) this.placeMovedBars();
+   }
+
+   /** The `autoFocus` inputs the batch put in the page take the focus now,
+@@ -3955,6 +3994,7 @@ class Player {
+     const last = host._borderOver && host._border?.parentNode === host ? host._border : null;
+     const wasOff = this.keysOff(child);
+     this.placeChild(host, child, before && before.parentNode === host ? before : last);
++    if (child._frame) this.barsMoved(child);
+     // Into or out of a disabled view: its stops follow (`keysOff`).
+     if (wasOff !== this.keysOff(child)) this.keysOffChanged(child, true);
+     this.contentChanged(child);
+@@ -4116,6 +4156,10 @@ class Player {
      this.wheelTracked.delete(id);
      if (el._kind === "scroll") this.scrolls?.delete(el);
      if (el._shader) this.dropShader(el);
@@ -70,16 +88,64 @@ index e6533aa..2a6db4c 100644
      this.dropGpu(el, id);
      this.dropComponent(el);
      this.dropValue(el);
-@@ -4369,7 +4409,7 @@ class Player {
+@@ -4166,6 +4210,7 @@ class Player {
+     el._frameAnimation = null;
+     this.endContent(el);
+     const resized = !el._frame || el._frame[2] !== w || el._frame[3] !== h;
++    const moved = el._frame && (el._frame[0] !== x || el._frame[1] !== y);
+     // A stack laid out at no size (`display: none`: a tab not selected) or
+     // at one again changes whether it shows (`stackShown`).
+     const emptied = el._kind === "stack" && el._frame && !(el._frame[2] > 0 && el._frame[3] > 0) !== !(w > 0 && h > 0);
+@@ -4185,7 +4230,7 @@ class Player {
+       if (el._links) this.linkStops(el);
+     }
+     this.placeFrame(el);
+-    if (resized && el._clips) this.placeNestedBars(el);
++    if (moved || (resized && el._clips)) this.barsMoved(el);
+     this.readingChanged(el.parentNode);
+     if (resized && el._corners) this.placeCorners(el);
+     if (from && from.some((v, i) => v !== el._frame[i])) {
+@@ -4284,6 +4329,7 @@ class Player {
+     if (el._screen) this.screenFill(el);
+     const nextTransform = transform || "";
+     if (nextTransform !== (el._transform || "")) {
++      this.barsMoved(el);
+       el._transform = nextTransform;
+       if (!el._animation.transform && !el._transientTransform) el.style.transform = nextTransform;
+     }
+@@ -4293,7 +4339,9 @@ class Player {
+       el.classList.toggle("nsh-backdrop", !!backdrop && backdrop !== "none");
+     }
+     const overflow = CLASSES.rules.get(el._class)?.style.overflow;
+-    el._clips = !!(overflow && overflow !== "visible") || el._kind === "scroll" || el._kind === "stack" || el._kind === "image";
++    const clips = !!(overflow && overflow !== "visible") || el._kind === "scroll" || el._kind === "stack" || el._kind === "image";
++    if (clips !== el._clips) this.barsMoved(el);
++    el._clips = clips;
+     if (border) {
+       if (!el._border) el._border = document.createElement("div");
+       el._border.className = `nsh-border ${this.styleClass(border)}`;
+@@ -4369,7 +4417,11 @@ class Player {
      // A screen or modal motion moving the view's transform inline
      // (`setTransientTransform`) is not overridden.
      if (!ms || !keyframes || !el.animate || el._transientTransform) return;
 -    const a = el.animate(keyframes, { duration: ms, fill: "none" });
 +    const a = el.animate(flatKeyframes(keyframes), { duration: ms, fill: "none" });
++    if (keyframes.some(k => k.transform)) {
++      a._movesBars = true;
++      this.barsMoved(el);
++    }
      // Aligned with the frame the samples start at, not the next one. When a
      // task held the frame, `start` can be later than the timeline's time;
      // starting there keeps the animation in step with the graph (the inline
-@@ -4432,6 +4472,7 @@ class Player {
+@@ -4428,10 +4480,14 @@ class Player {
+       el._animation[prop] = "";
+       if (!el._transientTransform) {
+         const base = el._transform || "";
+-        if (el.style.transform !== base) el.style.transform = base;
++        if (el.style.transform !== base) {
++          el.style.transform = base;
++          this.barsMoved(el);
++        }
        }
        return;
      }
@@ -87,7 +153,95 @@ index e6533aa..2a6db4c 100644
      const shown = prop === "border-color" || prop === "color" ? el._animation[prop] : el.style.getPropertyValue(prop);
      if (shown === value) return;
      el._animation[prop] = value;
-@@ -7962,7 +8003,7 @@ class Player {
+@@ -4446,6 +4502,7 @@ class Player {
+       return;
+     }
+     el.style.setProperty(prop, value);
++    if (prop === "transform") this.barsMoved(el);
+   }
+
+   op_t([, id, cx, cy, , , runs, styles, selectable, selection, color, backgrounds, links, copies, label]) {
+@@ -7369,7 +7426,7 @@ class Player {
+       s.bottom = "auto";
+       s.width = `${f[2]}px`;
+       s.height = `${f[3]}px`;
+-      this.placeBuiltInBar(list);
++      this.barsMoved(list);
+       return;
+     }
+     // The last one's range ends past the content: it travels to its end
+@@ -7542,12 +7599,16 @@ class Player {
+    * walking only live scroll views (`this.scrolls`), never the DOM subtree. */
+   readNestedBars(el) {
+     if (!this.scrolls || this.scrolls.size <= 1) return null;
++    return this.readBars(child => child !== el && el.contains(child));
++  }
++
++  readBars(affected) {
+     let updates = null;
+     for (const child of this.scrolls) {
+-      if (child === el || !child.isConnected || !el.contains(child)) continue;
++      if (!child.isConnected) continue;
+       const hasOverlay = !!(child._bar && child._bar.firstChild?.style.display !== "none");
+       const hasBuiltIn = !!child._hasPinned;
+-      if (!hasOverlay && !hasBuiltIn) continue;
++      if ((!hasOverlay && !hasBuiltIn) || !affected(child)) continue;
+       const visible = this.barVisible(child);
+       const thumb = hasOverlay && this.barShown(child) ? this.barThumb(child) : null;
+       const edge = thumb ? this.barEdge(child, visible) : null;
+@@ -7565,25 +7626,35 @@ class Player {
+     }
+   }
+
+-  /** Nested bars follow a parent that scrolled or resized: their visible part moved. */
+-  placeNestedBars(el) {
+-    const updates = this.readNestedBars(el);
+-    if (updates) this.applyNestedBars(updates);
++  /** An ancestor can move behind a clip without a scroll event. Resolve the
++   * visible edges after the batch has placed both the parent and the list. */
++  barsMoved(el) {
++    if (this.scrolls?.size && el.firstElementChild) (this.barMoves ??= new Set()).add(el);
+   }
+
+-  /** A built-in bar is as large as its scroll view. When ancestors clip
+-   * the view, the bar's trailing edge moves to the visible part. */
+-  placeBuiltInBar(el) {
+-    if (el._hasPinned === false) return;
+-    if (el._hasPinned === undefined) {
+-      let any = false;
+-      for (const track of el.children) {
+-        if (track._pinned) { any = true; break; }
++  placeMovedBars() {
++    const moved = this.barMoves;
++    let running;
++    const updates = this.readBars(child => {
++      let affected = false;
++      for (let p = child; p; p = p.parentElement) {
++        if (!moved.has(p)) continue;
++        affected = true;
++        if (p._frameAnimation?.playState === "running" ||
++            (p._handoff?._movesBars && p._handoff.playState === "running")) {
++          (running ??= new Set()).add(p);
++        }
+       }
+-      if (!any) return;
+-    }
+-    const [dx, dy] = this.builtInBarShift(el, this.barVisible(el));
+-    this.applyBuiltInBar(el, dx, dy);
++      return affected;
++    });
++    if (updates) this.applyNestedBars(updates);
++    // Web Animations can keep moving without a mount batch. Sample only
++    // animations above an actual bar, including the frame they finish on.
++    this.barMoves = running;
++    if (running) this.barFrame = requestAnimationFrame(() => {
++      this.barFrame = null;
++      this.placeMovedBars();
++    });
+   }
+
+   /** Shows `el`'s bar where its content is; it fades after `BAR_HOLD`
+@@ -7962,7 +8033,7 @@ class Player {
    /** A zoom ended: back within the limits, and canvases drawn again at the new resolution. */
    zoomEnded(el, fx, fy) {
      const settled = () => {
@@ -96,7 +250,7 @@ index e6533aa..2a6db4c 100644
          const view = this.viewOf(canvas);
          if (view) this.drawSoon(view);
        }
-@@ -8329,6 +8370,11 @@ class Player {
+@@ -8329,6 +8400,11 @@ class Player {
    draw(el) {
      const canvas = el._canvas;
      if (!canvas || !el._frame || !el._ops) return;
@@ -108,7 +262,7 @@ index e6533aa..2a6db4c 100644
      // Zoomed in, drawn at the resolution it is shown at.
      const ratio = (devicePixelRatio || 1) * Math.min(4, this.zoomOf(el));
      const [, , w, h] = el._frame;
-@@ -8349,6 +8395,80 @@ class Player {
+@@ -8349,6 +8425,80 @@ class Player {
        if (img && !this.paintable(img)) canvas._tainted = true;
        return img;
      });
@@ -187,9 +341,9 @@ index e6533aa..2a6db4c 100644
 +      if (el._settling === still) el._settling = null;
 +    }
    }
- 
+
    /**
-@@ -11937,12 +12057,7 @@ class Player {
+@@ -11937,12 +12087,7 @@ class Player {
        // Denied, or no clipboard access (an insecure context).
      }
      if (!blob || hasOnly) return answer({ has: !!blob });

@@ -4837,6 +4837,7 @@ function turnJumpPreviewFromRow(row: { key: string; turn: unknown } | undefined)
 interface SessionTranscriptListProps {
   pane: 0 | 1;
   composer: ComposerSlashPane;
+  columnLeft: PaneTravel["columnLeft"];
   stageTestID: string;
   hoveredTurnKey: Signal<string>;
   searchRowKey: (rowKey: string) => string;
@@ -4908,6 +4909,11 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   const bodyOffset = PaneBodyOffset();
   const composer = props.composer;
   const selection = useTranscriptSelection(composer.deviceId);
+  effect(() => {
+    props.columnLeft();
+    contentWidth();
+    return selection.reposition();
+  });
   const footerPreferences = useTurnFooterPreferences(composer.deviceId);
   const quote = (text: string) => {
     composer.draft.update(draft => appendTranscriptQuote(draft, text));
@@ -15505,6 +15511,7 @@ function SessionPaneTranscript(props: {
     <SessionTranscriptList
       pane={model.paneIndex}
       composer={runtime.slash.pane}
+      columnLeft={runtime.travel.columnLeft}
       stageTestID={model.ids.stageTestID}
       hoveredTurnKey={runtime.hoveredTurnKey}
       searchRowKey={runtime.search.rowKey}

@@ -83,6 +83,25 @@ in-app restart request exits with status code `75` so
 `scripts/desktop-nsh-dev.mjs` relaunches the runner against the existing dev
 server instead of quitting.
 
+### macOS scrollbar placement during layout and animation (`macos.patch`)
+
+NSH 0.11.0 moves a scrollbar inward when a parent clips the scroll view.
+Opening a split can leave that offset in place after the pane slides into
+view. A resize can also pin the bar before the child gets its final frame.
+The patch updates native indicators and pinned bars after placement, once
+per affected branch. It skips subtrees without scroll views.
+
+When upgrading, check whether upstream keeps both axes pinned through
+ancestor transforms, moves and resizes without a new scroll event. Run the
+AppKit test from the repository root on an unlocked Mac with a display.
+
+```sh
+runtime=$(node --input-type=module -e 'import { platformSource } from "./scripts/nsh-motion-runtime.mjs"; console.log(platformSource("macos"))')
+work=$(mktemp -d)
+cp -R "$runtime" "$work/macos"
+(cd "$work/macos" && NSH_SCROLLBAR_PINNING_CHECK_ONLY=1 cargo test --locked --test native -- --ignored)
+```
+
 ### Windows DirectWrite 125% hinting threshold (`windows.patch`)
 
 Upstream `nsh-platform-windows` `0.11.0` switches smoothed text from
@@ -103,6 +122,12 @@ It starts up to 32 PNGs per frame with `toBlob` and `FileReader`. The canvas
 stays visible through decoding and returns on the next draw or zoom.
 Fractional sizes in points or pixels, animated slots, text and images keep
 their canvas. Check both upstream changes when upgrading.
+
+The web player also caches the offset of a clipped scrollbar. As on macOS,
+a sliding pane can leave the bar over the text. The patch reads the visible
+edges of affected scroll views together after a mount batch, then places the
+bars. It follows browser animations that move those views between batches.
+When upgrading, check split entry, pane swaps and resizing without scrolling.
 
 Verify the web runtime (including upstream's LAN `randomUUID` fix) with:
 
