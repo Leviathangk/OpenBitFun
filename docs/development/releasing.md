@@ -45,6 +45,33 @@ without `--target`: sending `target_commitish` for workflow-changing commits can
 require `workflows:write`, even for an existing tag. Asset upload precedes
 publication.
 
+## 2.0.0 Preview 2
+
+Use the protected `main` commit with the Preview 2 notes and workflow changes.
+Keep source manifests at `2.0.0`. The build projects `2.0.0-preview.2` into
+the UI, desktop and CLI packages. Preview uses the `stable` workflow input
+because installed Preview builds check GitHub Latest.
+
+1. Dispatch **Trigger Release** with `version=2.0.0-preview.2` and
+   `release_channel=stable`. Leave `publish=false` for a dry run. With
+   `publish=true` the workflow creates the tag and starts signed builds.
+   This first Desktop Package run stops at artifacts.
+2. After all producers pass, dispatch **Desktop Package** on the same revision
+   with `tag_name=v2.0.0-preview.2`, `release_channel=stable`, `target_platform=all`,
+   `upload_to_release=true` and the signed **Desktop Package** run ID in
+   `artifact_run_ids`. Never use dry-run artifacts for publication.
+3. Finalization tests the Windows and Linux 1.x migration packages and
+   uploads a prerelease. It verifies the desktop and CLI downloads before
+   promoting the release to Latest and checking the published manifest.
+
+Keep `channel-v2-beta` at Beta.6 and `channel-v2-preview` at the first Preview,
+including their mirrors. Beta.6 only accepts the exact prerelease suffix
+`preview`. It must install that build before it can see Preview 2 on Latest.
+
+Preview includes Linux NSH tarballs and separate signed Windows ZIP and
+Setup updates. Its legacy Windows and Linux keys serve migration packages
+for 1.x installations. The default manifest layout below applies to other releases.
+
 ## GitHub downloads
 
 Local packaging and stable, beta and nightly releases use

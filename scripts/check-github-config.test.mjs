@@ -1562,7 +1562,7 @@ test('Desktop packaging keeps beta identity explicit and stable-safe', () => {
   );
   assert.equal(packageJob.steps[appleVerifyIndex].if, "runner.os == 'macOS'");
   const patchIndex = packageJob.steps.findIndex(
-    (step) => step.name === 'Project beta build version',
+    (step) => step.name === 'Project prerelease build version',
   );
   const verifyIndex = packageJob.steps.findIndex(
     (step) => step.name === 'Verify release version metadata',
@@ -1570,7 +1570,7 @@ test('Desktop packaging keeps beta identity explicit and stable-safe', () => {
   assert.ok(patchIndex >= 0 && patchIndex < verifyIndex);
   assert.equal(
     packageJob.steps[patchIndex].if,
-    "needs.prepare.outputs.release_channel == 'beta'",
+    "needs.prepare.outputs.release_channel == 'beta' || needs.prepare.outputs.version == '2.0.0-preview.2'",
   );
 
   const uploadSteps = workflow.jobs['upload-release-assets'].steps;
@@ -1579,7 +1579,7 @@ test('Desktop packaging keeps beta identity explicit and stable-safe', () => {
   const release = uploadSteps.find((step) => step.name === 'Upload to release');
   assert.equal(
     release.env.RELEASE_PRERELEASE,
-    "${{ needs.prepare.outputs.release_channel == 'beta' }}",
+    "${{ needs.prepare.outputs.release_channel == 'beta' || needs.prepare.outputs.version == '2.0.0-preview.2' }}",
   );
   const verifyIndexPublished = uploadSteps.findIndex(
     (step) => step.name === 'Verify published updater manifest',
@@ -1658,7 +1658,7 @@ test('stable and beta publication require every producer, while artifact-only ru
   assert.equal(cli.with.checkout_ref, '${{ needs.prepare.outputs.checkout_ref }}');
   assert.equal(cli.with.tag_name, '${{ needs.prepare.outputs.release_tag }}');
   assert.equal(cli.with.prebuilt_web_ui_artifact, jobs['linux-binaries'].with.prebuilt_web_ui_artifact);
-  assert.deepEqual(jobs['upload-release-assets'].needs, ['prepare', 'package', 'linux-binaries', 'cli-binaries']);
+  assert.deepEqual(jobs['upload-release-assets'].needs, ['prepare', 'package', 'linux-binaries', 'cli-binaries', 'preview-compat']);
   const steps = jobs['upload-release-assets'].steps;
   const step = (name) => steps.find((item) => item.name === name);
   for (const name of ['Download Linux binary artifacts', 'Download macOS and Windows CLI artifacts']) {
@@ -1671,7 +1671,13 @@ test('stable and beta publication require every producer, while artifact-only ru
   for (const file of ['linux-binaries-v1.json', 'cli-binaries-v1.json', 'OpenBitFun-CLI-*', 'SHA256SUMS']) {
     assert.ok(step('Stage release assets').run.includes(`cli-release-assets/${file}`), file);
   }
-  assert.equal(step('Notify homebrew-tap (post-publication)').if, "needs.prepare.outputs.release_channel == 'stable'");
+  assert.equal(step('Notify homebrew-tap (post-publication)').if,
+    "needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.version != '2.0.0-preview.2'");
+  const success = { result: 'success' };
+  assert.equal(condition(jobs['upload-release-assets'], {
+    prepare: { ...success, outputs: { upload_to_release: 'true', target_platform: 'all', version: '2.0.0-preview.2' } },
+    package: success, 'linux-binaries': success, 'cli-binaries': success, 'preview-compat': success,
+  }), false, 'Preview requires verified artifact finalization');
 });
 
 test('Desktop release and nightly share native Linux desktop build dependencies before building', () => {
@@ -1799,7 +1805,8 @@ test('Desktop releases publish a verified Inno Setup installer without the old W
   assert.match(recovery.steps[3].with.name, /-windows-x64-installer$/);
 
   const release = jobs['upload-release-assets'].steps;
-  assert.doesNotMatch(JSON.stringify([...steps, ...release]), /-windows\.zip|Compress-Archive/);
+  const portable = steps.filter(step => step.run?.includes('Compress-Archive'));
+  assert.deepEqual(portable.map(step => step.if), ["runner.os == 'Windows' && needs.prepare.outputs.version == '2.0.0-preview.2'"]);
   assert.match(recovery.steps[2].run, /scripts\/release-assets\.mjs .* x86_64-pc-windows-msvc installer/);
   assert.doesNotMatch(JSON.stringify([...steps, ...release]), /OpenBitFun-nsh_/);
 });
@@ -2111,9 +2118,10 @@ test('Desktop finalization publishes the native bridge and the Windows Installer
   const job = workflow.jobs['upload-release-assets'];
   // `darwin-<arch>-nsh` is the native updater; `darwin-<arch>` carries the same
   // archive to installed Tauri builds. Inno Setup uses its native-only key.
-  assert.equal(job.env.REQUIRED_UPDATER_PLATFORMS, 'darwin-aarch64-nsh,darwin-x86_64-nsh,darwin-aarch64,darwin-x86_64,windows-x86_64-nsh');
+  assert.equal(job.env.REQUIRED_UPDATER_PLATFORMS, 'darwin-aarch64-nsh,darwin-x86_64-nsh,darwin-aarch64,darwin-x86_64,windows-x86_64-nsh' +
+    "${{ needs.prepare.outputs.version == '2.0.0-preview.2' && ',linux-x86_64-nsh,linux-aarch64-nsh' || '' }}");
   assert.equal(job.env.BRIDGE_UPDATER_PLATFORMS, 'darwin-aarch64,darwin-x86_64');
-  assert.equal(job.env.FORBIDDEN_UPDATER_PLATFORM_PREFIXES, 'linux-');
+  assert.equal(job.env.FORBIDDEN_UPDATER_PLATFORM_PREFIXES, "${{ needs.prepare.outputs.version != '2.0.0-preview.2' && 'linux-' || '' }}");
   assert.equal(job.env.REQUIRED_MANUAL_PLATFORMS, 'darwin-aarch64,darwin-x86_64,windows-x86_64,linux-x86_64,linux-aarch64');
   const step = (name) => job.steps.find((entry) => entry.name === name);
   assert.match(step('Collect updater assets').run, /--required-platforms darwin-aarch64-nsh,darwin-x86_64-nsh/);
@@ -2225,31 +2233,35 @@ test('beta channel readback retries stale content and fails if it never converge
   assert.equal(step.env.CANDIDATE_VERSION, '${{ steps.beta-channel.outputs.candidate_version }}');
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-beta-readback-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const bin = path.join(root, 'bin');
-  mkdirSync(bin);
-  for (const command of ['gh', 'sleep']) {
-    writeFileSync(path.join(bin, command), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  }
-  writeFileSync(path.join(bin, 'curl'), `#!/usr/bin/env node
-const fs = require('node:fs');
-const count = fs.existsSync('requests') ? Number(fs.readFileSync('requests', 'utf8')) + 1 : 1;
-fs.writeFileSync('requests', String(count));
-if (process.env.READBACK_CASE === 'transport' && count === 1) process.exit(22);
-const output = process.argv[process.argv.indexOf('-o') + 1];
-const content = process.env.READBACK_CASE === 'malformed' && count === 1
-  ? 'not json'
-  : JSON.stringify({ version: process.env.READBACK_CASE === 'stale' || count === 1 ? '0.2.19-beta.1' : '1.0.0-beta.1' });
-fs.writeFileSync(output, content);
-`, { mode: 0o755 });
+  // Keep all 60 stale responses within the existing timeout even on hosts
+  // where launching a fresh Node process per simulated download is slow.
+  const mockCommands = `
+    gh() { return 0; }
+    sleep() { return 0; }
+    curl() {
+      local count=0 version=1.0.0-beta.1
+      if [[ -f requests ]]; then read -r count < requests; fi
+      count=$((count + 1))
+      echo "$count" > requests
+      while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+      [[ $# -ge 2 ]] || return 2
+      if [[ "$READBACK_CASE" == transport && "$count" == 1 ]]; then return 22; fi
+      if [[ "$READBACK_CASE" == malformed && "$count" == 1 ]]; then
+        echo 'not json' > "$2"
+        return
+      fi
+      if [[ "$READBACK_CASE" == stale || "$count" == 1 ]]; then version=0.2.19-beta.1; fi
+      printf '{"version":"%s"}' "$version" > "$2"
+    }
+  `;
   for (const scenario of ['converges', 'transport', 'malformed', 'stale']) {
     const cwd = path.join(root, scenario);
     mkdirSync(cwd);
     writeFileSync(path.join(cwd, 'latest.published.json'), '{"version":"1.0.0-beta.1"}');
-    const result = spawnSync('bash', ['-c', step.run], {
+    const result = spawnSync('bash', ['-c', mockCommands + step.run], {
       cwd,
       env: {
         ...process.env,
-        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
         READBACK_CASE: scenario,
         CHANNEL_EXISTS: 'true',
         GITHUB_REPOSITORY: 'test/repo',
@@ -2313,12 +2325,79 @@ test('Linux Rust workflows do not install an unused native OpenSSL toolchain', (
 });
 
 
+test('Preview requires every migration job and verifies the Beta.6 feed before changing Latest', () => {
+  const { jobs } = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'));
+  const publish = jobs['upload-release-assets'];
+  assert.deepEqual(jobs['preview-compat'].strategy.matrix.include.map(row => row.platform).sort(),
+    ['linux-arm64', 'linux-x64', 'windows-x64']);
+  const needs = { prepare: { result: 'success', outputs: {
+    version: '2.0.0-preview.2', upload_to_release: 'true', target_platform: 'all',
+  } } };
+  for (const result of ['failure', 'cancelled', 'skipped', 'success']) {
+    needs['preview-compat'] = { result };
+    const condition = publish.if.replace(/needs\.([\w-]+)/g, 'needs["$1"]');
+    const allowed = Function('needs', 'inputs', 'always', `return Boolean(${condition});`)(needs, { artifact_run_ids: '123' }, () => true);
+    assert.equal(allowed, result === 'success');
+  }
+  const step = name => publish.steps.find(item => item.name === name);
+  const promote = step('Promote verified Preview to Latest and confirm both migration paths');
+  assert.ok(publish.steps.indexOf(promote) > publish.steps.indexOf(step('Verify published CLI manifests and downloads')));
+  assert.equal(step('Resolve beta channel promotion').if, "needs.prepare.outputs.version != '2.0.0-preview.2'");
+  assert.equal(promote.if, "needs.prepare.outputs.version == '2.0.0-preview.2'");
+});
+
+test('Preview promotion leaves both Beta bridges pinned and waits for Latest', (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'openbitfun-preview-promotion-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, 'release-assets'));
+  mkdirSync(path.join(dir, 'release-updater-assets'));
+  writeFileSync(path.join(dir, 'release-assets/minisign.pub'), 'key');
+  for (const file of ['latest.published.json', 'release-updater-assets/latest-v1.json']) {
+    writeFileSync(path.join(dir, file), '{"version":"2.0.0-preview.2"}');
+  }
+  for (const scenario of ['wrong-beta', 'wrong-preview', 'newer', 'stale', 'success']) {
+    const result = spawnSync('bash', ['-c', `
+      curl() {
+        case "\${!#}" in
+          */minisign.pub) printf key ;;
+          */v2.0.0-beta.6/*) printf '{"version":"2.0.0-beta.6"}' ;;
+          */channel-v2-beta/*) [[ "$CASE" != wrong-beta ]] && printf '{"version":"2.0.0-beta.6"}' ;;
+          */v2.0.0-preview/*) printf '{"version":"2.0.0-preview"}' ;;
+          */channel-v2-preview/*) [[ "$CASE" != wrong-preview ]] && printf '{"version":"2.0.0-preview"}' ;;
+          */latest/download/*)
+            if [[ "$CASE" == newer ]]; then printf '{"version":"2.0.0"}'
+            elif [[ ! -f promoted ]]; then printf '{"version":"2.0.0-preview"}'
+            elif [[ "$CASE" == stale ]]; then printf '{"version":"2.0.0-preview.2","stale":true}'
+            else cat latest.published.json; fi ;;
+          *) exit 1 ;;
+        esac
+      }
+      gh() { echo "$*"; touch promoted; }
+      sleep() { CASE=success; echo retry; }
+      source "$SCRIPT" promote
+    `], {
+      cwd: dir, encoding: 'utf8', windowsHide: true,
+      env: { ...process.env, CASE: scenario, SCRIPT: path.join(repoRoot, 'scripts/ci/preview/promote.sh'),
+        GITHUB_SERVER_URL: 'https://example.invalid', GITHUB_REPOSITORY: 'example/repo',
+        RELEASE_TAG: 'v2.0.0-preview.2' },
+    });
+    const allowed = ['stale', 'success'].includes(scenario);
+    assert.equal(result.status === 0, allowed, scenario + result.stderr);
+    assert.equal(existsSync(path.join(dir, 'promoted')), allowed);
+    if (allowed) {
+      assert.equal(result.stdout.trim(), 'release edit v2.0.0-preview.2 --repo example/repo --prerelease=false --latest=true' +
+        (scenario === 'stale' ? '\nretry' : ''));
+      rmSync(path.join(dir, 'promoted'));
+    }
+  }
+});
+
 test('public beta launch uses Latest while legacy updater feeds stay on the pinned notice manifest', () => {
   const workflow = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'));
   const steps = workflow.jobs['upload-release-assets'].steps;
   const upload = steps.find((step) => step.name === 'Upload to release');
-  assert.equal(upload.env.RELEASE_LATEST, "${{ needs.prepare.outputs.release_channel == 'stable' }}");
-  assert.equal(upload.env.RELEASE_PRERELEASE, "${{ needs.prepare.outputs.release_channel == 'beta' }}");
+  assert.equal(upload.env.RELEASE_LATEST, "${{ needs.prepare.outputs.release_channel == 'stable' && needs.prepare.outputs.version != '2.0.0-preview.2' }}");
+  assert.equal(upload.env.RELEASE_PRERELEASE, "${{ needs.prepare.outputs.release_channel == 'beta' || needs.prepare.outputs.version == '2.0.0-preview.2' }}");
   const preserve = steps.find((step) => step.name === 'Preserve legacy update feeds');
   assert.equal(preserve.if, "needs.prepare.outputs.release_channel == 'stable'");
   assert.ok(steps.indexOf(preserve) < steps.indexOf(upload));
@@ -2714,6 +2793,12 @@ test('Trigger Release requires explicit manual dispatch, enforces preflight gate
     };
   }
 
+  const preview = setupFixtureDir('preview', { pkgVersion: '2.0.0' });
+  const previewEnv = { INPUT_VERSION: '2.0.0-preview.2' };
+  assert.notEqual(runPreflight(preview, previewEnv).status, 0);
+  writeFileSync(path.join(preview, 'scripts/release-notes/2.0.0-preview.2.md'), 'Preview 2');
+  assert.match(runPreflight(preview, previewEnv).output, /tag_name=v2[.]0[.]0-preview[.]2/);
+
   const leadingV = runPreflight(setupFixtureDir('leading-v'), { INPUT_VERSION: 'v2.0.1' });
   assert.notEqual(leadingV.status, 0);
   assert.match(leadingV.stderr, /bare version without a leading 'v'/);
@@ -2787,6 +2872,7 @@ test('Desktop Package fails fast before compiling when a full stable release lac
   assert.equal(shouldRun({ ...baseMeta, upload_to_release: 'false' }, {}), false);
   assert.equal(shouldRun(baseMeta, { target_platform: 'windows-x64' }), false);
   assert.equal(shouldRun(baseMeta, { artifact_run_ids: '12345' }), false);
+  assert.equal(shouldRun({ ...baseMeta, version: '2.0.0-preview.2' }, { artifact_run_ids: '12345' }), true);
   assert.equal(shouldRun(baseMeta, { verification_recovery_run_id: '12345' }), false);
 
   for (const [mode, expectedStatus] of [['missing', 1], ['blank', 1], ['present', 0]]) {

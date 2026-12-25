@@ -19,6 +19,13 @@ const CHANNELS = {
   },
 };
 
+// Like the first Preview, this exact candidate follows GitHub Latest.
+export const PREVIEW_VERSION = '2.0.0-preview.2';
+
+export function isDesktopRecoveryTag(tag) {
+  return tag === `v${PREVIEW_VERSION}` || /^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(tag);
+}
+
 export function resolveReleaseChannel(value = 'stable') {
   const channel = String(value || 'stable').trim().toLowerCase();
   const config = CHANNELS[channel];
@@ -41,7 +48,7 @@ export function validateReleaseVersion(channelValue, versionValue) {
   // The 1.0 launch keeps its beta spelling but is a public Latest release.
   // Numbered beta candidates still require the prerelease channel.
   const valid = channel === 'stable'
-    ? (stablePattern.test(version) || version === '1.0.0-beta')
+    ? (stablePattern.test(version) || version === '1.0.0-beta' || version === PREVIEW_VERSION)
     : channel === 'beta'
       ? betaPattern.test(version)
       : nightlyPattern.test(version);

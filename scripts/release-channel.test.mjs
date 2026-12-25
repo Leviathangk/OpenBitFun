@@ -56,6 +56,14 @@ test('release versions must match their channel', () => {
   );
 });
 
+test('Preview.2 follows Latest without admitting other preview tags', () => {
+  const version = '2.0.0-preview.2';
+  assert.equal(validateReleaseVersion('stable', version), version);
+  assert.throws(() => validateReleaseVersion('beta', version));
+  assert.throws(() => validateReleaseVersion('stable', '2.0.0-preview.3'));
+  assert.match(resolveReleaseChannel('stable').primaryUpdaterEndpoint, /releases\/latest\/download/);
+});
+
 test('release public key export accepts raw and legacy base64 values', () => {
   const expected = `${RAW_PUBLIC_KEY}\n`;
   assert.equal(decodeMinisignPublicKey(RAW_PUBLIC_KEY), expected);
