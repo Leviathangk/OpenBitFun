@@ -30,37 +30,6 @@ index 8db3030..338f2e7 100644
              // `nsh run` ends with its host and stops the dev server: a host
              // started again would be cut off from both, so it only quits.
              log::warn!("a development host quits on restart; restarting runs in a packaged app");
-diff --git a/src/file_requests.rs b/src/file_requests.rs
-index a8c3f8b..eaefb87 100644
---- a/src/file_requests.rs
-+++ b/src/file_requests.rs
-@@ -28,7 +28,7 @@ use windows::{
-             Shell::{
-                 Common::COMDLG_FILTERSPEC, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI,
-                 FOF_SILENT, FOFX_RECYCLEONDELETE, FOS_ALLOWMULTISELECT, FOS_FILEMUSTEXIST,
--                FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, FileOpenDialog, FileOperation,
-+                FOS_FORCEFILESYSTEM, FOS_NOCHANGEDIR, FOS_PICKFOLDERS, FileOpenDialog, FileOperation,
-                 FileSaveDialog, IFileDialog, IFileOpenDialog, IFileOperation, IFileSaveDialog,
-                 ILCreateFromPathW, ILFree, IShellItem, SHCreateItemFromParsingName,
-                 SHOpenFolderAndSelectItems, SIGDN_FILESYSPATH, ShellExecuteW,
-@@ -323,7 +323,7 @@ fn pick_paths(owner: HWND, request: &OpenDialog) -> windows::core::Result<Vec<Pa
-     unsafe {
-         let dialog: IFileOpenDialog =
-             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
--        let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM;
-+        let mut options = dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR;
-         let folders = request.kind == nsh_core::file_dialog::OpenDialogKind::Folders;
-         options |= if folders {
-             FOS_PICKFOLDERS
-@@ -361,7 +361,7 @@ fn save_file(owner: HWND, request: &SaveDialog) -> windows::core::Result<Option<
-     unsafe {
-         let dialog: IFileSaveDialog =
-             CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
--        dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM)?;
-+        dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_NOCHANGEDIR)?;
-         if let Some(name) = &request.file_name {
-             dialog.SetFileName(&HSTRING::from(name.as_str()))?;
-         }
 diff --git a/src/text.rs b/src/text.rs
 index c7a4929..e36985d 100644
 --- a/src/text.rs

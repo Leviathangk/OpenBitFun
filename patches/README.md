@@ -93,13 +93,6 @@ and CJK hinting bytecode (such as `Microsoft YaHei UI` / `Microsoft JhengHei UI`
 at both 100% (96 DPI) and 125% (120 DPI), switching to symmetric antialiasing at
 150%+ (144 DPI and above).
 
-### Windows file dialogs keep the working directory (`windows.patch`)
-
-The common item dialogs may change the process's working directory to the folder
-the user browses. The backend runs in the same process, so the patch sets
-`FOS_NOCHANGEDIR` on NSH's open and save dialogs, as OpenBitFun's own dialogs did
-before `src/apps/desktop-nsh/native/src/file_dialogs.rs` moved to NSH's.
-
 ### Web runtime (`web.patch`)
 
 `web.patch` reduces compositor layers by omitting zero-degree X/Y rotations
