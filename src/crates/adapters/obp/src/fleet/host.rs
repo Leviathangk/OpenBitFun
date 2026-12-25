@@ -825,8 +825,11 @@ async fn pump_index_events(
                 break;
             }
             Wake::Batch(Ok(batch)) => {
-                if batch.instance_id.is_some() {
-                    instance = batch.instance_id.clone();
+                if batch.instance_id != instance {
+                    // Sequence numbers belong to one backend instance. A restart
+                    // batch may contain only a drop notice, which has no seq.
+                    instance = batch.instance_id;
+                    cursor = None;
                 }
                 let mut closed = false;
                 for event in batch.events {

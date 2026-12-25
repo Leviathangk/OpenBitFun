@@ -448,6 +448,69 @@ async fn navigator_until(
     }
 }
 
+/// Reusing the index link across a process restart must not suppress hints
+/// until the new peer catches up with the old process's event sequence.
+#[tokio::test]
+async fn index_link_receives_low_sequence_digest_after_peer_restart() {
+    async fn next_event(sub: &mut FleetPeerSubscription, name: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match sub.signals.recv().await.expect("index subscription closed") {
+                    FleetPeerSignal::Event { event, payload } if event == name => return payload,
+                    FleetPeerSignal::Closed { reason } => panic!("index link closed: {reason}"),
+                    _ => {}
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {name} on the index link"))
+    }
+
+    let ports: Ports = Arc::default();
+    let old = host_with("owner", vec![], None, &ports).await;
+    let links = PeerLinks::new(Arc::new(PortConnector {
+        dialer: MeshDialer {
+            connector: Arc::new(LoopbackConnector),
+            authority: Arc::new(SharedKey("controller".into())),
+        },
+        ports: Arc::clone(&ports),
+    }));
+    let transport = LinksPeerTransport::new(Arc::clone(&links), Arc::new(FixedPresence(vec![])));
+    let mut sub = transport.subscribe_index("owner").await.unwrap();
+    for _ in 0..100 {
+        old.hub.publish("test://unrelated", json!({}));
+    }
+    let old_seq = old
+        .hub
+        .publish(FLEET_DIGEST_CHANGED_EVENT, json!({ "revision": 20 }));
+    assert_eq!(
+        next_event(&mut sub, FLEET_DIGEST_CHANGED_EVENT).await["revision"],
+        20
+    );
+
+    // Same device, fresh server instance. Let the restart notice arrive
+    // before the first live digest hint, as on a quiet, newly started host.
+    let new = host_with("owner", vec![], None, &ports).await;
+    old.fleet.shutdown();
+    old.server.shutdown();
+    assert_eq!(
+        next_event(&mut sub, EVENTS_DROPPED_EVENT).await["reason"],
+        "backend_restarted"
+    );
+    let new_seq = new
+        .hub
+        .publish(FLEET_DIGEST_CHANGED_EVENT, json!({ "revision": 2 }));
+    assert!(new_seq < old_seq);
+    assert_eq!(
+        next_event(&mut sub, FLEET_DIGEST_CHANGED_EVENT).await["revision"],
+        2
+    );
+
+    links.disconnect_all().await;
+    new.fleet.shutdown();
+    new.server.shutdown();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn fleet_check_update_probes_a_peer_after_it_comes_online_and_from_the_menu() {
     let ports: Ports = Arc::default();
