@@ -105,6 +105,23 @@ pub(super) async fn dispatch(
             )
             .await?,
         ),
+        "get_skill_market_settings" => {
+            let config = get_global_config_service()
+                .await
+                .map_err(|e| e.to_string())?;
+            encode(config.skill_market_settings().await)
+        }
+        "set_skill_market_sources" => {
+            let config = get_global_config_service()
+                .await
+                .map_err(|e| e.to_string())?;
+            encode(
+                config
+                    .set_skill_market_sources(decode(request)?)
+                    .await
+                    .map_err(|e| e.to_string())?,
+            )
+        }
         "list_skill_market" => {
             let config = get_global_config_service()
                 .await

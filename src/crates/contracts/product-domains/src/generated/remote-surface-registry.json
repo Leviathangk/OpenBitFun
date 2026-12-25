@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:8d7fe33cbe26fa39",
+  "digest": "fnv1a64:6fb13be4f20b4ec9",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -65,7 +65,8 @@
       "miniapp_market_listing_id_v1",
       "miniapp_market_summaries_v1",
       "snapshot_storage_v1",
-      "device_archive_v1"
+      "device_archive_v1",
+      "skill_market_settings_v1"
     ],
     "desktop": [
       "model_routing_v1",
@@ -129,7 +130,8 @@
       "miniapp_market_listing_id_v1",
       "miniapp_market_summaries_v1",
       "snapshot_storage_v1",
-      "device_archive_v1"
+      "device_archive_v1",
+      "skill_market_settings_v1"
     ],
     "cli": [
       "model_routing_v1",
@@ -184,7 +186,8 @@
       "git_tracked_change_count_v1",
       "file_text_encoding_v1",
       "file_chunk_read_v1",
-      "device_archive_v1"
+      "device_archive_v1",
+      "skill_market_settings_v1"
     ]
   },
   "operations": [
@@ -3807,6 +3810,17 @@
       "id": "get_skill_configs",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
+      "id": "get_skill_market_settings",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
       "peer": {
         "kind": "proxied"
       },
@@ -7977,6 +7991,17 @@
       }
     },
     {
+      "id": "set_skill_market_sources",
+      "surface": "tauri_command",
+      "remoteWorkspace": "WorkspaceAgnostic",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "set_subagent_timeout",
       "surface": "tauri_command",
       "remoteWorkspace": "LegacyUnaudited",
@@ -11255,6 +11280,12 @@
       }
     },
     {
+      "id": "get_skill_market_settings",
+      "route": {
+        "kind": "by_target"
+      }
+    },
+    {
       "id": "get_snapshot_sessions",
       "route": {
         "kind": "by_owner",
@@ -13684,6 +13715,12 @@
         "kind": "by_owner",
         "entity": "session",
         "path": "request.sessionId"
+      }
+    },
+    {
+      "id": "set_skill_market_sources",
+      "route": {
+        "kind": "by_target"
       }
     },
     {

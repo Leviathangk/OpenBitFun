@@ -315,6 +315,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("get_session_usage_report", NativeCommandSupport::Native),
     ("get_settings_schema", NativeCommandSupport::Native),
     ("get_skill_configs", NativeCommandSupport::Native),
+    ("get_skill_market_settings", NativeCommandSupport::Native),
     ("get_snapshot_sessions", NativeCommandSupport::Native),
     ("get_snapshot_system_stats", NativeCommandSupport::Native),
     ("get_startup_native_trace", NativeCommandSupport::Native),
@@ -670,6 +671,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("set_primary_assistant_workspace", NativeCommandSupport::Native),
     ("set_session_memory_mode", NativeCommandSupport::Native),
     ("set_session_thread_goal_status", NativeCommandSupport::Native),
+    ("set_skill_market_sources", NativeCommandSupport::Native),
     ("set_subagent_timeout", NativeCommandSupport::Native),
     ("set_superagent_settings", NativeCommandSupport::Native),
     ("set_task_model", NativeCommandSupport::Native),
@@ -1081,6 +1083,7 @@ pub(super) fn dispatch<'a>(
         "get_session_usage_report" => command_get_session_usage_report(host, args),
         "get_settings_schema" => command_get_settings_schema(host, args),
         "get_skill_configs" => command_get_skill_configs(host, args),
+        "get_skill_market_settings" => command_get_skill_market_settings(host, args),
         "get_snapshot_sessions" => command_get_snapshot_sessions(host, args),
         "get_snapshot_system_stats" => command_get_snapshot_system_stats(host, args),
         "get_startup_native_trace" => command_get_startup_native_trace(host, args),
@@ -1436,6 +1439,7 @@ pub(super) fn dispatch<'a>(
         "set_primary_assistant_workspace" => command_set_primary_assistant_workspace(host, args),
         "set_session_memory_mode" => command_set_session_memory_mode(host, args),
         "set_session_thread_goal_status" => command_set_session_thread_goal_status(host, args),
+        "set_skill_market_sources" => command_set_skill_market_sources(host, args),
         "set_subagent_timeout" => command_set_subagent_timeout(host, args),
         "set_superagent_settings" => command_set_superagent_settings(host, args),
         "set_task_model" => command_set_task_model(host, args),
@@ -4485,6 +4489,17 @@ fn command_get_skill_configs(host: &Arc<NativeHost>, args: Value) -> DispatchFut
             arg(&args, "includeDiagnostics", "get_skill_configs")?,
             arg(&args, "workspaceId", "get_skill_configs")?,
             arg(&args, "workspacePath", "get_skill_configs")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_get_skill_market_settings(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::get_skill_market_settings(
+            host.command_state("get_skill_market_settings")?,
+            arg(&args, "request", "get_skill_market_settings")?,
         ).await;
         CommandResponse(result).finish()
     })
@@ -8209,6 +8224,17 @@ fn command_set_session_thread_goal_status(host: &Arc<NativeHost>, args: Value) -
         let result = crate::api::agentic_api::set_session_thread_goal_status(
             host.command_state("set_session_thread_goal_status")?,
             arg(&args, "request", "set_session_thread_goal_status")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_set_skill_market_sources(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::set_skill_market_sources(
+            host.command_state("set_skill_market_sources")?,
+            arg(&args, "request", "set_skill_market_sources")?,
         ).await;
         CommandResponse(result).finish()
     })

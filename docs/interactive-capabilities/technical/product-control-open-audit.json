@@ -1,11 +1,11 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "9f9adf80a460d54247d1e31f1189aa844c576faed87d9788e42af5817d03b80f",
-  "count": 151,
+  "catalogDigest": "48c0fad85886f4c3be44dd5e56cdb5028b4759cd07821828191878c380d2ada5",
+  "count": 152,
   "reasonCounts": {
     "externalAuth": 3,
-    "secretEntry": 6,
+    "secretEntry": 7,
     "unstructuredInteraction": 116,
     "visualSelection": 26
   },
@@ -969,6 +969,23 @@
       "evidence": [
         "command:computer_use_share_grants",
         "command:computer_use_share_forget_grant"
+      ]
+    },
+    {
+      "capabilityId": "feature.skills",
+      "itemId": "market-sources",
+      "titleZh": "配置技能市场源",
+      "titleEn": "Configure Skill marketplace sources",
+      "reasonCode": "secretEntry",
+      "reasonZh": "请在市场源编辑器中为目标设备输入令牌，避免在对话中发送凭据。",
+      "reasonEn": "Enter tokens in the marketplace editor for the target device to keep credentials out of chat.",
+      "presentationTarget": {
+        "kind": "action",
+        "actionId": "surface.skills.open"
+      },
+      "evidence": [
+        "command:get_skill_market_settings",
+        "command:set_skill_market_sources"
       ]
     },
     {

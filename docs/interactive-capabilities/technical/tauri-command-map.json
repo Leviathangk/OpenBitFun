@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "9f9adf80a460d54247d1e31f1189aa844c576faed87d9788e42af5817d03b80f",
-  "commandCount": 754,
+  "catalogDigest": "48c0fad85886f4c3be44dd5e56cdb5028b4759cd07821828191878c380d2ada5",
+  "commandCount": 756,
   "coverage": {
-    "commandCount": 754,
-    "documentedCommandCount": 659,
+    "commandCount": 756,
+    "documentedCommandCount": 661,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -4597,6 +4597,22 @@
       "sourceFile": "src/apps/desktop/src/api/skill_api.rs",
       "signature": "fn get_skill_configs( state: State<'_, AppState>, force_refresh: Option<bool>, include_diagnostics: Option<bool>, workspace_id: Option<String>, workspace_path: Option<String>, ) -> Result<Value, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "get_skill_market_settings",
+      "moduleId": "skill",
+      "capabilityId": "feature.skills",
+      "capabilityIds": [
+        "feature.skills"
+      ],
+      "documentedItemIds": [
+        "feature.skills:market-sources"
+      ],
+      "visibility": "documented",
+      "rustPath": "get_skill_market_settings",
+      "sourceFile": "src/apps/desktop/src/api/skill_api.rs",
+      "signature": "fn get_skill_market_settings( state: State<'_, AppState>, request: GetSkillMarketSettingsRequest, ) -> Result<SkillMarketSettings, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "get_snapshot_sessions",
@@ -10243,6 +10259,22 @@
       "sourceFile": "src/apps/desktop/src/api/agentic_api.rs",
       "signature": "fn set_session_thread_goal_status( coordinator: State<'_, Arc<ConversationCoordinator>>, request: SetSessionThreadGoalStatusRequest, ) -> Result<ThreadGoal, String>",
       "remoteWorkspacePolicy": "LegacyUnaudited"
+    },
+    {
+      "id": "set_skill_market_sources",
+      "moduleId": "skill",
+      "capabilityId": "feature.skills",
+      "capabilityIds": [
+        "feature.skills"
+      ],
+      "documentedItemIds": [
+        "feature.skills:market-sources"
+      ],
+      "visibility": "documented",
+      "rustPath": "set_skill_market_sources",
+      "sourceFile": "src/apps/desktop/src/api/skill_api.rs",
+      "signature": "fn set_skill_market_sources( state: State<'_, AppState>, request: SetSkillMarketSourcesRequest, ) -> Result<SkillMarketSaveResult, String>",
+      "remoteWorkspacePolicy": "WorkspaceAgnostic"
     },
     {
       "id": "set_subagent_timeout",

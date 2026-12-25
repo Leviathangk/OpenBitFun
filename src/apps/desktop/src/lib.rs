@@ -870,6 +870,8 @@ backend_commands![
     get_skill_configs,
     get_global_skill_settings,
     get_mode_skill_configs,
+    get_skill_market_settings,
+    set_skill_market_sources,
     list_skill_market,
     search_skill_market,
     download_skill_market,
