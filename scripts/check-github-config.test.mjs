@@ -2233,31 +2233,35 @@ test('beta channel readback retries stale content and fails if it never converge
   assert.equal(step.env.CANDIDATE_VERSION, '${{ steps.beta-channel.outputs.candidate_version }}');
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-beta-readback-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const bin = path.join(root, 'bin');
-  mkdirSync(bin);
-  for (const command of ['gh', 'sleep']) {
-    writeFileSync(path.join(bin, command), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
-  }
-  writeFileSync(path.join(bin, 'curl'), `#!/usr/bin/env node
-const fs = require('node:fs');
-const count = fs.existsSync('requests') ? Number(fs.readFileSync('requests', 'utf8')) + 1 : 1;
-fs.writeFileSync('requests', String(count));
-if (process.env.READBACK_CASE === 'transport' && count === 1) process.exit(22);
-const output = process.argv[process.argv.indexOf('-o') + 1];
-const content = process.env.READBACK_CASE === 'malformed' && count === 1
-  ? 'not json'
-  : JSON.stringify({ version: process.env.READBACK_CASE === 'stale' || count === 1 ? '0.2.19-beta.1' : '1.0.0-beta.1' });
-fs.writeFileSync(output, content);
-`, { mode: 0o755 });
+  // Keep all 60 stale responses within the existing timeout even on hosts
+  // where launching a fresh Node process per simulated download is slow.
+  const mockCommands = `
+    gh() { return 0; }
+    sleep() { return 0; }
+    curl() {
+      local count=0 version=1.0.0-beta.1
+      if [[ -f requests ]]; then read -r count < requests; fi
+      count=$((count + 1))
+      echo "$count" > requests
+      while [[ $# -gt 0 && "$1" != -o ]]; do shift; done
+      [[ $# -ge 2 ]] || return 2
+      if [[ "$READBACK_CASE" == transport && "$count" == 1 ]]; then return 22; fi
+      if [[ "$READBACK_CASE" == malformed && "$count" == 1 ]]; then
+        echo 'not json' > "$2"
+        return
+      fi
+      if [[ "$READBACK_CASE" == stale || "$count" == 1 ]]; then version=0.2.19-beta.1; fi
+      printf '{"version":"%s"}' "$version" > "$2"
+    }
+  `;
   for (const scenario of ['converges', 'transport', 'malformed', 'stale']) {
     const cwd = path.join(root, scenario);
     mkdirSync(cwd);
     writeFileSync(path.join(cwd, 'latest.published.json'), '{"version":"1.0.0-beta.1"}');
-    const result = spawnSync('bash', ['-c', step.run], {
+    const result = spawnSync('bash', ['-c', mockCommands + step.run], {
       cwd,
       env: {
         ...process.env,
-        PATH: `${bin}${path.delimiter}${process.env.PATH}`,
         READBACK_CASE: scenario,
         CHANNEL_EXISTS: 'true',
         GITHUB_REPOSITORY: 'test/repo',
