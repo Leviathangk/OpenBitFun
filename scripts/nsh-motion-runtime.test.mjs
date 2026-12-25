@@ -213,7 +213,7 @@ test('NSH web keeps native field values separate from ordinary text runs', async
   }
 });
 
-test('NSH web keeps no layer for a flat transform or a small drawing at rest', async t => {
+test('NSH web omits zero rotations from flat transforms', async t => {
   if (!hasWebRuntime(false)) return t.skip('NSH web component is not installed');
   const { JSDOM } = await import('jsdom');
   const { window } = new JSDOM();
@@ -221,16 +221,14 @@ test('NSH web keeps no layer for a flat transform or a small drawing at rest', a
   const { document, navigator } = window;
   const staged = webRuntimeEnv(process.env, false).NSH_RUNTIME;
   const source = readFileSync(path.join(staged, 'web', 'nsh.js'), 'utf8');
-  const timers = [];
   const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
-    '\nPlayer.prototype', { document, navigator, window, TextEncoder, TextDecoder, devicePixelRatio: 2,
-    setTimeout: fn => timers.push(fn), clearTimeout: id => { if (id) timers[id - 1] = () => {}; } });
+    '\nPlayer.prototype', { document, navigator, window, TextEncoder, TextDecoder });
 
   const view = document.createElement('div');
   document.body.append(view);
   view._animation = {};
   const player = Object.assign(Object.create(prototype), {
-    view: () => view, zoomOf: () => 1, replayCanvas() {},
+    view: () => view,
   });
   player.op_a(['a', 1, 'transform', 'translateX(4px) rotate(0deg) rotateX(0deg) rotateY(0deg) scaleX(1) ']);
   assert.equal(view.style.transform, 'translateX(4px) rotate(0deg) scaleX(1)');
@@ -243,31 +241,88 @@ test('NSH web keeps no layer for a flat transform or a small drawing at rest', a
   assert.deepEqual(Array.from(played, frame => frame.transform), ['scale(1)', 'scale(2)']);
   player.op_w(['w', 1, 0, 100, [{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(90deg)' }]]);
   assert.deepEqual(Array.from(played, frame => frame.transform), ['rotateX(0deg)', 'rotateX(90deg)']);
+});
 
+test('NSH web snapshots only idle pixel-aligned icons and redraws them on zoom', async t => {
+  if (!hasWebRuntime(false)) return t.skip('NSH web component is not installed');
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM();
+  t.after(() => window.close());
+  const { document, navigator } = window;
+  const staged = webRuntimeEnv(process.env, false).NSH_RUNTIME;
+  const source = readFileSync(path.join(staged, 'web', 'nsh.js'), 'utf8');
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let now = 0;
+  const frames = [];
+  const reads = [];
+  class FileReader {
+    readAsDataURL(blob) {
+      assert.equal(blob.type, 'image/png');
+      this.result = 'data:image/png;base64,AAAA';
+      reads.push(this);
+    }
+  }
+  const prototype = runInNewContext(source.replace(/^export /gm, '').replaceAll('import.meta.url', '""') +
+    '\nPlayer.prototype', {
+    document, navigator, window, TextEncoder, TextDecoder, devicePixelRatio: 1.5,
+    FileReader, setTimeout, clearTimeout, performance: { now: () => now },
+    requestAnimationFrame: fn => frames.push(fn),
+  });
+  const player = Object.assign(Object.create(prototype), { root: document.body, replayCanvas() {} });
+  const layer = document.createElement('div');
+  const scroll = Object.assign(document.createElement('div'), {
+    _layer: layer, _zoom: 1, _behavior: { minZoom: 1, maxZoom: 3 },
+  });
+  document.body.append(scroll);
+  scroll.append(layer);
+  let encodes = 0;
   const icon = (size, slots = []) => {
     const el = document.createElement('div');
     const canvas = document.createElement('canvas');
     canvas.getContext = () => ({ setTransform() {}, clearRect() {} });
-    canvas.toDataURL = () => 'data:image/png;base64,';
+    canvas.toBlob = done => { encodes++; done(new window.Blob([], { type: 'image/png' })); };
     el.append(canvas);
-    document.body.append(el);
-    return Object.assign(el, { _canvas: canvas, _frame: [0, 0, size, size], _ops: [], _slots: slots });
+    layer.append(el);
+    return Object.assign(el, {
+      _id: layer.childElementCount, _canvas: canvas, _frame: [0, 0, size, size],
+      _ops: [['fillRect', 0, 0, 8, 8]], _slots: slots,
+    });
   };
   window.HTMLImageElement.prototype.decode = async () => {};
-  const settle = async () => {
-    for (const fn of timers.splice(0)) await fn();
+  const advance = async ms => {
+    now += ms;
+    t.mock.timers.tick(ms);
+    for (const fn of frames.splice(0)) fn(now);
+    await new Promise(setImmediate);
   };
+
   const still = icon(14);
+  for (let i = 0; i < 4; i++) {
+    player.draw(still);
+    await advance(250);
+  }
+  assert.equal(encodes, 0, 'a drawing changing every 250 ms stays live');
+  await advance(250);
+  assert.equal(still.firstChild, still._canvas);
   player.draw(still);
-  assert.equal(still.firstChild.tagName, 'CANVAS');
-  await settle();
+  reads[0].onload();
+  await advance(500);
+  assert.equal(still.firstChild, still._canvas, 'a stale FileReader cannot overwrite a redraw');
+  reads[1].onload();
+  await advance(0);
   assert.equal(still.firstChild.tagName, 'IMG');
-  player.draw(still);
+  assert.equal(still._canvas.width, 0);
+
+  scroll._zoom = 2;
+  player.zoomEnded(scroll, 0, 0);
+  await advance(16);
   assert.equal(still.firstChild, still._canvas);
   assert.equal(still.childElementCount, 1);
-  for (const el of [icon(14, [0.5]), icon(200)]) {
-    player.draw(el);
-    await settle();
-    assert.equal(el.firstChild.tagName, 'CANVAS');
-  }
+  assert.equal(still._canvas.width, 42);
+  still.remove();
+  scroll._zoom = 1;
+  for (const el of [icon(14, [0.5]), icon(14.3), icon(15), icon(64)]) player.draw(el);
+  await advance(500);
+  assert.equal(encodes, 2, 'detached, animated, fractional and large drawings stay live');
 });
