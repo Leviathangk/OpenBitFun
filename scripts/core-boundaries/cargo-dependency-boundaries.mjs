@@ -62,11 +62,11 @@ const EMBEDDED_SDK_NAMES = new Set(Array.from(EMBEDDED_SDK_PACKAGES.values(), (p
 const VENDORED_EXTERNAL_PACKAGES = new Map([
   ...EMBEDDED_SDK_PACKAGES,
   ['third_party/screenshots/Cargo.toml', { name: 'screenshots', version: '0.8.10' }],
-  // OpenBitFun Link: the modified EasyTier v2.7.1 library crates (LGPL-3.0;
+  // OpenBitFun Link: the modified EasyTier v2.7.2 library crates (LGPL-3.0;
   // see third_party/easytier/OPENBITFUN-PATCH.md) and their protobuf codegen tool.
-  ['third_party/easytier/easytier/Cargo.toml', { name: 'easytier', version: '2.7.1' }],
-  ['third_party/easytier/easytier-core/Cargo.toml', { name: 'easytier-core', version: '2.7.1' }],
-  ['third_party/easytier/easytier-proto/Cargo.toml', { name: 'easytier-proto', version: '2.7.1' }],
+  ['third_party/easytier/easytier/Cargo.toml', { name: 'easytier', version: '2.7.2' }],
+  ['third_party/easytier/easytier-core/Cargo.toml', { name: 'easytier-core', version: '2.7.2' }],
+  ['third_party/easytier/easytier-proto/Cargo.toml', { name: 'easytier-proto', version: '2.7.2' }],
   ['third_party/easytier/easytier-proto/codegen/Cargo.toml', { name: 'easytier-proto-codegen', version: '0.0.0' }],
 ]);
 

@@ -382,8 +382,8 @@ The FlowChat figure guest also bundles D3, TopoJSON Client, US Atlas, Lucide and
 ## EasyTier (OpenBitFun Link fork)
 
 - Project: EasyTier
-- Source: https://github.com/EasyTier/EasyTier (release v2.7.1, commit
-  `0d9c52b169dc2112687ddefcf571cd01d383193c`)
+- Source: https://github.com/EasyTier/EasyTier (release v2.7.2, commit
+  `2d5d1c9ee8538dbed4e3111f4f19e73a279a7d3c`)
 - Modified source: `third_party/easytier` in the OpenBitFun repository
   (https://github.com/openBitFun/OpenBitFun), with every change listed in
   `third_party/easytier/OPENBITFUN-PATCH.md`

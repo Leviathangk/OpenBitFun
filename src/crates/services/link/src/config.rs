@@ -294,7 +294,7 @@ mod tests {
                 join_token: Some("obfjt1.x.y".into()),
                 join_token_expires_at: None,
             },
-            listener_port: Some(11010),
+            listener_port: Some(crate::session::DEFAULT_LISTENER_PORT),
             inbound_tcp_ports: (47612, 47619),
             disable_p2p: false,
         }
@@ -317,10 +317,9 @@ mod tests {
             parsed["tcp_whitelist"].as_array().unwrap()[0].as_str(),
             Some("47612-47619")
         );
-        assert_eq!(
-            parsed["listeners"].as_array().unwrap()[1].as_str(),
-            Some("udp://0.0.0.0:11010")
-        );
+        let listeners = parsed["listeners"].as_array().unwrap();
+        assert_eq!(listeners[0].as_str(), Some("tcp://0.0.0.0:19731"));
+        assert_eq!(listeners[1].as_str(), Some("udp://0.0.0.0:19731"));
         assert!(
             !text.contains("obfjt1"),
             "the join token never enters the config"
