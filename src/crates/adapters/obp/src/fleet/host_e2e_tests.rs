@@ -203,6 +203,9 @@ impl FleetBackend for FakeOwner {
                         paired: true,
                         enabled: true,
                         listener_running: true,
+                        agent_notification: BotNotificationAvailability::WeixinWindow {
+                            last_inbound_ms: crate::now_ms() as i64,
+                        },
                         bound_device_id: Some("bot-a".into()),
                         bound_session_id: Some("s-bot-a".into()),
                         ..openbitfun_product_domains::fleet::FleetBotChannel::default()
@@ -1385,6 +1388,19 @@ async fn fleet_bots_projection_migration_rollback_and_force_unbind() {
         .unwrap();
     assert_eq!(wx.state, FleetBotState::Listening);
     assert_eq!(wx.owner_device_id.as_deref(), Some("mac"));
+    // A legacy listening channel does not advertise the new payload.
+    assert!(view.notification_target(crate::now_ms() as i64).is_none());
+    assert!(fleet
+        .bot_deliver(BotChannelDeliverRequest {
+            bot_type: "weixin".into(),
+            chat_id: None,
+            payload: BotChannelDeliveryPayload::AgentNotification {
+                text: "done".into()
+            },
+        })
+        .await
+        .is_err());
+    assert!(calls.lock().unwrap().is_empty());
     let tg = view
         .channels
         .iter()
@@ -1496,6 +1512,34 @@ async fn fleet_bots_projection_migration_rollback_and_force_unbind() {
         .unwrap();
     assert!(delivered.delivered);
     assert_eq!(delivered.owner_device_id.as_deref(), Some("bot-b"));
+
+    let mut received = b.hub.subscribe(None);
+    let bots = a.fleet.bots();
+    let target = bots
+        .notification_target(crate::now_ms() as i64)
+        .expect("peer notification support");
+    let notification = BotChannelDeliverRequest {
+        bot_type: target.bot_type.clone(),
+        chat_id: target.chat_id.clone(),
+        payload: BotChannelDeliveryPayload::AgentNotification {
+            text: "Build finished".into(),
+        },
+    };
+    let ack = a.fleet.bot_deliver(notification.clone()).await.unwrap();
+    assert!(ack.delivered);
+    assert_eq!(ack.owner_device_id.as_deref(), Some("bot-b"));
+    let pushed = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            for event in received.next_batch(32).await.events {
+                if event.event == "test://bot-delivered" {
+                    return event.payload.clone();
+                }
+            }
+        }
+    })
+    .await
+    .expect("notification reached the remote owner");
+    assert_eq!(pushed, serde_json::to_value(notification).unwrap());
 
     // Pushing to an unconnected channel degrades loudly with `bot_channel_offline`.
     let offline_err = a

@@ -54,6 +54,10 @@ Follow sessions, approve permissions, and keep working from the OpenBitFun phone
   - Connect WeChat (QR login), Feishu, and Telegram bots across your account devices
   - 说明：支持微信扫码登录、飞书或 Telegram 机器人；一个账号每种渠道连接一个，可由任意在线主机（桌面端或 CLI daemon）托管并支持端到端加密迁移，凭据仅保存在托管主机。
   - Why & how: Connect WeChat (QR), Feishu, and Telegram channels at the account level—each channel runs on any online Desktop or CLI daemon host, can live-migrate over E2E Link, and keeps credentials strictly on its hosting device.
+- **由专用智能体工具控制 / Delegated Agent tool** · `NotifyUser` · 通过已绑定的聊天机器人接收智能体通知
+  - Receive agent notifications through a paired chat bot
+  - 说明：你可以在任务里写「构建完成后通知我」。智能体会在条件满足时尝试通知你，无需再次确认。只有遇到必须由你处理的阻碍时，智能体才会主动提醒。通知可以通过同一账号下其他在线设备发送。
+  - Why & how: Ask the agent to notify you when a task finishes. It will try once when the condition is met, without asking for confirmation. Otherwise it only alerts you when work cannot continue without your help. Another online device on your account can send the notification.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 在应用内用邮箱验证码登录（或用 GitHub 在浏览器中登录）并查看身份状态
   - Sign in with an email code inside the app (or with GitHub in the browser) and check account status
   - 说明：统一承载多设备发现、手机远控与 Pages 发布的身份认证，随时查看当前登录账号或安全退出。
@@ -105,6 +109,8 @@ Follow sessions, approve permissions, and keep working from the OpenBitFun phone
   - “Show which of my devices are online”
 - “帮我启动微信机器人登录二维码，配好消息监听”
   - “Start WeChat bot QR login and set up message listening”
+- “构建完成后通知我”
+  - “Notify me when the build finishes”
 - “查看当前远控和机器人的运行状态”
   - “Check the current Remote Connect and bot status”
 - “暂时停用 Telegram 机器人，保留已有配置”

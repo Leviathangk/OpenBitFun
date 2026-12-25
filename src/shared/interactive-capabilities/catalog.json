@@ -6790,6 +6790,33 @@
           ]
         },
         {
+          "id": "im-notifications",
+          "titleZh": "通过已绑定的聊天机器人接收智能体通知",
+          "titleEn": "Receive agent notifications through a paired chat bot",
+          "descriptionZh": "你可以在任务里写「构建完成后通知我」。智能体会在条件满足时尝试通知你，无需再次确认。只有遇到必须由你处理的阻碍时，智能体才会主动提醒。通知可以通过同一账号下其他在线设备发送。",
+          "descriptionEn": "Ask the agent to notify you when a task finishes. It will try once when the condition is met, without asking for confirmation. Otherwise it only alerts you when work cannot continue without your help. Another online device on your account can send the notification.",
+          "control": {
+            "kind": "delegate",
+            "tools": [
+              "NotifyUser"
+            ],
+            "workflowZh": [
+              "仅在用户明确要求的通知条件已满足，或确实需要用户介入才能继续时，调用 NotifyUser 发送简短通知。",
+              "系统按飞书、微信、Telegram 的顺序选择一个可用渠道。微信要求用户在过去 12 小时内发过消息且仍有回复额度。",
+              "通知不保证送达。未绑定、发送失败或超时时，继续原会话，不重试也不换渠道补发。"
+            ],
+            "workflowEn": [
+              "Call NotifyUser with a short message only when the user's requested notification is due or their intervention is indispensable.",
+              "OpenBitFun selects one available channel in order of preference, Feishu, WeChat, then Telegram. WeChat requires a user message within the past 12 hours and remaining reply quota.",
+              "Delivery is best effort. If no IM is paired or delivery fails or times out, continue the session without retrying or switching channels."
+            ]
+          },
+          "evidence": [
+            "source:src/crates/assembly/core/src/agentic/tools/implementations/notify_user_tool.rs#NotifyUserTool",
+            "source:src/crates/contracts/product-domains/src/fleet/bots.rs#notification_target"
+          ]
+        },
+        {
           "id": "account",
           "titleZh": "在应用内用邮箱验证码登录（或用 GitHub 在浏览器中登录）并查看身份状态",
           "titleEn": "Sign in with an email code inside the app (or with GitHub in the browser) and check account status",
@@ -6864,12 +6891,14 @@
       "agentExamplesZh": [
         "看看我的哪些设备在线",
         "帮我启动微信机器人登录二维码，配好消息监听",
+        "构建完成后通知我",
         "查看当前远控和机器人的运行状态",
         "暂时停用 Telegram 机器人，保留已有配置"
       ],
       "agentExamplesEn": [
         "Show which of my devices are online",
         "Start WeChat bot QR login and set up message listening",
+        "Notify me when the build finishes",
         "Check the current Remote Connect and bot status",
         "Stop the Telegram bot for now while keeping its configuration"
       ],

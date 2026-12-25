@@ -1,5 +1,5 @@
 {
-  "digest": "53cf0d59b1f1c255c4bc7884157cc5e51d4aeb69d493aaa3d4ebca8096dce025",
+  "digest": "48c0fad85886f4c3be44dd5e56cdb5028b4759cd07821828191878c380d2ada5",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -2468,6 +2468,8 @@
         "Open the same UI on a phone or browser, pair by QR, and revoke at any time",
         "接入微信扫码、飞书或 Telegram 聊天机器人（账号级多渠道托管，支持在线迁移托管设备）",
         "Connect WeChat (QR login), Feishu, and Telegram bots across your account devices",
+        "通过已绑定的聊天机器人接收智能体通知",
+        "Receive agent notifications through a paired chat bot",
         "在应用内用邮箱验证码登录（或用 GitHub 在浏览器中登录）并查看身份状态",
         "Sign in with an email code inside the app (or with GitHub in the browser) and check account status",
         "查看同账号在线设备、系统型号、自定义设备别名与移除旧设备",
@@ -2476,12 +2478,21 @@
         "Operate another computer’s workspaces in your current window",
         "看看我的哪些设备在线",
         "帮我启动微信机器人登录二维码，配好消息监听",
+        "构建完成后通知我",
         "查看当前远控和机器人的运行状态",
         "暂时停用 Telegram 机器人，保留已有配置",
         "Show which of my devices are online",
         "Start WeChat bot QR login and set up message listening",
+        "Notify me when the build finishes",
         "Check the current Remote Connect and bot status",
-        "Stop the Telegram bot for now while keeping its configuration"
+        "Stop the Telegram bot for now while keeping its configuration",
+        "NotifyUser",
+        "仅在用户明确要求的通知条件已满足，或确实需要用户介入才能继续时，调用 NotifyUser 发送简短通知。",
+        "系统按飞书、微信、Telegram 的顺序选择一个可用渠道。微信要求用户在过去 12 小时内发过消息且仍有回复额度。",
+        "通知不保证送达。未绑定、发送失败或超时时，继续原会话，不重试也不换渠道补发。",
+        "Call NotifyUser with a short message only when the user's requested notification is due or their intervention is indispensable.",
+        "OpenBitFun selects one available channel in order of preference, Feishu, WeChat, then Telegram. WeChat requires a user message within the past 12 hours and remaining reply quota.",
+        "Delivery is best effort. If no IM is paired or delivery fails or times out, continue the session without retrying or switching channels."
       ],
       "destination": {
         "kind": "event",
@@ -2522,6 +2533,11 @@
           "id": "bots",
           "titleZh": "接入微信扫码、飞书或 Telegram 聊天机器人（账号级多渠道托管，支持在线迁移托管设备）",
           "titleEn": "Connect WeChat (QR login), Feishu, and Telegram bots across your account devices"
+        },
+        {
+          "id": "im-notifications",
+          "titleZh": "通过已绑定的聊天机器人接收智能体通知",
+          "titleEn": "Receive agent notifications through a paired chat bot"
         },
         {
           "id": "account",
