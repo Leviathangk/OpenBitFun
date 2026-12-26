@@ -9,8 +9,8 @@
 <h3>Built to keep going.</h3>
 
 <p>
-  <b>An open-source Agent workspace built for native speed.</b><br />
-  Fast, light, and synced in real time across your desktop, phone, and browser.
+  <b>OpenBitFun is an open-source AI agent workspace for software development.</b><br />
+  Use the desktop app or CLI to edit code, run tests, and review changes. Follow the same session from your phone or browser.
 </p>
 
 <p>
@@ -31,7 +31,7 @@
   <a href="https://openbitfun.com/"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://openbitfun.com/download"><b>Download 2.0</b></a> &nbsp;·&nbsp;
   <a href="https://market.openbitfun.com/miniapp/"><b>Mini App Marketplace</b></a> &nbsp;·&nbsp;
-  <a href="./docs/architecture/product-architecture.md"><b>Docs</b></a> &nbsp;·&nbsp;
+  <a href="https://docs.openbitfun.com/"><b>Docs</b></a> &nbsp;·&nbsp;
   <a href="#join-the-community"><b>Community</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING.md"><b>Contribute</b></a>
 </p>
@@ -81,7 +81,7 @@ Everything you loved from 1.x—rebuilt on the **native NSH framework** and a ne
 
 Sign in on your home laptop, office workstation, and servers to connect them automatically. Click any machine and its files, terminals, and live sessions are right there—responsive like local, with zero screen streaming.
 
-Step away from your desk and keep going from your phone, browser ([super.openbitfun.com](https://super.openbitfun.com/)), or WeChat / Feishu / Telegram. Close the app anytime—tasks keep running on your machine until they finish.
+Check progress and answer approval requests from your phone, [browser](https://super.openbitfun.com/), WeChat, Feishu, or Telegram. You can disconnect your phone or browser while the task runs. Keep the host computer online with OpenBitFun Desktop or the CLI daemon running. A task that needs approval will wait for your reply.
 
 <div align="center">
   <img src="./png/openbitfun-multi-device.png" alt="Switching between connected computers and controlling them from a phone" width="100%" />
@@ -217,9 +217,9 @@ In **DeepSWE v1.1**: **GLM-5.3-Flash** reached **64.6%** pass rate (42.9 min P50
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=gcwing%2Fopenbitfun&amp;type=date&amp;legend=top-left">
+<a href="https://www.star-history.com/?repos=openBitFun%2FOpenBitFun&amp;type=date&amp;legend=top-left">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left&amp;theme=dark" />
-    <img alt="OpenBitFun Star History Chart" src="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=openBitFun/OpenBitFun&amp;type=date&amp;legend=top-left&amp;theme=dark" />
+    <img alt="OpenBitFun Star History Chart" src="https://api.star-history.com/chart?repos=openBitFun/OpenBitFun&amp;type=date&amp;legend=top-left" />
   </picture>
 </a>

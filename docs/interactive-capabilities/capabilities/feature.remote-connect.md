@@ -11,9 +11,9 @@ title_en: "Remote Connect, Bots & Peer Devices"
 
 > 功能 / Feature
 
-在桌面端（macOS / Windows / Linux / 鸿蒙 PC）、CLI 守护进程、2.0 原生手机应用（iOS / Android / 鸿蒙）与浏览器（https://super.openbitfun.com/ 或 `openbitfun web`）登录同一账号，即经端到端加密的 OpenBitFun Link 自动互联；可按需开启密码保护的低延迟远程桌面，并接入微信、飞书、Telegram 机器人随时审批权限与接收智能体主动通知。
+让运行桌面端或 CLI 守护进程的电脑保持在线。在手机应用（iOS、Android、鸿蒙）或浏览器（https://super.openbitfun.com/）登录同一账号，即可通过端到端加密的 OpenBitFun Link 远程操作会话。`openbitfun web` 提供本机或局域网浏览器访问。还可单独授权远程桌面，或绑定微信、飞书、Telegram 机器人处理审批、接收通知。
 
-Sign in with the same account across desktop (macOS / Windows / Linux / HarmonyOS PC), CLI daemons, the 2.0 native phone app (iOS / Android / HarmonyOS), and browser (https://super.openbitfun.com/ or `openbitfun web`) to connect automatically over end-to-end encrypted OpenBitFun Link—with opt-in password-gated Remote Desktop and WeChat, Feishu, and Telegram bots.
+Keep the computer running Desktop or the CLI daemon online. Sign in with the same account in the phone app (iOS, Android, HarmonyOS) or at https://super.openbitfun.com/ to control sessions over end-to-end encrypted OpenBitFun Link. Use `openbitfun web` for local or LAN browser access. You can enable Remote Desktop separately or connect WeChat, Feishu or Telegram bots for approvals and alerts.
 
 ## 适用场景 / When to use it
 

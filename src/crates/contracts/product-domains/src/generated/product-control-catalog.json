@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "49a8841f7e6f15e4dcce6de9ff6a2fd36ca03418ede9f406d327ae540bc653b5",
+  "digest": "c7d3e5d18ee4f23d89a76c5d65d71d5909c3402dda00bd6966f100c43477255a",
   "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
   "searchAcceptance": [
     {
@@ -33876,8 +33876,8 @@
       "categoryId": "connect",
       "titleZh": "Remote Connect 远控与多设备互控",
       "titleEn": "Remote Connect, Bots & Peer Devices",
-      "summaryZh": "在桌面端（macOS / Windows / Linux / 鸿蒙 PC）、CLI 守护进程、2.0 原生手机应用（iOS / Android / 鸿蒙）与浏览器（https://super.openbitfun.com/ 或 `openbitfun web`）登录同一账号，即经端到端加密的 OpenBitFun Link 自动互联；可按需开启密码保护的低延迟远程桌面，并接入微信、飞书、Telegram 机器人随时审批权限与接收智能体主动通知。",
-      "summaryEn": "Sign in with the same account across desktop (macOS / Windows / Linux / HarmonyOS PC), CLI daemons, the 2.0 native phone app (iOS / Android / HarmonyOS), and browser (https://super.openbitfun.com/ or `openbitfun web`) to connect automatically over end-to-end encrypted OpenBitFun Link—with opt-in password-gated Remote Desktop and WeChat, Feishu, and Telegram bots.",
+      "summaryZh": "让运行桌面端或 CLI 守护进程的电脑保持在线。在手机应用（iOS、Android、鸿蒙）或浏览器（https://super.openbitfun.com/）登录同一账号，即可通过端到端加密的 OpenBitFun Link 远程操作会话。`openbitfun web` 提供本机或局域网浏览器访问。还可单独授权远程桌面，或绑定微信、飞书、Telegram 机器人处理审批、接收通知。",
+      "summaryEn": "Keep the computer running Desktop or the CLI daemon online. Sign in with the same account in the phone app (iOS, Android, HarmonyOS) or at https://super.openbitfun.com/ to control sessions over end-to-end encrypted OpenBitFun Link. Use `openbitfun web` for local or LAN browser access. You can enable Remote Desktop separately or connect WeChat, Feishu or Telegram bots for approvals and alerts.",
       "keywordsZh": [
         "Remote Connect",
         "OpenBitFun Link",

@@ -9,8 +9,8 @@
 <h3>完了まで、着実に進む。</h3>
 
 <p>
-  <b>ネイティブ級の速さを備えたオープンソース Agent ワークスペース。</b><br />
-  軽快でなめらか。PC、スマートフォン、ブラウザーがリアルタイムに同期し、どこからでも作業を続けられます。
+  <b>OpenBitFun は、ソフトウェア開発向けのオープンソース AI エージェントワークスペースです。</b><br />
+  デスクトップアプリや CLI でコードの編集、テストの実行、変更のレビューをエージェントに任せ、スマートフォンやブラウザーから同じセッションを続けられます。
 </p>
 
 <p>
@@ -31,7 +31,7 @@
   <a href="https://openbitfun.com/"><b>公式サイト</b></a> &nbsp;·&nbsp;
   <a href="https://openbitfun.com/download"><b>2.0 をダウンロード</b></a> &nbsp;·&nbsp;
   <a href="https://market.openbitfun.com/miniapp/"><b>Mini App マーケット</b></a> &nbsp;·&nbsp;
-  <a href="./docs/architecture/product-architecture.md"><b>ドキュメント</b></a> &nbsp;·&nbsp;
+  <a href="https://docs.openbitfun.com/"><b>ドキュメント（英語）</b></a> &nbsp;·&nbsp;
   <a href="#コミュニティに参加"><b>コミュニティ</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING.md"><b>コントリビュート</b></a>
 </p>
@@ -81,7 +81,7 @@
 
 自宅の PC、職場のマシン、サーバーにサインインするだけで自動接続。クリック一つで相手のファイル、ターミナル、セッションをそのまま手元のアプリのように軽快に操作できます。
 
-席を離れても、スマートフォンやブラウザー（[super.openbitfun.com](https://super.openbitfun.com/)）、WeChat / Feishu / Telegram からリアルタイムに進捗確認・承認・指示出しが可能。画面を閉じてもタスクは対象マシンで進み続けます。
+外出先でも、スマートフォンや[ブラウザー](https://super.openbitfun.com/)、WeChat、Feishu、Telegram から進捗の確認や操作の承認ができます。スマートフォンやブラウザーの接続を切っても、タスクは実行先の PC で続きます。PC はオンラインに保ち、デスクトップアプリまたは CLI デーモンを起動したままにしてください。承認が必要な操作では、タスクは返答を待ちます。
 
 <div align="center">
   <img src="./png/openbitfun-multi-device.png" alt="複数 PC の切り替えとスマートフォンからのリモート操作" width="100%" />
@@ -217,9 +217,9 @@ Git インサイトパネル、スライド作業場、定型フォーム——�
 
 ## Star History
 
-<a href="https://www.star-history.com/?repos=gcwing%2Fopenbitfun&amp;type=date&amp;legend=top-left">
+<a href="https://www.star-history.com/?repos=openBitFun%2FOpenBitFun&amp;type=date&amp;legend=top-left">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left&amp;theme=dark" />
-    <img alt="OpenBitFun Star History Chart" src="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=openBitFun/OpenBitFun&amp;type=date&amp;legend=top-left&amp;theme=dark" />
+    <img alt="OpenBitFun Star History Chart" src="https://api.star-history.com/chart?repos=openBitFun/OpenBitFun&amp;type=date&amp;legend=top-left" />
   </picture>
 </a>
