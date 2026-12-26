@@ -31,7 +31,7 @@
   <a href="https://openbitfun.com/"><b>公式サイト</b></a> &nbsp;·&nbsp;
   <a href="https://openbitfun.com/download"><b>2.0 をダウンロード</b></a> &nbsp;·&nbsp;
   <a href="https://market.openbitfun.com/miniapp/"><b>Mini App マーケット</b></a> &nbsp;·&nbsp;
-  <a href="./docs/architecture/product-architecture.md"><b>ドキュメント</b></a> &nbsp;·&nbsp;
+  <a href="https://docs.openbitfun.com/"><b>ドキュメント（英語）</b></a> &nbsp;·&nbsp;
   <a href="#コミュニティに参加"><b>コミュニティ</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING.md"><b>コントリビュート</b></a>
 </p>

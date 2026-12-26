@@ -461,6 +461,10 @@ importers:
       '@openbitfun/theme-openbitfun':
         specifier: workspace:^
         version: link:../design-system/packages/theme-openbitfun
+    devDependencies:
+      marked:
+        specifier: 16.4.2
+        version: 16.4.2
 
 packages:
 

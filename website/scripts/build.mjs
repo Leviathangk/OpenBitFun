@@ -12,7 +12,8 @@ import { packageNshWebSurface } from '../../scripts/package-nsh-web-surface.mjs'
 const websiteRoot = path.resolve(import.meta.dirname, '..');
 const repositoryRoot = path.resolve(websiteRoot, '..');
 const sourceRoot = path.join(websiteRoot, 'src');
-const outputRoot = path.join(websiteRoot, 'dist');
+const docsOnly = process.argv.includes('--docs');
+const outputRoot = path.join(websiteRoot, docsOnly ? 'docs/dist' : 'dist');
 const stagingRoot = path.join(repositoryRoot, 'target', 'playbook');
 const catalogPath = path.join(repositoryRoot, 'docs/interactive-capabilities/capabilities.json');
 const run = promisify(execFile);
@@ -95,6 +96,14 @@ async function main() {
   let published = false;
   try {
     const catalog = JSON.parse(await readFile(catalogPath, 'utf8'));
+    const output = path.join(temporary, 'site');
+    if (docsOnly) {
+      const { buildDocs } = await import('../docs/build.mjs');
+      await buildDocs(output, catalog);
+      await publish(output, temporary);
+      published = true;
+      return;
+    }
     const logo = await readFile(path.join(repositoryRoot, 'src/apps/desktop/icons/openbitfun-app-icon.png'));
     const social = await readFile(path.join(sourceRoot, 'og.png'));
     const generatedAssets = path.join(sourceRoot, 'nsh', '.nsh');
@@ -110,7 +119,6 @@ async function main() {
     const assetVersion = createHash('sha256')
       .update(catalog.digest).update(app.html).update(designTokens).update(theme).update(buildSource).update(shell).update(logo).update(social)
       .digest('hex').slice(0, 12);
-    const output = path.join(temporary, 'site');
     const runtime = path.join(output, 'assets', 'nsh', assetVersion);
     await mkdir(runtime, { recursive: true });
     await cp(app.files, runtime, {

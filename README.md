@@ -31,7 +31,7 @@
   <a href="https://openbitfun.com/"><b>Website</b></a> &nbsp;·&nbsp;
   <a href="https://openbitfun.com/download"><b>Download 2.0</b></a> &nbsp;·&nbsp;
   <a href="https://market.openbitfun.com/miniapp/"><b>Mini App Marketplace</b></a> &nbsp;·&nbsp;
-  <a href="./docs/architecture/product-architecture.md"><b>Docs</b></a> &nbsp;·&nbsp;
+  <a href="https://docs.openbitfun.com/"><b>Docs</b></a> &nbsp;·&nbsp;
   <a href="#join-the-community"><b>Community</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING.md"><b>Contribute</b></a>
 </p>

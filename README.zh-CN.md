@@ -31,7 +31,7 @@
   <a href="https://openbitfun.com/zh"><b>官网</b></a> &nbsp;·&nbsp;
   <a href="https://openbitfun.com/zh/download"><b>下载 2.0</b></a> &nbsp;·&nbsp;
   <a href="https://market.openbitfun.com/miniapp/"><b>Mini App 市场</b></a> &nbsp;·&nbsp;
-  <a href="./docs/architecture/product-architecture.md"><b>架构文档</b></a> &nbsp;·&nbsp;
+  <a href="https://docs.openbitfun.com/zh/"><b>使用文档</b></a> &nbsp;·&nbsp;
   <a href="#加入社区"><b>加入社群</b></a> &nbsp;·&nbsp;
   <a href="./CONTRIBUTING_CN.md"><b>参与共建</b></a>
 </p>
