@@ -4134,41 +4134,64 @@ impl SessionManager {
         Ok(true)
     }
 
-    /// Update session title (in-memory + persistence)
+    /// Unscoped callers may only rename a session already owned by this runtime.
     pub async fn update_session_title(
         &self,
         session_id: &str,
         title: &str,
     ) -> OpenBitFunResult<()> {
-        let normalized_title = Self::normalize_session_title_input(title)?;
-        let _mutation_guard = self.acquire_session_mutation(session_id).await?;
-        self.update_session_title_locked(session_id, normalized_title, true)
+        self.update_session_title_in_storage(None, session_id, title)
             .await
+            .map(|_| ())
+    }
+
+    pub(crate) async fn update_session_title_in_storage(
+        &self,
+        storage_path: Option<&Path>,
+        session_id: &str,
+        title: &str,
+    ) -> OpenBitFunResult<String> {
+        let normalized = Self::normalize_session_title_input(title)?;
+        let _mutation_guard = self.acquire_session_mutation(session_id).await?;
+        self.update_session_title_locked(storage_path, session_id, &normalized, true)
+            .await?;
+        Ok(normalized)
     }
 
     async fn update_session_title_locked(
         &self,
+        storage_path: Option<&Path>,
         session_id: &str,
-        normalized_title: String,
+        title: &str,
         user_edited: bool,
     ) -> OpenBitFunResult<()> {
-        let workspace_path = self.effective_session_storage_path(session_id).await;
-        let mut updated_session = self
-            .sessions
-            .get(session_id)
-            .map(|session| session.clone())
-            .ok_or_else(|| OpenBitFunError::NotFound(format!("Session not found: {session_id}")))?;
-        let now = SystemTime::now();
-        updated_session.session_name = normalized_title.clone();
-        updated_session.updated_at = now;
-        updated_session.last_activity_at = now;
+        // Decide residency under the same lock as restore, eviction and turn saves.
+        // Restoring just to rename would convert an externally driven ACP session
+        // to a local fallback mode and write that mode back to disk.
+        let loaded = match storage_path {
+            Some(path) => self.is_session_loaded_from_storage_path(path, session_id)?,
+            None => self.sessions.contains_key(session_id),
+        };
+        let not_found = || OpenBitFunError::NotFound(format!("Session not found: {session_id}"));
+        let _writer = if loaded {
+            None
+        } else {
+            let path = storage_path.ok_or_else(not_found)?;
+            self.validate_session_storage_path_binding(session_id, path)?;
+            let writer = self.try_acquire_session_write_lock(path, session_id)?;
+            self.persistence_manager
+                .load_session_metadata(path, session_id)
+                .await?
+                .filter(|metadata| !metadata.should_hide_from_user_lists())
+                .ok_or_else(not_found)?;
+            Some(writer)
+        };
 
-        if self.should_persist_session_id(session_id) {
-            let Some(workspace_path) = workspace_path.as_ref() else {
-                return Err(OpenBitFunError::Session(format!(
-                    "Workspace path is unavailable for session {}",
-                    session_id
-                )));
+        let now = SystemTime::now();
+        if !loaded || self.should_persist_session_id(session_id) {
+            let path = match storage_path {
+                Some(path) => path.to_path_buf(),
+                None => self.require_session_storage_path(session_id).await?,
             };
             let last_active_at = now
                 .duration_since(std::time::UNIX_EPOCH)
@@ -4176,29 +4199,25 @@ impl SessionManager {
                 .as_millis() as u64;
             self.persistence_manager
                 .update_session_title_metadata(
-                    workspace_path,
+                    &path,
                     session_id,
-                    &updated_session.session_name,
+                    title,
                     last_active_at,
                     user_edited,
                 )
                 .await?;
         }
 
-        let Some(mut session) = self.sessions.get_mut(session_id) else {
-            return Err(OpenBitFunError::NotFound(format!(
-                "Session not found: {session_id}"
-            )));
-        };
-        session.session_name = updated_session.session_name;
-        session.updated_at = now;
-        session.last_activity_at = now;
-
+        if loaded {
+            let mut session = self.sessions.get_mut(session_id).ok_or_else(not_found)?;
+            session.session_name = title.to_owned();
+            session.updated_at = now;
+            session.last_activity_at = now;
+        }
         info!(
             "Session title updated: session_id={}, title={}",
-            session_id, normalized_title
+            session_id, title
         );
-
         Ok(())
     }
 
@@ -4237,7 +4256,7 @@ impl SessionManager {
         }
         drop(session);
 
-        self.update_session_title_locked(session_id, normalized_title, false)
+        self.update_session_title_locked(None, session_id, &normalized_title, false)
             .await?;
         Ok(true)
     }

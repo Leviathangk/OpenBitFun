@@ -15117,15 +15117,19 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         title: &str,
     ) -> OpenBitFunResult<String> {
         self.ensure_session_runtime_ownership(session_id, None)?;
-        let normalized = title.trim().to_string();
-        if normalized.is_empty() {
-            return Err(OpenBitFunError::validation(
-                "Session title must not be empty".to_string(),
-            ));
-        }
+        self.update_session_title_in_storage(None, session_id, title)
+            .await
+    }
 
-        self.session_manager
-            .update_session_title(session_id, &normalized)
+    async fn update_session_title_in_storage(
+        &self,
+        storage_path: Option<&Path>,
+        session_id: &str,
+        title: &str,
+    ) -> OpenBitFunResult<String> {
+        let normalized = self
+            .session_manager
+            .update_session_title_in_storage(storage_path, session_id, title)
             .await?;
 
         self.emit_event(AgenticEvent::SessionTitleGenerated {
@@ -15994,19 +15998,14 @@ impl openbitfun_runtime_ports::AgentSessionManagementPort for ConversationCoordi
             .await
             .map_err(runtime_port_error_preserving_message)?;
 
-        let session_manager = self.get_session_manager();
-        if !session_manager
-            .is_session_loaded_from_storage_path(&effective_storage_path, &request.session_id)
-            .map_err(runtime_port_error_preserving_message)?
-        {
-            self.restore_session_from_storage_path(&effective_storage_path, &request.session_id)
-                .await
-                .map_err(runtime_port_error_preserving_message)?;
-        }
-        self.update_session_title(&request.session_id, &request.session_name)
-            .await
-            .map(|_| ())
-            .map_err(runtime_port_error_preserving_message)
+        self.update_session_title_in_storage(
+            Some(&effective_storage_path),
+            &request.session_id,
+            &request.session_name,
+        )
+        .await
+        .map(|_| ())
+        .map_err(runtime_port_error_preserving_message)
     }
 
     async fn archive_session(
