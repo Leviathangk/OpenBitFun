@@ -321,6 +321,31 @@ jobs:
   assert.match(result.stderr, /ProductControl owner\/delivery-profile gate is missing/u);
 });
 
+test('rejects filtered, missing or repeated contract suites in the Rust matrix', (t) => {
+  const workflow = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8'));
+  const gate = workflow.jobs['rust-build-check'].steps.find(
+    (step) => step.name === 'Run product domain, configuration and delivery-profile contracts',
+  );
+  const root = createRepo({ workflow: yaml.stringify(workflow) });
+  enableProductControlContract(root);
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const baseline = runCheck(root);
+  assert.equal(baseline.status, 0, baseline.stderr);
+
+  const commands = gate.run.trim().split('\n');
+  for (const run of [
+    commands.map((line) => line.includes('-p openbitfun-product-domains') ? line + ' product_control' : line),
+    commands.filter((line) => !line.includes('-p openbitfun-config-contracts')),
+    [...commands, commands[0]],
+  ]) {
+    gate.run = run.join('\n');
+    writeFileSync(path.join(root, '.github/workflows/ci.yml'), yaml.stringify(workflow));
+    const result = runCheck(root);
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /ProductControl owner gate must run the full domain and config libraries/u);
+  }
+});
+
 test('rejects explicit setup-node node-version below the project baseline when node-version-file is valid', (t) => {
   const root = createRepo({
     nodeVersionFile: { path: '.node-version', value: '22' },
@@ -623,7 +648,7 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     (step) => step.name === 'Run desktop library tests',
   );
   const productControlContracts = rustJob.steps.find(
-    (step) => step.name === 'Run product-control domain and delivery-profile contracts',
+    (step) => step.name === 'Run product domain, configuration and delivery-profile contracts',
   );
   assert.equal(
     coreLibraryTests?.if,
@@ -678,13 +703,15 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     undefined,
     'product-control contracts must run on every supported CI OS',
   );
+  assert.equal(productControlContracts?.['continue-on-error'], undefined);
+  const contractCommands = productControlContracts.run.trim().split('\n');
+  assert.deepEqual(contractCommands.slice(0, 2), [
+    'cargo test --locked -p openbitfun-product-domains --no-default-features --lib --test product_domain_contracts',
+    'cargo test --locked -p openbitfun-config-contracts --no-default-features --lib',
+  ]);
   assert.match(
-    productControlContracts?.run ?? '',
-    /openbitfun-product-domains --no-default-features product_control/,
-  );
-  assert.match(
-    productControlContracts?.run ?? '',
-    /openbitfun-product-capabilities every_agent_runtime_delivery_profile_includes_product_control_discovery/,
+    contractCommands[2],
+    /--test product_capability_contracts product_capabilities::every_agent_runtime_delivery_profile_includes_product_control_discovery -- --exact/,
   );
   const fileWatchContracts = rustJob.steps.find(
     (step) => step.name === 'Run file watch contract tests',

@@ -110,8 +110,10 @@ CI 必须结构性证明以下闭包，而不是依赖人工维护的计数：
    `remoteWorkspacePolicy`）digest 与编译期注册表一致：`pnpm run capabilities:check`。
 6. 已迁移的三个 surface 不得再出现手写 `LOCAL_ONLY_COMMANDS`：`pnpm run check:core-boundaries`
    （`scripts/core-boundaries/peer-command-policy.mjs`）。
-7. `cargo test -p openbitfun-product-domains --no-default-features remote_surface` 在每个 CI
-   矩阵目标上运行（`scripts/check-github-config.mjs` 固定该步骤）。
+7. 每个 Rust CI 矩阵目标都运行 `openbitfun-product-domains` 和 `openbitfun-config-contracts` 的
+   `--no-default-features --lib` 全量测试。领域库已包含 `remote_surface` 和 `product_control`，
+   同一步还运行 `product_domain_contracts` 权限集成测试和独立的交付配置发现契约。
+   `scripts/check-github-config.mjs` 校验该步骤。
 
 ## 6. 新增或修改一个命令
 
