@@ -81,18 +81,26 @@ network namespaces).
    `proto/peer_rpc.proto`, `peers/conn/peer_conn.rs`).
    `HandshakeRequest` gains `bytes obf_join_token = 1001` (upstream peers skip
    the unknown field). A process-wide registry holds the current token per
-   (network name, node hostname); every handshake a node starts for its own
-   network carries it. Secure-mode (Noise) handshakes carry none. Why:
+   (network name, node hostname) with its optional issuer deadline. Handshakes
+   omit expired tickets. Preserve the full Link device id (up to 64 characters)
+   in `config/toml.rs` so the lookup uses the same hostname as registration.
+   Secure-mode (Noise) handshakes carry no token. Why:
    upstream lets anyone create a network on a shared relay node; OpenBitFun
    admits only signed-in devices of the account.
 2. **Foreign-network admission gate** (`openbitfun.rs`,
-   `peers/peer_manager.rs::add_tunnel_as_server_with_origin`). After the
-   handshake of an accepted tunnel whose network is not the node's own, an
-   installed `ForeignNetworkAdmission` decides; a refusal closes the tunnel
-   before the peer is added (no relay bandwidth, no route exchange). Without
+   `peers/conn/peer_conn.rs`). An installed `ForeignNetworkAdmission` decides
+   before the plain handshake reply or after the Noise exchange, always
+   before peer registration. A refused plain handshake must not look like
+   a successful reconnect. The shared relay paces a bounded number of
+   rejected sockets to slow old clients that lack retry backoff. Without
    a gate nothing changes. The relay node installs one that verifies the
    issuer's Ed25519 token for that network (`relay-service::link_token`).
    Upstream's `ReservedPeerId` guard releases the ID on rejection or cancellation.
+   **Relay reconnects** (`instance/management.rs`, `connectivity/manual/mod.rs`).
+   Account members require a live token for new dials to the initial issuer
+   peers. A later manual peer, LAN route or hole-punch path is independent.
+   Older relays may acknowledge a handshake and immediately drop the peer.
+   Keep failure backoff until the connection survives a reconnect interval.
 3. **Keepalive on WebSocket tunnels** (`peers/conn/peer_conn.rs`). Pings on
    `ws`/`wss` tunnels back off to at most 15 s (upstream: 32 s). The relay is
    reachable only through its domain over HTTPS, and the provider's front end

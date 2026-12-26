@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     future::Future,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    sync::{Arc, Mutex, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
     time::Duration,
 };
 
@@ -382,11 +382,31 @@ struct ManualConnectorState {
     state_lock: Mutex<BTreeMap<Url, RetryBackoff>>,
 }
 
+// OpenBitFun: only the issuer's configured relays need a ticket. Direct
+// peers, including connectors added later, must work while the issuer is down.
+struct RelayAdmission {
+    relays: BTreeSet<Url>,
+    network: String,
+    hostname: String,
+}
+
+impl RelayAdmission {
+    fn paused(&self, url: &Url) -> bool {
+        self.relays.contains(url)
+            && !crate::openbitfun::has_live_join_token(&self.network, &self.hostname)
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("relay dial paused until ticket refresh")]
+struct RelayPaused;
+
 struct ManualConnectorData<H>
 where
     H: ManualConnectorHost,
 {
     state: Arc<ManualConnectorState>,
+    admission: OnceLock<RelayAdmission>,
     peer_manager: Weak<PeerManagerCore>,
     host: Arc<H>,
     dns: Arc<dyn DnsResolver>,
@@ -395,6 +415,15 @@ where
     ring_registry: Arc<RingTunnelRegistry>,
     events: Arc<dyn CoreEventSink>,
     options: ManualConnectorOptions,
+}
+
+impl<H: ManualConnectorHost> ManualConnectorData<H> {
+    fn check_relay_ticket(&self, url: &Url) -> anyhow::Result<()> {
+        if self.admission.get().is_some_and(|gate| gate.paused(url)) {
+            return Err(RelayPaused.into());
+        }
+        Ok(())
+    }
 }
 
 pub(crate) struct ManualConnectorManager<H>
@@ -427,6 +456,9 @@ impl ReconnectReservation {
         }
         match result {
             Ok(()) => {
+                retries.remove(&self.url);
+            }
+            Err(error) if error.is::<RelayPaused>() => {
                 retries.remove(&self.url);
             }
             Err(error) => {
@@ -471,6 +503,7 @@ where
     ) -> Self {
         let data = Arc::new(ManualConnectorData {
             state: Arc::new(ManualConnectorState::default()),
+            admission: OnceLock::new(),
             peer_manager: Arc::downgrade(&peer_manager),
             host,
             dns,
@@ -484,6 +517,20 @@ where
             data,
             task: Mutex::new(None),
         }
+    }
+
+    pub fn require_relay_token(&self, network: &str, hostname: &str) {
+        self.data.admission.get_or_init(|| RelayAdmission {
+            relays: self
+                .data
+                .state
+                .connectors
+                .iter()
+                .map(|url| url.key().clone())
+                .collect(),
+            network: network.to_owned(),
+            hostname: hostname.to_owned(),
+        });
     }
 
     pub fn start(&self) {
@@ -590,7 +637,11 @@ where
                     let Some(peer_manager) = data.peer_manager.upgrade() else {
                         break;
                     };
-                    for url in take_dead_connectors_for_reconnect(&data.state, |url| client_url_is_alive(&peer_manager, url)) {
+                    // Paused connectors need no retry delay when a new ticket arrives.
+                    for url in take_dead_connectors_for_reconnect(&data.state, |url| {
+                        client_url_is_alive(&peer_manager, url)
+                            || data.check_relay_ticket(url).is_err()
+                    }) {
                         let task_data = data.clone();
                         let reservation =
                             ReconnectReservation::new(data.state.clone(), url.clone());
@@ -823,6 +874,8 @@ where
 
     let mut last_error = anyhow::anyhow!("cannot get IP from URL");
     for ip_version in ip_versions {
+        // DNS and earlier address attempts can outlive the ticket.
+        data.check_relay_ticket(&url)?;
         let started_at = Instant::now();
         match reconnect_with_ip_version(
             data.clone(),
@@ -834,6 +887,7 @@ where
         .await
         {
             Ok(()) => return Ok(()),
+            Err(error) if error.is::<RelayPaused>() => return Err(error),
             Err(error) => {
                 emit_connect_error(&data, &url, ip_version, &error);
                 last_error = error;
@@ -911,6 +965,7 @@ where
             .await?,
         ),
     };
+    data.check_relay_ticket(&requested_url)?;
     data.events.emit(CoreEvent::ManualConnecting {
         url: requested_url.clone(),
     });
@@ -953,20 +1008,33 @@ where
             error
         }
     })?;
+    data.check_relay_ticket(&requested_url)?;
     let tunnel =
         apply_resolved_endpoint_info(tunnel, requested_url.clone(), endpoint.tunnel_prefixes);
     let peer_manager = data
         .peer_manager
         .upgrade()
         .ok_or_else(|| anyhow::anyhow!("peer manager is gone, cannot reconnect"))?;
-    let (peer_id, conn_id) =
-        with_timeout_budget("handshake", started_at, connect_timeout, async move {
-            peer_manager
-                .add_client_tunnel_with_peer_id_hint(tunnel, PeerConnectionOrigin::Manual, None)
-                .await
-                .map_err(anyhow::Error::from)
-        })
-        .await?;
+    let (peer_id, conn_id) = with_timeout_budget("handshake", started_at, connect_timeout, async {
+        peer_manager
+            .add_client_tunnel_with_peer_id_hint(tunnel, PeerConnectionOrigin::Manual, None)
+            .await
+            .map_err(anyhow::Error::from)
+    })
+    .await?;
+    // Older Link relays acknowledge the handshake before checking admission.
+    // An immediate close must preserve the existing per-URL backoff. This
+    // waits only in the maintenance task, never in the peer's data path.
+    if data
+        .admission
+        .get()
+        .is_some_and(|gate| gate.relays.contains(&requested_url))
+    {
+        time::sleep(data.options.reconnect_interval).await;
+        if !client_url_is_alive(&peer_manager, &requested_url) {
+            anyhow::bail!("relay closed during admission");
+        }
+    }
     tracing::info!(peer_id, %conn_id, %requested_url, "manual reconnect succeeded");
     Ok(())
 }
@@ -1169,6 +1237,24 @@ mod tests {
         assert!(state.connectors.contains(url));
         assert!(!state.reconnecting.contains(url));
         assert!(!state.removed.contains(url));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn ticket_expiry_during_reconnect_clears_previous_backoff() {
+        let state = Arc::new(ManualConnectorState::default());
+        let url: Url = "tcp://127.0.0.1:11010".parse().unwrap();
+        let tick = Duration::from_secs(1);
+        state.connectors.insert(url.clone());
+        reserve_pending_connector(&state, &url)
+            .record_result(Err(anyhow::anyhow!("offline")), tick);
+        assert!(state.state_lock.lock().unwrap().contains_key(&url));
+        reserve_pending_connector(&state, &url).record_result(Err(RelayPaused.into()), tick);
+        assert_connector_is_pending(&state, &url);
+        assert!(state.state_lock.lock().unwrap().is_empty());
+        assert_eq!(
+            take_dead_connectors_for_reconnect(&state, |_| false),
+            BTreeSet::from([url])
+        );
     }
 
     #[tokio::test(start_paused = true)]

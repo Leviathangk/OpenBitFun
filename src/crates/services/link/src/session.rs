@@ -19,7 +19,7 @@ use tokio::sync::{mpsc, watch, Notify};
 use crate::config::DeviceNodeConfig;
 use crate::credentials::{MeshCredentials, DEFAULT_MESH_API_URL};
 use crate::issuer::{issue_credentials, FetchError, Issuance};
-use crate::node::{LinkNode, NodeOptions};
+use crate::node::LinkNode;
 use crate::status::{MeshState, MeshStatus, NodeRole};
 use crate::stream::LinkStream;
 use crate::udp::LinkUdpSocket;
@@ -607,7 +607,7 @@ impl Link {
         }
         match result {
             Ok(fresh) if same_network(&fresh, &credentials) => {
-                node.set_join_token(fresh.join_token.as_deref());
+                node.refresh_join_token(&fresh);
                 if let Some(running) = self.running.lock().await.as_mut() {
                     running.credentials = fresh;
                 }
@@ -710,7 +710,7 @@ impl Link {
             Ok(fresh) => {
                 self.save_credentials(&account, &fresh);
                 if same_network(&fresh, &cached) {
-                    node.set_join_token(fresh.join_token.as_deref());
+                    node.refresh_join_token(&fresh);
                     running.credentials = fresh;
                     log::debug!("Verified cached Link credentials in background");
                 } else {
@@ -862,22 +862,13 @@ impl Link {
             disable_p2p: relay_only,
         };
         let role = self.options.role;
-        let node = LinkNode::start_with(
-            NodeOptions {
-                config_toml: config
-                    .render_as(role)
-                    .map_err(|error| (MeshState::Failed, error))?,
-                network_name: credentials.network_name.clone(),
-                hostname: account.device_id.clone(),
-                join_token: credentials
-                    .usable_join_token(now_secs(), 0)
-                    .map(str::to_string),
-                status_interval: self.options.status_interval,
-            },
+        let node = LinkNode::start_member(
+            config,
             crate::node::NodeProfile {
                 role,
                 display_name: self.options.display_name.clone(),
             },
+            self.options.status_interval,
         )
         .await
         .map_err(|error| (MeshState::Failed, error))?;
@@ -1101,6 +1092,106 @@ mod tests {
         (link, calls)
     }
 
+    async fn answer_issuer(
+        listener: &tokio::net::TcpListener,
+        code: u16,
+        expect_rotated: bool,
+        credentials: &MeshCredentials,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut reader = BufReader::new(socket);
+        let mut length = 0;
+        let mut renewed = false;
+        loop {
+            let mut line = String::new();
+            assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+            if line.trim().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().unwrap();
+                }
+                if name.eq_ignore_ascii_case("authorization") {
+                    renewed = value.trim() == "Bearer renewed";
+                }
+            }
+        }
+        assert_eq!(renewed, expect_rotated);
+        reader.read_exact(&mut vec![0; length]).await.unwrap();
+        let body = serde_json::to_string(credentials).unwrap();
+        let response = format!(
+            "HTTP/1.1 {code} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        reader
+            .get_mut()
+            .write_all(response.as_bytes())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn offline_cache_pauses_only_relay_dials_and_recovers_in_place() {
+        use tokio::net::TcpListener;
+        let dir = tempfile::tempdir().unwrap();
+        let issuer = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (link, _) = test_link(
+            dir.path().to_path_buf(),
+            &format!("http://{}", issuer.local_addr().unwrap()),
+            Duration::from_secs(15),
+            Ok(Some("account".into())),
+        );
+        let account = link.session.identity().await.unwrap();
+        let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let direct = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut creds = sample_credentials(Some(now_secs() - 1));
+        creds.network_name = "obf-offline-cache".into();
+        creds.peers = vec![format!("tcp://{}", relay.local_addr().unwrap())];
+        link.save_credentials(&account, &creds);
+        // Both the blocking fetch and the cached node's background check fail.
+        let mut renewed = creds.clone();
+        renewed.join_token = Some("renewed".into());
+        renewed.join_token_expires_at = Some(now_secs() + 3600);
+        let server = tokio::spawn(async move {
+            for code in [503, 503, 200] {
+                answer_issuer(&issuer, code, false, &renewed).await;
+            }
+        });
+        link.reconcile().await;
+        let node = link.node().expect("cached network remains available");
+        node.add_direct_peer(&format!("tcp://{}", direct.local_addr().unwrap()));
+        let _direct = tokio::time::timeout(Duration::from_secs(4), direct.accept())
+            .await
+            .expect("a direct dial must not require a relay token")
+            .unwrap();
+        let quiet = || tokio::time::timeout(Duration::from_millis(1250), relay.accept());
+        assert!(quiet().await.is_err(), "expired ticket opened a socket");
+        creds.join_token = None;
+        node.refresh_join_token(&creds);
+        assert!(quiet().await.is_err(), "missing ticket opened a socket");
+        link.reconcile().await;
+        tokio::time::timeout(Duration::from_secs(4), server)
+            .await
+            .expect("issuer was not retried")
+            .unwrap();
+        assert_eq!(
+            link.load_cached(&account)
+                .unwrap()
+                .credentials
+                .join_token
+                .as_deref(),
+            Some("renewed")
+        );
+        let _relay = tokio::time::timeout(Duration::from_secs(4), relay.accept())
+            .await
+            .expect("renewal did not resume the relay")
+            .unwrap();
+        assert!(Arc::ptr_eq(&node, &link.node().unwrap()));
+        link.shutdown().await;
+    }
+
     #[tokio::test]
     async fn controller_rejoins_relay_only_once_after_a_route_failure() {
         let dir = tempfile::tempdir().unwrap();
@@ -1192,8 +1283,6 @@ mod tests {
 
     #[tokio::test]
     async fn issuer_denial_rechecks_rotation_and_allows_authenticated_recovery() {
-        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-
         struct Session {
             account: AccountIdentity,
             rotate: bool,
@@ -1227,35 +1316,13 @@ mod tests {
             let issuer = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
                 for code in [status, 200] {
-                    let (socket, _) = listener.accept().await.unwrap();
-                    let mut reader = BufReader::new(socket);
-                    let mut length = 0;
-                    let mut renewed = false;
-                    loop {
-                        let mut line = String::new();
-                        assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
-                        if line.trim().is_empty() {
-                            break;
-                        }
-                        if let Some((name, value)) = line.split_once(':') {
-                            if name.eq_ignore_ascii_case("content-length") {
-                                length = value.trim().parse().unwrap();
-                            }
-                            if name.eq_ignore_ascii_case("authorization") {
-                                renewed = value.trim() == "Bearer renewed";
-                            }
-                        }
-                    }
-                    assert_eq!(renewed, rotate && code == 200);
-                    reader.read_exact(&mut vec![0; length]).await.unwrap();
-                    let body = serde_json::to_string(&sample_credentials(Some(now_secs() + 3600)))
-                        .unwrap();
-                    let response = format!("HTTP/1.1 {code} Test\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-                    reader
-                        .get_mut()
-                        .write_all(response.as_bytes())
-                        .await
-                        .unwrap();
+                    answer_issuer(
+                        &listener,
+                        code,
+                        rotate && code == 200,
+                        &sample_credentials(Some(now_secs() + 3600)),
+                    )
+                    .await;
                 }
             });
             let (mut link, _) = test_link(

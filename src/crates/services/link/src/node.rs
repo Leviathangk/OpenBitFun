@@ -6,9 +6,9 @@
 //! this device reaches peers by opening virtual TCP streams through the
 //! node's userspace stack ([`LinkNode::connect`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, SocketAddr};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use easytier::common::global_ctx::{EventBusSubscriber, GlobalCtxEvent};
@@ -72,10 +72,73 @@ impl std::fmt::Debug for NodeOptions {
     }
 }
 
+// The gateway can recreate an evicted node before its async stop finishes.
+// EasyTier keys metadata by (network, hostname). Only the latest registration
+// for that key may publish updates or clear the process-wide metadata.
+type MemberKey = Arc<(String, String)>;
+static MEMBERS: LazyLock<Mutex<HashSet<MemberKey>>> = LazyLock::new(Default::default);
+
+struct Registration {
+    key: MemberKey,
+}
+
+impl Registration {
+    fn install(
+        network: String,
+        host: String,
+        profile: &NodeProfile,
+        token: Option<String>,
+        expires_at: Option<i64>,
+    ) -> Self {
+        let key = Arc::new((network, host));
+        let (network, host) = key.as_ref();
+        let mut members = lock(&MEMBERS);
+        members.replace(Arc::clone(&key));
+        easytier::openbitfun::set_controller(network, host, profile.role.is_controller());
+        easytier::openbitfun::set_display_name(network, host, profile.display_name.as_deref());
+        easytier_core::openbitfun::set_join_token_until(
+            network,
+            host,
+            token.map(String::into_bytes),
+            expires_at,
+        );
+        Self { key }
+    }
+
+    fn update(&self, apply: impl FnOnce(&str, &str)) {
+        let members = lock(&MEMBERS);
+        if members
+            .get(&self.key)
+            .is_some_and(|key| Arc::ptr_eq(key, &self.key))
+        {
+            apply(&self.key.0, &self.key.1);
+        }
+    }
+
+    fn release(&self) {
+        let mut members = lock(&MEMBERS);
+        if members
+            .get(&self.key)
+            .is_some_and(|key| Arc::ptr_eq(key, &self.key))
+        {
+            members.remove(&self.key);
+            let (network, host) = self.key.as_ref();
+            easytier::openbitfun::set_join_token(network, host, None);
+            easytier::openbitfun::set_controller(network, host, false);
+            easytier::openbitfun::set_display_name(network, host, None);
+        }
+    }
+}
+
+impl Drop for Registration {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 struct Inner {
     instance: Arc<NativeCoreInstance>,
-    network_name: String,
-    hostname: String,
+    registration: Registration,
     role: NodeRole,
     status: watch::Sender<MeshStatus>,
     seen: Mutex<HashMap<String, MeshPeer>>,
@@ -126,45 +189,60 @@ impl LinkNode {
         options: NodeOptions,
         profile: NodeProfile,
     ) -> Result<Arc<Self>, String> {
+        Self::start_inner(options, profile, None).await
+    }
+
+    /// Account members keep their listeners and peer links during an issuer
+    /// outage. Only new dials to the configured relay peers require a ticket.
+    pub(crate) async fn start_member(
+        config: crate::config::DeviceNodeConfig,
+        profile: NodeProfile,
+        status_interval: Duration,
+    ) -> Result<Arc<Self>, String> {
+        let options = NodeOptions {
+            config_toml: config.render_as(profile.role)?,
+            network_name: config.credentials.network_name.clone(),
+            hostname: config.hostname,
+            join_token: None,
+            status_interval,
+        };
+        Self::start_inner(options, profile, Some(&config.credentials)).await
+    }
+
+    async fn start_inner(
+        options: NodeOptions,
+        profile: NodeProfile,
+        member: Option<&crate::MeshCredentials>,
+    ) -> Result<Arc<Self>, String> {
         let role = profile.role;
         let config = TomlConfig::new_from_str(&options.config_toml)
             .map_err(|_| "the Link configuration was refused".to_string())?;
-        easytier::openbitfun::set_controller(
-            &options.network_name,
-            &options.hostname,
-            role.is_controller(),
-        );
-        easytier::openbitfun::set_display_name(
-            &options.network_name,
-            &options.hostname,
-            profile.display_name.as_deref(),
-        );
-        easytier::openbitfun::set_join_token(
-            &options.network_name,
-            &options.hostname,
-            options
-                .join_token
-                .as_ref()
-                .map(|token| token.as_bytes().to_vec()),
-        );
         let instance = create_instance_on_current_runtime(config)
             .map_err(|error| format!("failed to create the Link node: {error}"))?;
+        if member.is_some() {
+            instance.require_relay_token(&options.network_name, &options.hostname);
+        }
+        let registration = Registration::install(
+            options.network_name,
+            options.hostname,
+            &profile,
+            member
+                .and_then(|creds| creds.join_token.clone())
+                .or(options.join_token),
+            member.and_then(|creds| creds.join_token_expires_at),
+        );
         // Subscribe before `start()` so early DHCP and relay peer events are never missed.
         let mut events = subscribe_native_instance_event(&instance);
         if let Err(error) = instance.start().await {
             instance.stop().await;
-            easytier::openbitfun::set_join_token(&options.network_name, &options.hostname, None);
-            easytier::openbitfun::set_controller(&options.network_name, &options.hostname, false);
-            easytier::openbitfun::set_display_name(&options.network_name, &options.hostname, None);
             return Err(format!("failed to start the Link node: {error}"));
         }
         let mut initial = MeshStatus::new(MeshState::Running, None);
-        initial.device_id = Some(options.hostname.clone());
+        initial.device_id = Some(registration.key.1.clone());
         initial.role = role;
         let inner = Arc::new(Inner {
             instance,
-            network_name: options.network_name,
-            hostname: options.hostname,
+            registration,
             role,
             status: watch::channel(initial).0,
             seen: Mutex::new(HashMap::new()),
@@ -235,11 +313,25 @@ impl LinkNode {
 
     /// Replaces the join token new handshakes carry.
     pub fn set_join_token(&self, token: Option<&str>) {
-        easytier::openbitfun::set_join_token(
-            &self.inner.network_name,
-            &self.inner.hostname,
-            token.map(|token| token.as_bytes().to_vec()),
+        self.replace_token(token, None);
+    }
+
+    pub(crate) fn refresh_join_token(&self, credentials: &crate::MeshCredentials) {
+        self.replace_token(
+            credentials.join_token.as_deref(),
+            credentials.join_token_expires_at,
         );
+    }
+
+    fn replace_token(&self, token: Option<&str>, expires_at: Option<i64>) {
+        self.inner.registration.update(|network, host| {
+            easytier_core::openbitfun::set_join_token_until(
+                network,
+                host,
+                token.map(|token| token.as_bytes().to_vec()),
+                expires_at,
+            );
+        });
     }
 
     /// Stops the node and closes every stream it carries.
@@ -248,13 +340,7 @@ impl LinkNode {
             poller.abort();
         }
         self.inner.instance.stop().await;
-        easytier::openbitfun::set_join_token(&self.inner.network_name, &self.inner.hostname, None);
-        easytier::openbitfun::set_controller(&self.inner.network_name, &self.inner.hostname, false);
-        easytier::openbitfun::set_display_name(
-            &self.inner.network_name,
-            &self.inner.hostname,
-            None,
-        );
+        self.inner.registration.release();
         self.inner.status.send_modify(|status| {
             status.state = MeshState::Stopped;
             status.peers.clear();
@@ -273,11 +359,11 @@ impl LinkNode {
     }
 
     pub fn network_name(&self) -> &str {
-        &self.inner.network_name
+        &self.inner.registration.key.0
     }
 
     pub fn hostname(&self) -> &str {
-        &self.inner.hostname
+        &self.inner.registration.key.1
     }
 
     /// The role this node joined with.
@@ -288,11 +374,9 @@ impl LinkNode {
     /// Changes the display name this node advertises (members see it after
     /// the next route update, within seconds).
     pub fn set_display_name(&self, name: Option<&str>) {
-        easytier::openbitfun::set_display_name(
-            &self.inner.network_name,
-            &self.inner.hostname,
-            name,
-        );
+        self.inner.registration.update(|network, host| {
+            easytier::openbitfun::set_display_name(network, host, name);
+        });
     }
 
     /// The latest status (rebuilt every status interval).
@@ -1013,7 +1097,7 @@ impl Inner {
 
         let obp_port = *lock(&self.obp_port);
         let mut next = MeshStatus::new(MeshState::Running, None);
-        next.device_id = Some(self.hostname.clone());
+        next.device_id = Some(self.registration.key.1.clone());
         next.role = self.role;
         next.virtual_ip = node.ipv4_addr.map(|inet| inet.address().to_string());
         next.nat_type = nat_type_name(node.stun_info.udp_nat_type).map(str::to_string);
@@ -1039,6 +1123,41 @@ impl Inner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retired_gateway_cannot_update_or_clear_its_replacement() {
+        use easytier_core::openbitfun::{display_name, is_controller, join_token, set_join_token};
+        let network = "obf-gateway-recycle";
+        let host = "gateway";
+        let install = |name: &str| {
+            Registration::install(
+                network.into(),
+                host.into(),
+                &NodeProfile {
+                    role: NodeRole::Controller,
+                    display_name: Some(name.into()),
+                },
+                Some(name.into()),
+                None,
+            )
+        };
+        let old = install("old");
+        let current = install("current");
+        old.update(|net, host| set_join_token(net, host, None));
+        old.release();
+        drop(old);
+        assert_eq!(join_token(network, host), b"current");
+        assert!(is_controller(network, host));
+        assert_eq!(display_name(network, host), "current");
+        current.release();
+        current.update(|net, host| set_join_token(net, host, Some(b"late".to_vec())));
+        assert!(join_token(network, host).is_empty());
+        assert!(!is_controller(network, host));
+        assert_eq!(display_name(network, host), "");
+        let cancelled = install("cancelled");
+        drop(cancelled);
+        assert!(join_token(network, host).is_empty());
+    }
 
     fn peer(
         peer_id: &str,

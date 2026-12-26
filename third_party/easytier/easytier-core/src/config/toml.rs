@@ -713,7 +713,8 @@ impl ConfigLoader for TomlConfig {
                 let hostname = hostname
                     .chars()
                     .filter(|c| !c.is_control())
-                    .take(32)
+                    // OpenBitFun uses the full device id as the join-token key.
+                    .take(64)
                     .collect::<String>();
 
                 if !hostname.is_empty() {

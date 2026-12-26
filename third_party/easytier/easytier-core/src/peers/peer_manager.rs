@@ -2180,28 +2180,6 @@ impl PeerConnectionAdmission {
         let foreign_network_allowed =
             conn.matches_local_network_secret() || trusted_foreign_credential;
 
-        // OpenBitFun: a relay node admits foreign (account) networks only
-        // with a valid join token (no-op without an installed gate).
-        if !is_local_network {
-            let remote_url = conn
-                .get_conn_info()
-                .tunnel
-                .and_then(|tunnel| tunnel.remote_addr)
-                .map(|url| url.to_string());
-            if let Err(reason) =
-                crate::openbitfun::admit_foreign_peer(&crate::openbitfun::ForeignJoinRequest {
-                    network_name: &peer_network_name,
-                    join_token: conn.obf_join_token(),
-                    remote_url,
-                })
-            {
-                tracing::warn!(network_name = %peer_network_name, %reason, "foreign network join refused");
-                return Err(Error::SecretKeyError(format!(
-                    "foreign network join refused: {reason}"
-                )));
-            }
-        }
-
         if !is_local_network && self.context.flags().private_mode && !foreign_network_allowed {
             return Err(Error::SecretKeyError(
                 "private mode is turned on, foreign network secret mismatch".to_string(),
@@ -4806,6 +4784,91 @@ mod tests {
                 core.clear_resources().await;
             }
         }
+    }
+
+    #[tokio::test]
+    async fn openbitfun_rejects_foreign_joins_before_plaintext_handshake_reply() {
+        use crate::openbitfun::{
+            ForeignJoinRequest, ForeignNetworkAdmission, set_foreign_network_admission,
+            set_join_token,
+        };
+
+        const GUEST: &str = "obf-test-plain-admission";
+
+        struct Gate(AtomicUsize);
+        impl ForeignNetworkAdmission for Gate {
+            fn admit(&self, request: &ForeignJoinRequest<'_>) -> Result<(), String> {
+                // The gate is process-wide. Leave other tests' networks alone.
+                if request.network_name != GUEST {
+                    return Ok(());
+                }
+                self.0.fetch_add(1, Ordering::Relaxed);
+                if request.join_token == b"current" {
+                    Ok(())
+                } else {
+                    Err("invalid test ticket".into())
+                }
+            }
+        }
+        struct Reset;
+        impl Drop for Reset {
+            fn drop(&mut self) {
+                set_foreign_network_admission(None);
+                set_join_token(GUEST, "", None);
+            }
+        }
+
+        let gate = Arc::new(Gate(AtomicUsize::new(0)));
+        set_foreign_network_admission(Some(gate.clone()));
+        let _reset = Reset;
+        let mut config = PortablePeerManagerConfig::new(portable_runtime_config("relay"));
+        config.snapshot.flags.relay_network_whitelist = GUEST.into();
+        let relay = build_portable_config_for_test(config).unwrap();
+        let guest = build_portable_for_test(portable_runtime_config(GUEST)).unwrap();
+        let identity = NetworkIdentity::new(GUEST.into(), "secret".into());
+        connect_plaintext_peer(&guest, identity.clone(), false)
+            .await
+            .unwrap();
+        assert_eq!(gate.0.load(Ordering::Relaxed), 0);
+
+        for token in [None, Some("expired"), Some("current")] {
+            set_join_token(GUEST, "", token.map(|s| s.as_bytes().to_vec()));
+            let (left, right) = crate::tunnel::ring::create_ring_tunnel_pair();
+            let mut peer = PeerConn::new(
+                4242,
+                Arc::new(crate::peers::test_support::NoopPeerContext::new(
+                    identity.clone(),
+                )),
+                left,
+                Arc::new(PeerSessionStore::new()),
+            );
+            let (dialed, admitted) = tokio::join!(
+                peer.do_handshake_as_client(),
+                relay.add_tunnel_as_server(right)
+            );
+            if token == Some("current") {
+                dialed.unwrap();
+                admitted.unwrap();
+            } else {
+                assert!(matches!(admitted, Err(Error::SecretKeyError(_))));
+                assert!(dialed.is_err(), "rejected dial received a success reply");
+                assert!(
+                    relay
+                        .foreign_network_manager
+                        .get_network_peer_id(GUEST)
+                        .is_none()
+                );
+                assert!(
+                    relay
+                        .peer_connection_admission
+                        .reserved_my_peer_id_map
+                        .is_empty()
+                );
+            }
+        }
+        assert_eq!(gate.0.load(Ordering::Relaxed), 3);
+        guest.clear_resources().await;
+        relay.clear_resources().await;
     }
 
     #[tokio::test]
