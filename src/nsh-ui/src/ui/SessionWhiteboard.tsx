@@ -149,7 +149,6 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
   let scriptInjected = false;
   let guestReady = false;
   let guestInitialized = false;
-  let mermaidInjectedOnFrame = false;
   let mermaidLoadedOnFrame = false;
   let sceneReady = false;
   let initSent = false;
@@ -175,7 +174,7 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
   }
 
   function send(type: string, fields: Record<string, unknown> = {}) {
-    frame?.postMessage(JSON.stringify({ channel: "session-whiteboard", type, ...fields }));
+    frame?.postMessage(JSON.stringify({ channel: "session-whiteboard", type, requestId: opening, ...fields }));
   }
 
   function evictWarmWebView() {
@@ -187,7 +186,6 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     scriptInjected = false;
     guestReady = false;
     guestInitialized = false;
-    mermaidInjectedOnFrame = false;
     mermaidLoadedOnFrame = false;
     sceneReady = false;
     initSent = false;
@@ -212,8 +210,12 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     send("closePreview");
   }
 
-  function reportError(message: string) {
-    if (!disposed) {
+  function isCurrent(ticket: number) {
+    return !disposed && ticket === opening;
+  }
+
+  function reportError(message: string, ticket = opening) {
+    if (isCurrent(ticket)) {
       notice.set(message);
       busy.set(false);
     }
@@ -235,7 +237,6 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     const type = guestInitialized ? "reset" : "init";
     guestInitialized = true;
     send(type, {
-      requestId: ticket,
       scene: activeDoc.scene,
       libraryIO: true,
       fileExport: !!localBinaryFileExport(),
@@ -264,6 +265,8 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
   }
 
   async function openBoard(target: BoardOwner, doc: SessionBoardFile, readDisk = true, forceRecreate = false) {
+    // Retire the previous editor before waiting for a possibly remote read.
+    if (guestInitialized && initSent) send("park");
     const ticket = ++opening;
     clearIdleTimer();
     clearDeadline();
@@ -281,7 +284,7 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     const metrics: WhiteboardStartupMetrics = {
       openAt: nowMs(),
       reused: canReuse,
-      mermaidLoadedOnDemand: mermaidInjectedOnFrame,
+      mermaidLoadedOnDemand: mermaidLoadedOnFrame,
     };
     currentMetrics = metrics;
     lastStartupMetrics = metrics;
@@ -322,11 +325,11 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       try {
         await sceneTask;
       } catch (e) {
-        if (!disposed && ticket === opening) {
+        if (isCurrent(ticket)) {
           clearDeadline();
           failed.set(true);
           finishRequest(ownRequest());
-          reportError(String(e));
+          reportError(String(e), ticket);
         }
       }
       return;
@@ -366,17 +369,18 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     try {
       await Promise.all([availableTask, scriptTask, sceneTask]);
     } catch (e) {
-      if (!disposed && ticket === opening) {
+      if (isCurrent(ticket)) {
         clearDeadline();
         evictWarmWebView();
         failed.set(true);
         finishRequest(ownRequest());
-        reportError(String(e));
+        reportError(String(e), ticket);
       }
     }
   }
 
   async function reload() {
+    const ticket = opening;
     const current = activeOwner();
     const doc = activeDoc;
     if (!current || !doc) return;
@@ -384,6 +388,7 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       if (doc.state() === "conflict") await doc.recover();
       else await doc.save();
     }
+    if (!isCurrent(ticket)) return;
     await openBoard(current, doc, true, failed());
     invalidateBoardReviews(current);
   }
@@ -393,12 +398,11 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     const next = owner();
     if (!next) {
       if (activeKey !== null) {
+        if (guestInitialized && initSent) send("park");
+        initSent = false;
         opening++;
         clearDeadline();
         detachDocument();
-        if (guestInitialized && frame) {
-          send("park");
-        }
         clearIdleTimer();
         idleTimer = setTimeout(() => {
           if (!disposed && !activeOwner()) {
@@ -446,15 +450,16 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       )
         return;
       if (busy() || doc.dirty) return;
+      const ticket = opening;
       busy.set(true);
       try {
-        if ((await doc.load()) && !disposed && activeDoc === doc) {
+        if ((await doc.load()) && isCurrent(ticket)) {
           await openBoard(current, doc, false, false);
         }
       } catch (e) {
-        reportError(String(e));
+        reportError(String(e), ticket);
       } finally {
-        if (!disposed) busy.set(false);
+        if (isCurrent(ticket)) busy.set(false);
       }
     },
   );
@@ -502,6 +507,7 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
   });
 
   async function dispatchReview(request: BoardReviewRequest) {
+    const ticket = opening;
     const current = activeOwner();
     const doc = activeDoc;
     if (!current || !doc) {
@@ -520,13 +526,14 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       if (preview()?.id !== request.reviewId) closePreview();
       if (doc.state() === "conflict") throw new Error(tr("board.conflict"));
       const latest = await doc.reviewForTurn(request.turnId);
-      if (disposed || requestedBoardReview() !== request) return;
+      if (!isCurrent(ticket) || requestedBoardReview() !== request) return;
       if (latest?.id !== request.reviewId || runningTurnOf(current.sessionId, current.device) === request.turnId)
         throw new Error(tr("board.stale"));
       send(request.action === "apply" ? "applyProposal" : "previewProposal", { review: latest });
     } catch (e) {
+      if (!isCurrent(ticket)) return;
       finishRequest(request);
-      reportError(String(e));
+      reportError(String(e), ticket);
     }
   }
 
@@ -536,39 +543,29 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     send("attach", { scope });
   }
 
-  async function handleNeedMermaid(id: string, ticket: number) {
+  async function handleNeedMermaid(id: string) {
+    // The guest shares one pending load across resets. Only replacing the
+    // frame invalidates its waiter, even if the original document closed.
+    const target = frame;
+    if (!target) return;
     const mermaidAsset = rendererAssets()?.mermaidScript;
-    if (!mermaidAsset) {
-      if (!disposed && ticket === opening) {
-        send("mermaidReady", { id, error: "Mermaid renderer asset unavailable" });
-      }
-      return;
-    }
     try {
+      if (!mermaidAsset) throw new Error("Mermaid renderer asset unavailable");
       if (isWeb) {
         const url = await resolveBrowserAsset(mermaidAsset);
-        if (currentMetrics) currentMetrics.mermaidLoadedOnDemand = true;
-        if (!disposed && ticket === opening) send("mermaidReady", { id, url });
-        return;
-      }
-      if (mermaidLoadedOnFrame) {
-        if (currentMetrics) currentMetrics.mermaidLoadedOnDemand = true;
-        if (!disposed && ticket === opening) send("mermaidReady", { id });
-        return;
-      }
-      if (!mermaidInjectedOnFrame) {
+        if (disposed || frame !== target) return;
+        send("mermaidReady", { id, url });
+      } else if (mermaidLoadedOnFrame) {
+        send("mermaidReady", { id });
+      } else {
         const source = await readMermaidScript(mermaidAsset);
-        if (disposed || ticket !== opening || !frame) return;
-        mermaidInjectedOnFrame = true;
-        if (currentMetrics) currentMetrics.mermaidLoadedOnDemand = true;
-        // Dispatch mermaidReady inside the same injected script turn after mermaid.min.js
-        // finishes executing so WebView2 cannot deliver postMessage ahead of ExecuteScript.
-        frame.injectJavaScript(wrapMermaidInjection(source, id));
+        if (disposed || frame !== target) return;
+        // Signal readiness in the injection itself to preserve WebView2 ordering.
+        target.injectJavaScript(wrapMermaidInjection(source, id));
       }
+      if (currentMetrics) currentMetrics.mermaidLoadedOnDemand = true;
     } catch (cause) {
-      if (!disposed && ticket === opening) {
-        send("mermaidReady", { id, error: String(cause) });
-      }
+      if (!disposed && frame === target) send("mermaidReady", { id, error: String(cause) });
     }
   }
 
@@ -581,16 +578,6 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       return;
     }
     if (m?.channel !== "session-whiteboard") return;
-    if (m.type === "openLink" && typeof m.url === "string") {
-      try {
-        const url = new URL(m.url);
-        if (!["https:", "http:", "mailto:"].includes(url.protocol)) throw new Error(tr("board.operationFailed"));
-        await openUrl(url.href);
-      } catch (cause) {
-        reportError(localizeHostError(cause));
-      }
-      return;
-    }
     if (m.type === "ready") {
       guestReady = true;
       if (currentMetrics && currentMetrics.guestReadyMs === undefined) {
@@ -600,7 +587,7 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       return;
     }
     if (m.type === "needMermaid" && typeof m.id === "string") {
-      void handleNeedMermaid(m.id, opening);
+      void handleNeedMermaid(m.id);
       return;
     }
     if (m.type === "mermaidLoaded") {
@@ -608,24 +595,36 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       return;
     }
     if (m.type === "mermaidLoadFailed") {
-      mermaidInjectedOnFrame = false;
       mermaidLoadedOnFrame = false;
+      return;
+    }
+    // Frame-level startup and script loading outlive a document. All editor
+    // events must belong to the exact init/reset that owns the active document.
+    const ticket = opening;
+    if (!initSent || m.requestId !== ticket) return;
+    if (m.type === "openLink" && typeof m.url === "string") {
+      try {
+        const url = new URL(m.url);
+        if (!["https:", "http:", "mailto:"].includes(url.protocol)) throw new Error(tr("board.operationFailed"));
+        await openUrl(url.href);
+      } catch (cause) {
+        reportError(localizeHostError(cause), ticket);
+      }
       return;
     }
     const current = activeOwner();
     const doc = activeDoc;
     if (!current || !doc) return;
     if (m.type === "exportFile" && typeof m.id === "string") {
-      const ticket = opening;
       try {
         const exporter = localBinaryFileExport();
         const fileName = typeof m.fileName === "string" ? m.fileName.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_") : "";
         const mimeType = exportTypes.get(fileName.split(".").pop()?.toLowerCase() ?? "");
         if (!exporter || !mimeType || typeof m.base64 !== "string" || !m.base64) throw new Error(tr("board.operationFailed"));
         const outcome = await exporter.run({ title: tr("files.saveFile"), fileName, mimeType, base64: m.base64 });
-        if (!disposed && opening === ticket) send("exportResult", { id: m.id, cancelled: outcome === "cancelled" });
+        if (isCurrent(ticket)) send("exportResult", { id: m.id, cancelled: outcome === "cancelled" });
       } catch (cause) {
-        if (!disposed && opening === ticket) {
+        if (isCurrent(ticket)) {
           const message = localizeHostError(cause);
           send("exportResult", { id: m.id, error: message });
           reportError(message);
@@ -635,13 +634,12 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     }
     if (m.type === "libraryLoadFailed") reportError(tr("board.libraryFailed"));
     if (m.type === "library" && typeof m.id === "string") {
-      const ticket = opening;
       let result: { content?: string | null; revision?: string } = {};
       try {
         switch (m.action) {
           case "browse":
             await openUrl("https://libraries.excalidraw.com/");
-            if (!disposed) pushToast(tr("board.libraryDownloadHint"), "info");
+            if (isCurrent(ticket)) pushToast(tr("board.libraryDownloadHint"), "info");
             break;
           case "pick": {
             const [picked] = await Picker.pickFiles({
@@ -660,9 +658,9 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
             break;
           default: return;
         }
-        if (!disposed && opening === ticket) send("libraryResult", { id: m.id, ...result });
+        if (isCurrent(ticket)) send("libraryResult", { id: m.id, ...result });
       } catch (cause) {
-        if (!disposed && opening === ticket) {
+        if (isCurrent(ticket)) {
           const message = tr("board.libraryFailed") + " · " + String(cause);
           send("libraryResult", { id: m.id, error: message });
           reportError(message);
@@ -671,7 +669,6 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       return;
     }
     if (m.type === "mounted") {
-      if (typeof m.requestId === "number" && m.requestId !== opening) return;
       clearDeadline();
       mounted.set(true);
       if (currentMetrics && currentMetrics.mountedMs === undefined) {
@@ -707,16 +704,19 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
       finishRequest(inFlight);
       reportError(tr("board.stale"));
     }
-    if (m.type === "applied" && typeof m.scene === "string") {
+    if (m.type === "applied" && inFlight?.action === "apply" && inFlight.reviewId === m.id && typeof m.scene === "string") {
+      const request = inFlight;
       doc.change(m.scene);
       try {
         await doc.save();
-        if (!disposed) pushToast(tr("board.applied"), "info");
+        if (isCurrent(ticket)) pushToast(tr("board.applied"), "info");
       } catch (e) {
-        reportError(String(e));
+        reportError(String(e), ticket);
       } finally {
-        finishRequest(inFlight);
-        if (!disposed) busy.set(false);
+        if (isCurrent(ticket)) {
+          finishRequest(request);
+          busy.set(false);
+        }
       }
     }
     if (m.type === "empty") reportError(tr("board.empty"));
@@ -744,11 +744,11 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
     ) {
       try {
         await attachBoardSnapshot(doc, m.scope, m.scene, m.png);
-        if (!disposed) pushToast(tr("board.attached", { session: current.title }), "info");
+        if (isCurrent(ticket)) pushToast(tr("board.attached", { session: current.title }), "info");
       } catch (e) {
-        reportError(String(e));
+        reportError(String(e), ticket);
       } finally {
-        if (!disposed) busy.set(false);
+        if (isCurrent(ticket)) busy.set(false);
       }
     }
   }
@@ -810,7 +810,10 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
                   testID="whiteboard-reload"
                   label={tr("board.reload")}
                   tooltip={tr("board.reload")}
-                  onPress={() => void reload().catch((e) => reportError(String(e)))}
+                  onPress={() => {
+                    const ticket = opening;
+                    void reload().catch((e) => reportError(String(e), ticket));
+                  }}
                 />
               </ToolbarGroup>
             </View>
@@ -870,9 +873,9 @@ export function SessionWhiteboard(props: { onIdleEvicted?: () => void } = {}) {
                 failed.set(true);
                 reportError(tr("board.unavailable"));
               }}
-              accessibilityElementsHidden={!activeOwner() || Boolean(preview())}
+              accessibilityElementsHidden={!mounted() || Boolean(preview())}
               style={
-                !activeOwner() || preview()
+                !mounted() || preview()
                   ? { position: "absolute", left: -40000, top: 0, width: viewport().width, height: viewport().height }
                   : { flex: 1, minWidth: 0, minHeight: 0, backgroundColor: palette().canvas }
               }

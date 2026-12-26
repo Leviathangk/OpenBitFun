@@ -50,7 +50,7 @@ async function next(page,type) {
   await page.evaluate(type => window.receipts.splice(window.receipts.findIndex(r => r.type === type), 1), type);
   return receipt;
 }
-async function board(t, scene, {width = 840, height = 700, deviceScaleFactor = 1, dark = false, libraryHost, fileExport = false, previewFormat} = {}) {
+async function board(t, scene, {width = 840, height = 700, deviceScaleFactor = 1, dark = false, libraryHost, fileExport = false, previewFormat, lazy = false, requestId} = {}) {
   const page = await browser.newPage({viewport:{width,height},deviceScaleFactor});
   const errors = [];
   page.on('pageerror',err => errors.push(err.message));
@@ -68,9 +68,9 @@ async function board(t, scene, {width = 840, height = 700, deviceScaleFactor = 1
       }
     }};
   });
-  await page.goto(url);
+  await page.goto(lazy ? lazyUrl : url);
   await next(page,'ready');
-  await send(page,'init',{scene,lang:'zh-CN',dark,libraryIO:!!libraryHost,fileExport,previewFormat,noteStyle:{paper:'wheat',border:'orange'}});
+  await send(page,'init',{requestId,scene,lang:'zh-CN',dark,libraryIO:!!libraryHost,fileExport,previewFormat,noteStyle:{paper:'wheat',border:'orange'}});
   await next(page,'mounted');
   await page.locator('canvas').first().waitFor();
   return page;
@@ -980,4 +980,93 @@ test('park and reset isolate scene, selection, undo history, applied proposals, 
   const editedB = JSON.parse((await next(page, 'change')).scene);
   assert.equal(editedB.elements.length, 1);
   assert.equal(editedB.openbitfunAppliedProposals, undefined);
+});
+
+test('a delayed attachment and stale commands cannot reach the replacement session', async t => {
+  const page = await board(t, null, { requestId: 1 });
+  await send(page, 'note');
+  assert.equal((await next(page, 'change')).requestId, 1);
+  // Hold the last FileReader callback until after the next editor has mounted.
+  await page.evaluate(() => {
+    const read = FileReader.prototype.readAsDataURL;
+    FileReader.prototype.readAsDataURL = function(blob) {
+      if (blob.type === 'image/png') {
+        FileReader.prototype.readAsDataURL = read;
+        const onload = this.onload;
+        this.onload = event => { window.finishA = () => onload.call(this, event); };
+      }
+      read.call(this, blob);
+    };
+  });
+  await send(page, 'attach', { scope: 'board', requestId: 1 });
+  await page.waitForFunction(() => !!window.finishA);
+  await send(page, 'park', { requestId: 1 });
+  await page.waitForFunction(() => !document.querySelector('.excalidraw'));
+  await send(page, 'reset', { requestId: 2, scene: null, lang: 'en-US' });
+  assert.equal((await next(page, 'mounted')).requestId, 2);
+  await page.evaluate(() => window.finishA());
+  await send(page, 'note', { requestId: 1 });
+  await send(page, 'attach', { scope: 'board', requestId: 2 });
+  const snapshot = await next(page, 'attachment');
+  assert.equal(snapshot.requestId, 2);
+  assert.deepEqual(JSON.parse(snapshot.scene).elements, []);
+  assert.deepEqual(await page.evaluate(() => window.receipts.filter(r => r.type === 'attachment' || r.type === 'change')), []);
+});
+
+test('first clipboard Mermaid paste loads the runtime and produces editable shapes', async t => {
+  const page = await board(t, null, { lazy: true });
+  await page.mouse.click(400, 320);
+  await page.evaluate(() => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData('text/plain', 'flowchart LR\n A[Start] --> B[End]');
+    document.activeElement.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData }));
+  });
+  const need = await next(page, 'needMermaid');
+  await send(page, 'mermaidReady', { id: need.id, url: '/mermaid.min.js' });
+  const { elements } = JSON.parse((await next(page, 'change')).scene);
+  assert.equal(elements.filter(e => e.type === 'rectangle').length, 2);
+  assert.equal(elements.filter(e => e.type === 'arrow').length, 1);
+});
+
+test('parking during library load releases the SDK queue for the next editor', async t => {
+  let unblock;
+  const blocked = new Promise(resolve => { unblock = resolve; });
+  let loads = 0;
+  const libraryHost = async ({ action }) => {
+    if (action === 'load' && ++loads === 1) await blocked;
+    return { content: null, revision: '' };
+  };
+  const page = await board(t, null, { libraryHost, requestId: 1 });
+  assert.equal((await next(page, 'library')).requestId, 1);
+  await send(page, 'park', { requestId: 1 });
+  await send(page, 'reset', { requestId: 2, scene: null, lang: 'en-US', libraryIO: true });
+  await next(page, 'mounted');
+  const load = await next(page, 'library');
+  assert.equal(load.requestId, 2);
+  assert.equal(load.action, 'load');
+  unblock();
+  await send(page, 'note');
+  await next(page, 'change');
+  await page.locator('.default-sidebar-trigger').click();
+  await page.locator('.library-unit__dragger.library-unit__pulse').click();
+  await page.waitForFunction(() => window.receipts.some(r => r.action === 'save' && r.requestId === 2));
+  assert.equal(await page.evaluate(() => window.receipts.some(r => r.type === 'libraryLoadFailed')), false);
+});
+
+test('an in-flight Mermaid runtime is shared without inserting the previous diagram', async t => {
+  const page = await board(t, null, { lazy: true, requestId: 1 });
+  await send(page, 'mermaid', { id: 'old', source: 'graph LR\n A[Old] --> B' });
+  const need = await next(page, 'needMermaid');
+  await send(page, 'park', { requestId: 1 });
+  await send(page, 'reset', { requestId: 2, scene: null, lang: 'en-US' });
+  await next(page, 'mounted');
+  await send(page, 'mermaid', { id: 'new', source: 'graph LR\n C[New] --> D' });
+  await send(page, 'mermaidReady', { id: need.id, url: '/mermaid.min.js' });
+  const inserted = await next(page, 'inserted');
+  assert.equal(inserted.requestId, 2);
+  assert.equal(inserted.id, 'new');
+  const { elements } = JSON.parse((await next(page, 'change')).scene);
+  assert.equal(elements.some(e => e.text === 'New'), true);
+  assert.equal(elements.some(e => e.text === 'Old'), false);
+  assert.equal(await page.evaluate(() => window.receipts.some(r => r.type === 'needMermaid')), false);
 });

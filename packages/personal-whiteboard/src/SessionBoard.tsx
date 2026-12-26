@@ -24,7 +24,7 @@ import { selectionImageScale } from "./boardImageScale";
 import { fitTextWidths } from "./textWidths";
 import { sessionLibrary } from "./sessionLibrary";
 import { enableFileExport, finishFileExport, readDataUrl, resetFileExport } from "./sessionFileAccess";
-import { newId } from "./id";
+import { finishMermaid, installMermaidLoader } from "./sessionMermaid";
 
 type Scene = {
   type: "excalidraw";
@@ -38,7 +38,7 @@ type Scene = {
 const channel = "session-whiteboard";
 const post = (type: string, fields: Record<string, unknown> = {}) =>
   (window as Window & { nsh?: { postMessage(message: string): void } }).nsh?.postMessage(
-    JSON.stringify({ channel, type, ...fields }),
+    JSON.stringify({ channel, type, requestId: currentRequestId, ...fields }),
   );
 const root = createRoot(document.getElementById("root")!);
 let editor: ExcalidrawImperativeAPI | undefined;
@@ -48,66 +48,8 @@ let sessionEpoch = 0;
 let currentRequestId: number | undefined;
 const applied = new Set<string>();
 let applying = false;
-let mermaidLoadPromise: Promise<void> | undefined;
-const pendingMermaid = new Map<string, { resolve: () => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+installMermaidLoader(id => post("needMermaid", { id }));
 
-function hasMermaid(): boolean {
-  return Boolean((globalThis as { mermaid?: unknown }).mermaid);
-}
-
-function ensureMermaid(): Promise<void> {
-  if (hasMermaid()) return Promise.resolve();
-  if (mermaidLoadPromise) return mermaidLoadPromise;
-  const id = newId();
-  const load = new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      pendingMermaid.delete(id);
-      reject(new Error("Timed out loading Mermaid runtime"));
-    }, 30_000);
-    pendingMermaid.set(id, {
-      resolve: () => {
-        clearTimeout(timer);
-        pendingMermaid.delete(id);
-        resolve();
-      },
-      reject: (err) => {
-        clearTimeout(timer);
-        pendingMermaid.delete(id);
-        reject(err);
-      },
-      timer,
-    });
-    post("needMermaid", { id });
-  });
-  mermaidLoadPromise = load;
-  void load.catch(() => {
-    if (mermaidLoadPromise === load) mermaidLoadPromise = undefined;
-  });
-  return load;
-}
-
-function finishMermaid(reply: { id?: string; url?: string; error?: string }) {
-  if (!reply.id) return;
-  const waiter = pendingMermaid.get(reply.id);
-  if (!waiter) return;
-  if (reply.error) {
-    waiter.reject(new Error(reply.error));
-    return;
-  }
-  if (reply.url) {
-    const script = document.createElement("script");
-    script.src = reply.url;
-    script.onload = () => {
-      if (hasMermaid()) waiter.resolve();
-      else waiter.reject(new Error("Mermaid runtime failed to initialize"));
-    };
-    script.onerror = () => waiter.reject(new Error("Failed to load Mermaid script"));
-    document.head.append(script);
-    return;
-  }
-  if (hasMermaid()) waiter.resolve();
-  else waiter.reject(new Error("Mermaid runtime is not available"));
-}
 function snapshot(elements: readonly ExcalidrawElement[], files: BinaryFiles, background?: string): Scene {
   const present = elements.filter((el) => !el.isDeleted);
   const used = new Set<string>(
@@ -122,16 +64,22 @@ function snapshot(elements: readonly ExcalidrawElement[], files: BinaryFiles, ba
     appState: { viewBackgroundColor: background },
   };
 }
-const library = sessionLibrary(post);
-function Library({ api }: { api: ExcalidrawImperativeAPI }) {
+type EditorLibrary = ReturnType<typeof sessionLibrary>;
+let library: EditorLibrary | undefined;
+function Library({ api, library }: { api: ExcalidrawImperativeAPI; library: EditorLibrary }) {
   const { t } = useI18n();
   useHandleLibrary({ excalidrawAPI: api, adapter: library.adapter });
   useEffect(() => library.bindActions(api, () => {
     api.updateScene({ appState: { errorMessage: t("errors.importLibraryError") } });
-  }), [api, t]);
+  }), [api, library, t]);
   return null;
 }
-function SessionEditor({ epoch, requestId, scene, lang, libraryIO }: { epoch: number; requestId?: number; scene: Scene | null; lang: string; libraryIO: boolean }) {
+function SessionEditor({ epoch, scene, lang, library }: {
+  epoch: number;
+  scene: Scene | null;
+  lang: string;
+  library?: EditorLibrary;
+}) {
   const [api, setApi] = useState<ExcalidrawImperativeAPI | null>(null);
   const [initialData] = useState(() => scene
     ? fitTextWidths(scene.elements ?? []).then(elements => ({ ...scene, elements, scrollToContent: true }))
@@ -153,12 +101,12 @@ function SessionEditor({ epoch, requestId, scene, lang, libraryIO }: { epoch: nu
       }}
       onLinkOpen={(el, event) => {
         event.preventDefault();
-        if (el.link) post("openLink", { url: el.link });
+        if (epoch === sessionEpoch && el.link) post("openLink", { url: el.link });
       }}
       onChange={(elements, state, files) => {
         if (epoch !== sessionEpoch || state.isLoading) return;
         const version = getSceneVersion(elements);
-        if (lastVersion === undefined) post("mounted", { epoch, requestId });
+        if (lastVersion === undefined) post("mounted", { epoch });
         if (
           lastVersion !== undefined &&
           (version !== lastVersion || state.viewBackgroundColor !== lastBackground || files !== lastFiles)
@@ -181,12 +129,13 @@ function SessionEditor({ epoch, requestId, scene, lang, libraryIO }: { epoch: nu
         <MainMenu.Separator />
         <MainMenu.DefaultItems.ChangeCanvasBackground />
       </MainMenu>
-      {libraryIO && api && <Library api={api} />}
+      {library && api && <Library api={api} library={library} />}
     </Excalidraw>
   );
 }
 async function attach(scope: "selection" | "board") {
   if (!editor) return;
+  const epoch = sessionEpoch;
   const state = editor.getAppState(),
     all = editor.getSceneElements(),
     selected = state.selectedElementIds;
@@ -218,7 +167,9 @@ async function attach(scope: "selection" | "board") {
       return { width: Math.max(1, Math.ceil(w * scale)), height: Math.max(1, Math.ceil(h * scale)), scale };
     },
   });
-  post("attachment", { scope, png: await readDataUrl(blob), scene: JSON.stringify(scene, null, 2) });
+  if (epoch !== sessionEpoch) return;
+  const png = await readDataUrl(blob);
+  if (epoch === sessionEpoch) post("attachment", { scope, png, scene: JSON.stringify(scene, null, 2) });
 }
 type NoteStyle = { paper: string; border: string };
 let noteStyle: NoteStyle | undefined;
@@ -277,7 +228,7 @@ window.addEventListener("keydown", (event) => {
 async function insert(source: string): Promise<boolean> {
   if (!editor) return false;
   const activeEpoch = sessionEpoch;
-  const parsed = await fitTextWidths(await mermaidElements(source, { x: 0, y: 0 }, ensureMermaid));
+  const parsed = await fitTextWidths(await mermaidElements(source, { x: 0, y: 0 }));
   if (activeEpoch !== sessionEpoch || !editor) return false;
   const existing = editor.getSceneElements();
   const x = existing.length
@@ -299,6 +250,7 @@ function closePreview() {
 }
 
 async function showPreview(id: string, elements: readonly ExcalidrawElement[], files: BinaryFiles) {
+  const epoch = sessionEpoch;
   const background = editor!.getAppState().viewBackgroundColor;
   let picture: { src: string; width: number; height: number } | null = null;
   const appState = { viewBackgroundColor: background, exportWithDarkMode: false, exportBackground: true };
@@ -323,6 +275,7 @@ async function showPreview(id: string, elements: readonly ExcalidrawElement[], f
     const file = new Blob([new XMLSerializer().serializeToString(svg)], { type: "image/svg+xml" });
     picture = { src: await readDataUrl(file), width, height };
   }
+  if (epoch !== sessionEpoch) return;
   closePreview();
   previewId = id;
   post("previewed", { id, background, picture });
@@ -330,11 +283,11 @@ async function showPreview(id: string, elements: readonly ExcalidrawElement[], f
 
 async function runReview(review: SceneProposal, preview: boolean) {
   if (!editor || editor.getAppState().viewModeEnabled || applying) throw new Error("Unavailable");
+  const activeEpoch = sessionEpoch;
   applying = true;
   try {
-    const activeEpoch = sessionEpoch;
     const source = review.proposal.boardCreates?.mermaid;
-    const diagram = source ? await mermaidElements(source, { x: 0, y: 0 }, ensureMermaid) : [];
+    const diagram = source ? await mermaidElements(source, { x: 0, y: 0 }) : [];
     if (activeEpoch !== sessionEpoch || !editor) return;
     const previouslyApplied = applied.has(review.id);
     const current = editor.getSceneElements();
@@ -349,6 +302,7 @@ async function runReview(review: SceneProposal, preview: boolean) {
     }
     const version = getSceneVersion(current);
     const elements = await fitTextWidths(proposed, new Set(current));
+    if (activeEpoch !== sessionEpoch || !editor) return;
     // Never overwrite edits made while the proposal's fonts were loading.
     if (current !== editor.getSceneElements() || version !== getSceneVersion(current)) throw new Error("stale");
     const additions = review.proposal.scenePatch?.files ?? {};
@@ -385,7 +339,7 @@ async function runReview(review: SceneProposal, preview: boolean) {
       ),
     });
   } finally {
-    applying = false;
+    if (activeEpoch === sessionEpoch) applying = false;
   }
 }
 function resetSessionState() {
@@ -398,7 +352,8 @@ function resetSessionState() {
   previewId = undefined;
   applying = false;
   applied.clear();
-  library.reset();
+  library?.dispose();
+  library = undefined;
   resetFileExport();
 }
 
@@ -419,6 +374,7 @@ function mountSession(message: {
   }
   if (message.noteStyle) noteStyle = message.noteStyle;
   rasterPreview = message.previewFormat === "png";
+  if (message.libraryIO) library = sessionLibrary(post);
   if (message.fileExport) enableFileExport(post);
   const scene: Scene | null = message.scene ? JSON.parse(message.scene) : null;
   for (const id of scene?.openbitfunAppliedProposals ?? []) applied.add(id);
@@ -426,10 +382,9 @@ function mountSession(message: {
     <SessionEditor
       key={sessionEpoch}
       epoch={sessionEpoch}
-      requestId={currentRequestId}
       scene={scene}
       lang={message.lang ?? "en-US"}
-      libraryIO={!!message.libraryIO}
+      library={library}
     />,
   );
 }
@@ -443,36 +398,42 @@ window.addEventListener("message", (event) => {
     return;
   }
   if (message?.channel !== channel) return;
-  if (message.type === "appearance" || ((message.type === "init" || message.type === "reset") && !initialized)) {
+  if (message.type === "mermaidReady") return finishMermaid(message);
+  if (message.type === "init" && !initialized) {
+    initialized = true;
+    return mountSession(message);
+  }
+  if (message.type === "reset" && initialized) return mountSession(message);
+  if (message.requestId !== undefined && message.requestId !== currentRequestId) return;
+  if (message.type === "park" && initialized) {
+    resetSessionState();
+    root.render(null);
+    return;
+  }
+  if (message.type === "appearance") {
     document.documentElement.dataset.whiteboardChrome = message.dark ? "dark" : "light";
     if (message.noteStyle) noteStyle = message.noteStyle;
   }
-  if (message.type === "init" && !initialized) {
-    initialized = true;
-    mountSession(message);
-  } else if (message.type === "reset" && initialized) {
-    mountSession(message);
-  } else if (message.type === "park" && initialized) {
-    resetSessionState();
-    root.render(null);
-  }
-  if (message.type === "mermaidReady") finishMermaid(message);
-  if (message.type === "libraryResult") library.receive(message);
+  const epoch = sessionEpoch;
+  const fail = (error: unknown) => {
+    if (epoch === sessionEpoch) {
+      post(error instanceof Error && error.message === "stale" ? "stale" : "error", { id: message.review?.id ?? message.id });
+    }
+  };
+  if (message.type === "libraryResult") library?.receive(message);
   if (message.type === "exportResult") finishFileExport(message);
   if (message.type === "closePreview") closePreview();
   if ((message.type === "applyProposal" || message.type === "previewProposal") && message.review) {
-    void runReview(message.review, message.type === "previewProposal").catch((e) =>
-      post(e.message === "stale" ? "stale" : "error", { id: message.review.id }),
-    );
+    void runReview(message.review, message.type === "previewProposal").catch(fail);
   }
   if (message.type === "note") addNote();
   if (message.type === "attach" && (message.scope === "selection" || message.scope === "board"))
-    void attach(message.scope).catch(() => post("error"));
+    void attach(message.scope).catch(fail);
   if (message.type === "mermaid" && typeof message.source === "string") {
     closePreview();
     void insert(message.source).then(
-      (ok) => { if (ok) post("inserted", { id: message.id }); },
-      () => post("error", { id: message.id }),
+      (ok) => { if (ok && epoch === sessionEpoch) post("inserted", { id: message.id }); },
+      fail,
     );
   }
 });

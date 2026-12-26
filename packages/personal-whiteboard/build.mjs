@@ -120,32 +120,22 @@ const result = await build({
 
       // Reuse the shared vendor `mermaid.min.js` loaded on `globalThis.mermaid`
       // instead of duplicating ~3.15 MiB of Mermaid/Cytoscape/KaTeX inside the whiteboard.
-      // Forward through a Proxy so Mermaid can be loaded lazily on first diagram use
-      // instead of being required at bundle evaluation time.
       plugin.onResolve({ filter: /^mermaid$/ }, () => ({
         path: 'mermaid',
         namespace: 'shared-mermaid',
       }));
       plugin.onLoad({ filter: /.*/, namespace: 'shared-mermaid' }, () => ({
-        contents: `const mermaidProxy = new Proxy({}, {
-  get(_, prop) {
-    const target = globalThis.mermaid;
-    if (!target) throw new Error('Mermaid runtime is not loaded');
-    const value = target[prop];
-    return typeof value === 'function' ? value.bind(target) : value;
-  },
-  set(_, prop, value) {
-    if (!globalThis.mermaid) throw new Error('Mermaid runtime is not loaded');
-    globalThis.mermaid[prop] = value;
-    return true;
-  },
-  has(_, prop) {
-    return Boolean(globalThis.mermaid) && prop in globalThis.mermaid;
-  },
-});
-export default mermaidProxy;\n`,
+        contents: 'export default globalThis.mermaid;',
         loader: 'js',
       }));
+
+      // Route SDK conversions (including clipboard paste) through the same
+      // lazy loader as session inserts. Offline renderers preload Mermaid.
+      plugin.onResolve({ filter: /^@excalidraw\/mermaid-to-excalidraw$/ }, ({ importer }) => {
+        if (/[\\/]excalidraw[\\/]dist[\\/]/.test(importer)) {
+          return { path: resolve(root, 'src/sessionMermaid.ts') };
+        }
+      });
 
       // OpenBitFun only ships en-US (Excalidraw's built-in `en`), zh-CN, and zh-TW.
       // Stub the remaining ~52 Excalidraw locale chunks (~1.5 MiB) so cold start

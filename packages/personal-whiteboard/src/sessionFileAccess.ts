@@ -5,11 +5,11 @@ export { fileOpen, supported } from "browser-fs-access";
 
 type ExportReply = { id: string; cancelled?: boolean; error?: string };
 type Post = (type: string, payload: Record<string, unknown>) => void;
-let send: Post | undefined;
+let exporter: { post: Post } | undefined;
 const pending = new Map<string, (reply: ExportReply) => void>();
 
 export function enableFileExport(post: Post) {
-  send = post;
+  exporter = { post };
 }
 
 export function finishFileExport(reply: ExportReply) {
@@ -19,6 +19,8 @@ export function finishFileExport(reply: ExportReply) {
 }
 
 export function resetFileExport() {
+  exporter = undefined;
+  for (const [id, finish] of pending) finish({ id, cancelled: true });
   pending.clear();
 }
 
@@ -32,20 +34,21 @@ export function readDataUrl(blob: Blob): Promise<string> {
 }
 
 export const fileSave: typeof browserSave = async (...args) => {
-  const post = send;
-  if (!post) return browserSave(...args);
+  const session = exporter;
+  if (!session) return browserSave(...args);
   const [source, options] = args;
   const fileName = (Array.isArray(options) ? options[0] : options)?.fileName;
   const blob = source instanceof Response ? await source.blob() : await source;
   const id = newId();
   const base64 = (await readDataUrl(blob)).split(",")[1];
+  if (session !== exporter) throw new DOMException("Cancelled", "AbortError");
   await new Promise<void>((resolve, reject) => {
     pending.set(id, reply => {
       if (reply.cancelled) reject(new DOMException("Cancelled", "AbortError"));
       else if (reply.error) reject(new Error(reply.error));
       else resolve();
     });
-    post("exportFile", { id, fileName, base64 });
+    session.post("exportFile", { id, fileName, base64 });
   });
   return null;
 };
