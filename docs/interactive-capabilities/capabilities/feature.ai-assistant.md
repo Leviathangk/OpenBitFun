@@ -32,8 +32,8 @@ Collaborate in durable project sessions across four core modes (Minimal, Standar
   - Why & how: Start a fresh conversation scoped to your active project, an isolated Git worktree, or a personal assistant, each in its own tab.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 筛选、重命名、复制、从任意轮次分叉（Fork）、归档恢复与导出会话记录
   - Filter, rename, duplicate, fork from any turn, archive, restore, and export sessions
-  - 说明：侧边栏会话支持按「未读 / 需要处理 / 运行中 / Worktree / 远程环境 / 外部来源」筛选；遇到两种实现路线想对比时，可从指定消息「分叉会话」保留共同上下文并独立推进，也可将对话导出为 Markdown 或图片分享。
-  - Why & how: Filter sidebar sessions by Unread, Needs attention, Running, Worktree, or Environment; fork a conversation from any turn to explore an alternative approach safely, or export transcripts.
+  - 说明：侧边栏会话支持按「未读 / 需要处理 / 运行中 / Worktree / 远程环境 / 外部来源」筛选；遇到两种实现路线想对比时，可从指定消息「分叉会话」保留共同上下文并独立推进，也可将对话导出为 Markdown 或离线 HTML 分享。
+  - Why & how: Filter sidebar sessions by Unread, Needs attention, Running, Worktree, or Environment; fork a conversation from any turn to explore an alternative approach safely, or export transcripts as Markdown or offline HTML.
 - **智能体可定位入口，需交互完成 / Agent opens; interaction required** · 按会话自由切换模型、思考强度、内置工作模式、记忆开关与审批模式
   - Switch the model, reasoning effort, work mode, memory toggle, and approval mode per session
   - 说明：在聊天输入框底部随时切换「标准 / 极致 / 极简 / 深度研究 / 论文写作 / 电脑操作 / 创造」等模式，调整推理强度（Reasoning Effort），或把当前会话临时设为自动审批。

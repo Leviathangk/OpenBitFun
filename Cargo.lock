@@ -6437,6 +6437,7 @@ dependencies = [
  "include_dir",
  "indexmap 2.14.0",
  "log",
+ "math-core",
  "md5 0.7.0",
  "notify 8.2.0",
  "openbitfun-agent",
@@ -6469,8 +6470,10 @@ dependencies = [
  "openbitfun-services-integrations",
  "openbitfun-tool-packs",
  "openbitfun-zcode-adapter",
+ "pulldown-cmark",
  "regex",
  "reqwest",
+ "roxmltree",
  "rusqlite",
  "semver",
  "serde",
@@ -6478,6 +6481,7 @@ dependencies = [
  "serde_yaml",
  "sha2 0.10.9",
  "similar",
+ "syntect",
  "tempfile",
  "terminal-core",
  "thiserror 2.0.19",
@@ -6487,8 +6491,10 @@ dependencies = [
  "tool-runtime",
  "ts-rs",
  "unic-langid",
+ "url",
  "urlencoding",
  "uuid",
+ "zip 4.6.1",
 ]
 
 [[package]]

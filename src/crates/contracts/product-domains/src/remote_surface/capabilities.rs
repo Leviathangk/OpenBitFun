@@ -106,6 +106,8 @@ pub enum PeerHostCapability {
     /// `fork_session` branches a session at a persisted turn. Every Desktop host
     /// has implemented it; CLI hosts gained it together with this key.
     SessionForkV1,
+    /// Offline HTML or ZIP with session-scoped range reads and release.
+    SessionHtmlExportV1,
     /// `interrupt_dialog_turn` stops a Turn so `recover_interrupted_dialog_turn`
     /// can resume it. Without this key a controller uses hard cancellation.
     RecoverableInterruptionV1,
@@ -196,6 +198,7 @@ impl PeerHostCapability {
         Self::WorkspaceLatexPreviewV1,
         Self::WholeSessionCopyV1,
         Self::SessionForkV1,
+        Self::SessionHtmlExportV1,
         Self::RecoverableInterruptionV1,
         Self::SessionTrajectoryV1,
         Self::SessionReferenceBrowseV1,
@@ -268,6 +271,7 @@ impl PeerHostCapability {
             Self::AcpClientHostV1 => "acp_client_host_v1",
             Self::WholeSessionCopyV1 => "whole_session_copy_v1",
             Self::SessionForkV1 => "session_fork_v1",
+            Self::SessionHtmlExportV1 => "session_html_export_v1",
             Self::RecoverableInterruptionV1 => "recoverable_interruption_v1",
             Self::UserQuestionResponse => "user_question_response",
             Self::UserQuestionInteractionV1 => "user_question_interaction_v1",
@@ -341,6 +345,7 @@ const DESKTOP_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::WorkspaceLatexPreviewV1,
     PeerHostCapability::WholeSessionCopyV1,
     PeerHostCapability::SessionForkV1,
+    PeerHostCapability::SessionHtmlExportV1,
     PeerHostCapability::RecoverableInterruptionV1,
     PeerHostCapability::SessionTrajectoryV1,
     PeerHostCapability::SessionReferenceBrowseV1,
@@ -389,6 +394,7 @@ const CLI_CAPABILITIES: &[PeerHostCapability] = &[
     PeerHostCapability::ToolCatalog,
     PeerHostCapability::WholeSessionCopyV1,
     PeerHostCapability::SessionForkV1,
+    PeerHostCapability::SessionHtmlExportV1,
     PeerHostCapability::RecoverableInterruptionV1,
     PeerHostCapability::SessionTrajectoryV1,
     PeerHostCapability::SessionReferenceBrowseV1,

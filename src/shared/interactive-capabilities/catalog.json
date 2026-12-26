@@ -921,8 +921,8 @@
           "id": "session-lifecycle",
           "titleZh": "筛选、重命名、复制、从任意轮次分叉（Fork）、归档恢复与导出会话记录",
           "titleEn": "Filter, rename, duplicate, fork from any turn, archive, restore, and export sessions",
-          "descriptionZh": "侧边栏会话支持按「未读 / 需要处理 / 运行中 / Worktree / 远程环境 / 外部来源」筛选；遇到两种实现路线想对比时，可从指定消息「分叉会话」保留共同上下文并独立推进，也可将对话导出为 Markdown 或图片分享。",
-          "descriptionEn": "Filter sidebar sessions by Unread, Needs attention, Running, Worktree, or Environment; fork a conversation from any turn to explore an alternative approach safely, or export transcripts.",
+          "descriptionZh": "侧边栏会话支持按「未读 / 需要处理 / 运行中 / Worktree / 远程环境 / 外部来源」筛选；遇到两种实现路线想对比时，可从指定消息「分叉会话」保留共同上下文并独立推进，也可将对话导出为 Markdown 或离线 HTML 分享。",
+          "descriptionEn": "Filter sidebar sessions by Unread, Needs attention, Running, Worktree, or Environment; fork a conversation from any turn to explore an alternative approach safely, or export transcripts as Markdown or offline HTML.",
           "control": {
             "kind": "open",
             "reasonCode": "visualSelection",
@@ -938,6 +938,7 @@
             "command:fork_session",
             "command:export_session_transcript",
             "command:render_session_markdown",
+            "command:render_session_html",
             "command:archive_all_sessions",
             "command:get_session_lineage",
             "command:mark_session_seen"

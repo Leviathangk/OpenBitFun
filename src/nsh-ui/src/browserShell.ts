@@ -87,6 +87,17 @@ export function createBrowserShell(): WindowShell {
         return downloadFile(fileName, new Blob([text], { type: mimeType || "text/markdown;charset=utf-8" }));
       },
     },
+    async streamFileExport({ fileName, size, read, mimeType }) {
+      const parts: Blob[] = [];
+      for (let offset = 0; offset < size;) {
+        const chunk = await read(offset);
+        const bytes = Uint8Array.from(atob(chunk.base64), char => char.charCodeAt(0));
+        if (bytes.length !== chunk.next - offset) throw new Error("Incomplete download");
+        parts.push(new Blob([bytes]));
+        offset = chunk.next;
+      }
+      return downloadFile(fileName, new Blob(parts, { type: mimeType }));
+    },
     binaryFileExport: {
       kind: "save",
       run({ fileName, base64, mimeType }) {

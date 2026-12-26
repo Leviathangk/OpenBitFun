@@ -820,6 +820,10 @@ export function localTextFileExport(): TextFileExport | undefined {
   return shell.textFileExport;
 }
 
+export function localStreamFileExport(): WindowShell["streamFileExport"] {
+  return shell.streamFileExport;
+}
+
 export function localBinaryFileExport(): BinaryFileExport | undefined {
   return shell.binaryFileExport;
 }

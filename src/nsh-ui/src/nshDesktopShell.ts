@@ -26,6 +26,7 @@ export interface NshDesktopShellDeps {
    */
   pickDirectory?: (options: { title: string; defaultPath?: string }) => Promise<string | null>;
   saveTextFile?: NonNullable<WindowShell["textFileExport"]>["run"];
+  saveFileStream?: (optionsJson: string) => Promise<string>;
   saveBinaryFile?: NonNullable<WindowShell["binaryFileExport"]>["run"];
   /**
    * Native OS open/save file dialog returning host filesystem path(s) for
@@ -376,6 +377,23 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       return deps.pickFileDialog(options);
     },
     textFileExport: deps.saveTextFile && { kind: "save", run: deps.saveTextFile },
+    streamFileExport: deps.saveFileStream && (async ({ title, fileName, size, read }) => {
+      const send = (message: object) => deps.saveFileStream!(JSON.stringify(message));
+      const id = await send({ action: "start", title, file_name: fileName, size });
+      if (!id) return "cancelled";
+      try {
+        for (let offset = 0; offset < size;) {
+          const chunk = await read(offset);
+          await send({ action: "write", id, offset, base64: chunk.base64 });
+          offset = chunk.next;
+        }
+        await send({ action: "finish", id });
+        return "saved";
+      } catch (error) {
+        await send({ action: "abort", id }).catch(() => undefined);
+        throw error;
+      }
+    }),
     binaryFileExport: deps.saveBinaryFile && { kind: "save", run: deps.saveBinaryFile },
     async appVersion() {
       return null;

@@ -714,6 +714,7 @@ const FLEET_ROUTES: &[FleetRouting] = &[
     owner("remove_project_permission_grant",                           Workspace, "request.workspaceId"),
     owner("remove_recent_workspace",                                   Workspace, "request.workspaceId"),
     owner("rename_file",                                               Workspace, "request.workspaceId"),
+    owner("render_session_html",                                      Session,   "request.session_id"),
     owner("render_session_markdown",                                  Session,   "request.session_id"),
     target("reorder_opened_workspaces"),
     owner("replace_mode_skill_selection",                              Workspace, "request.workspaceId"),

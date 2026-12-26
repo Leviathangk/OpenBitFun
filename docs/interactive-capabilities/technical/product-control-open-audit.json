@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "78633b926bb12dffd31dc859d38a04d0e8583e902a9738f571e2b0e0810ef086",
+  "catalogDigest": "49a8841f7e6f15e4dcce6de9ff6a2fd36ca03418ede9f406d327ae540bc653b5",
   "count": 152,
   "reasonCounts": {
     "externalAuth": 3,
@@ -63,6 +63,7 @@
         "command:fork_session",
         "command:export_session_transcript",
         "command:render_session_markdown",
+        "command:render_session_html",
         "command:archive_all_sessions",
         "command:get_session_lineage",
         "command:mark_session_seen"

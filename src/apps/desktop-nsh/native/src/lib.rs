@@ -295,6 +295,14 @@ impl Backend {
         unsupported_dialog(&options_json, "save_text_file")
     }
 
+    /// Streams into a private sibling of the controller's selected destination.
+    pub async fn save_file_stream(options_json: String) -> Result<String, String> {
+        #[cfg(all(feature = "runner", not(target_env = "ohos")))]
+        return file_dialogs::save_file_stream(&options_json).await;
+        #[cfg(not(all(feature = "runner", not(target_env = "ohos"))))]
+        unsupported_dialog(&options_json, "save_file_stream")
+    }
+
     /// Saves a binary file on the controller. Returns false when cancelled.
     pub async fn save_binary_file(options_json: String) -> Result<bool, String> {
         #[cfg(any(feature = "runner", target_env = "ohos"))]

@@ -1221,6 +1221,24 @@ pub(crate) async fn update_session_title(
     Ok(json!(trimmed_title))
 }
 
+pub(crate) async fn render_session_html(
+    state: &PeerHostState,
+    args: &Value,
+) -> Result<Value, String> {
+    let request = request_value(args);
+    let session_id = validated_session_id(request)?;
+    ensure_session_workspace_runtime_ownership(state, request).await?;
+    let storage_path = resolved_session_storage_path(state, request).await?;
+    let operation = serde_json::from_value(request["operation"].clone())
+        .map_err(|e| format!("Invalid HTML export: {e}"))?;
+    let response = state
+        .compatibility
+        .render_persisted_session_html(&storage_path, &session_id, operation)
+        .await
+        .map_err(|error| peer_core_session_error("Failed to export session HTML", error))?;
+    serde_json::to_value(response).map_err(|e| e.to_string())
+}
+
 pub(crate) async fn render_session_markdown(
     state: &PeerHostState,
     args: &Value,

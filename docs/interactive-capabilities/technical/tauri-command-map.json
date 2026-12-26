@@ -1,11 +1,11 @@
 {
   "schemaVersion": 2,
   "generatedFrom": "src/shared/interactive-capabilities/catalog.json",
-  "catalogDigest": "78633b926bb12dffd31dc859d38a04d0e8583e902a9738f571e2b0e0810ef086",
-  "commandCount": 756,
+  "catalogDigest": "49a8841f7e6f15e4dcce6de9ff6a2fd36ca03418ede9f406d327ae540bc653b5",
+  "commandCount": 757,
   "coverage": {
-    "commandCount": 756,
-    "documentedCommandCount": 661,
+    "commandCount": 757,
+    "documentedCommandCount": 662,
     "implementationCommandCount": 95,
     "implementationDigest": "298ff97393760cfc4804040fb814b52e55df73729c97fd47a3a039ef6b531c84"
   },
@@ -8654,6 +8654,22 @@
       "rustPath": "rename_file",
       "sourceFile": "src/apps/desktop/src/api/commands.rs",
       "signature": "fn rename_file( state: State<'_, AppState>, request: RenameFileRequest, ) -> Result<(), String>",
+      "remoteWorkspacePolicy": "RemoteRouted"
+    },
+    {
+      "id": "render_session_html",
+      "moduleId": "session",
+      "capabilityId": "feature.ai-assistant",
+      "capabilityIds": [
+        "feature.ai-assistant"
+      ],
+      "documentedItemIds": [
+        "feature.ai-assistant:session-lifecycle"
+      ],
+      "visibility": "documented",
+      "rustPath": "render_session_html",
+      "sourceFile": "src/apps/desktop/src/api/session_api.rs",
+      "signature": "fn render_session_html( request: RenderSessionHtmlRequest, runtime: State<'_, DesktopRuntimeContext>, ) -> Result<ExportResponse, String>",
       "remoteWorkspacePolicy": "RemoteRouted"
     },
     {

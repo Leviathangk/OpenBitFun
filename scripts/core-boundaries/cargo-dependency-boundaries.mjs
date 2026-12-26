@@ -1566,6 +1566,7 @@ export function findProductEntrypointCoreFeatureViolations(
   const CORE_TEST_SUPPORT_FEATURE = 'test-support';
   const reviewedCoreFeatureClosures = new Map([
     ['openbitfun-cli', [
+      'session-html-export',
       'workspace-icons',
       'tools-pages',
       ...coreCompatibilityReviewedFeatures,
@@ -1644,6 +1645,7 @@ export function findProductEntrypointCoreFeatureViolations(
   ];
   const reviewedActiveCoreFeatureClosures = new Map([
     ['openbitfun-cli', [
+      'session-html-export',
       'workspace-icons',
       'tools-pages',
       ...acpActiveCoreFeatures,

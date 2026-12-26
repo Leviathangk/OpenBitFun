@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "digest": "fnv1a64:6fb13be4f20b4ec9",
+  "digest": "fnv1a64:23a5104eeefd8b3e",
   "capabilities": {
     "ids": [
       "model_routing_v1",
@@ -51,6 +51,7 @@
       "workspace_latex_preview_v1",
       "whole_session_copy_v1",
       "session_fork_v1",
+      "session_html_export_v1",
       "recoverable_interruption_v1",
       "session_trajectory_v1",
       "session_reference_browse_v1",
@@ -117,6 +118,7 @@
       "workspace_latex_preview_v1",
       "whole_session_copy_v1",
       "session_fork_v1",
+      "session_html_export_v1",
       "recoverable_interruption_v1",
       "session_trajectory_v1",
       "session_reference_browse_v1",
@@ -162,6 +164,7 @@
       "tool_catalog",
       "whole_session_copy_v1",
       "session_fork_v1",
+      "session_html_export_v1",
       "recoverable_interruption_v1",
       "session_trajectory_v1",
       "session_reference_browse_v1",
@@ -6863,6 +6866,17 @@
       }
     },
     {
+      "id": "render_session_html",
+      "surface": "tauri_command",
+      "remoteWorkspace": "RemoteRouted",
+      "peer": {
+        "kind": "proxied"
+      },
+      "cliPeer": {
+        "kind": "handled"
+      }
+    },
+    {
       "id": "render_session_markdown",
       "surface": "tauri_command",
       "remoteWorkspace": "RemoteRouted",
@@ -12991,6 +13005,14 @@
         "kind": "by_owner",
         "entity": "workspace",
         "path": "request.workspaceId"
+      }
+    },
+    {
+      "id": "render_session_html",
+      "route": {
+        "kind": "by_owner",
+        "entity": "session",
+        "path": "request.session_id"
       }
     },
     {
