@@ -413,7 +413,7 @@ impl Debug for PeerConn {
         f.debug_struct("PeerConn")
             .field("conn_id", &self.conn_id)
             .field("my_peer_id", &self.my_peer_id)
-            .field("info", &self.info)
+            .field("peer_id", &self.info.as_ref().map(|info| info.my_peer_id))
             .finish()
     }
 }
@@ -1570,12 +1570,24 @@ impl PeerConn {
         }
     }
 
-    /// OpenBitFun: the join token the remote peer's handshake carried.
-    pub(crate) fn obf_join_token(&self) -> &[u8] {
-        self.info
+    /// OpenBitFun: check foreign networks before acknowledging a plain
+    /// handshake. A reply makes the dialer reset its reconnect backoff.
+    async fn admit_foreign_handshake(&mut self, request: &HandshakeRequest) -> Result<(), Error> {
+        if request.network_name == self.context.network_name() {
+            return Ok(());
+        }
+        let remote_url = self
+            .tunnel_info
             .as_ref()
-            .map(|info| info.obf_join_token.as_slice())
-            .unwrap_or_default()
+            .and_then(|tunnel| tunnel.remote_addr.as_ref())
+            .map(ToString::to_string);
+        crate::openbitfun::admit_foreign_peer(&crate::openbitfun::ForeignJoinRequest {
+            network_name: &request.network_name,
+            join_token: &request.obf_join_token,
+            remote_url,
+        })
+        .await
+        .map_err(|reason| Error::SecretKeyError(format!("foreign network join refused: {reason}")))
     }
 
     #[tracing::instrument(skip(handshake_recved))]
@@ -1597,7 +1609,8 @@ impl PeerConn {
             ));
         };
 
-        if self.is_secure_mode_enabled() && hdr.packet_type == PacketType::NoiseHandshakeMsg1 as u8
+        let (request, send_reply) = if self.is_secure_mode_enabled()
+            && hdr.packet_type == PacketType::NoiseHandshakeMsg1 as u8
         {
             let noise = self
                 .do_noise_handshake_as_server(first_pkt, handshake_recved)
@@ -1606,8 +1619,7 @@ impl PeerConn {
             let handshake_rsp = self.build_handshake_rsp(&noise);
             self.noise_handshake_result = Some(noise);
 
-            self.info = Some(handshake_rsp);
-            self.is_client = Some(false);
+            (handshake_rsp, false)
         } else if hdr.packet_type == PacketType::HandShake as u8
             && self.context.feature_flags().overlay_owner_peer_id.is_none()
         {
@@ -1615,11 +1627,20 @@ impl PeerConn {
             self.peer_session_store
                 .reject_downgrade(&SessionKey::new(rsp.network_name.clone(), rsp.my_peer_id))?;
             handshake_recved(self, &rsp.network_name)?;
-            tracing::info!("handshake request: {:?}", rsp);
+            tracing::info!(peer_id = rsp.my_peer_id, "handshake request");
             self.record_control_rx(&rsp.network_name, first_pkt.buf_len() as u64);
-            self.info = Some(rsp);
-            self.is_client = Some(false);
+            (rsp, true)
+        } else {
+            return Err(Error::WaitRespError(format!(
+                "unexpected packet type during handshake: {}",
+                hdr.packet_type
+            )));
+        };
 
+        self.admit_foreign_handshake(&request).await?;
+        self.info = Some(request);
+        self.is_client = Some(false);
+        if send_reply {
             let send_digest = self.get_network_identity() == self.context.network_identity();
             // Same rule as the noise msg2 path: reply with the real name only to a
             // peer that already declared it, echo from the peer's own name otherwise.
@@ -1640,11 +1661,6 @@ impl PeerConn {
                 reply_name,
             )
             .await?;
-        } else {
-            return Err(Error::WaitRespError(format!(
-                "unexpected packet type during handshake: {}",
-                hdr.packet_type
-            )));
         }
 
         self.liveness
@@ -1675,7 +1691,7 @@ impl PeerConn {
                 .await?;
             tracing::info!("waiting for handshake request from server");
             let rsp = self.wait_handshake_loop().await?;
-            tracing::info!("handshake response: {:?}", rsp);
+            tracing::info!(peer_id = rsp.my_peer_id, "handshake response");
             self.info = Some(rsp);
             self.is_client = Some(true);
         }
