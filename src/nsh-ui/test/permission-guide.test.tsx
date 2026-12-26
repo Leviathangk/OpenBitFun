@@ -150,7 +150,7 @@ test("a permission that needs a restart keeps the guide open, and turning contro
   expect(permissionGuide()).toBeNull();
 });
 
-test("the window opens without taking the focus, follows System Settings and closes the guide", async () => {
+test("the guide cannot take keyboard focus, follows System Settings and closes with its window", async () => {
   const fake = useFakeMac();
   const moves: Array<{ x: number; y: number }> = [];
   let options: WindowOptions | null = null;
@@ -168,7 +168,8 @@ test("the window opens without taking the focus, follows System Settings and clo
   try {
     await startPermissionGuide("remote_desktop");
     expect(options).toMatchObject({
-      id: PERMISSION_GUIDE_WINDOW_ID, kind: "panel", activate: false, level: "floating", workspaces: "all",
+      id: PERMISSION_GUIDE_WINDOW_ID, kind: "panel", activate: false, focusable: false,
+      level: "floating", workspaces: "all",
       defaultPosition: { x: 932, y: 100 },
     });
     recheckPermissions();

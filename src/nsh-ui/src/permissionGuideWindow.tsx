@@ -279,6 +279,9 @@ export function startPermissionGuideWindow(options: { force?: boolean } = {}): (
           level: "floating",
           workspaces: "all",
           activate: false,
+          // A non-activating panel can still take the keyboard on mouse-down.
+          // Keep it with System Settings for the password prompt after a drop.
+          focusable: false,
           taskbar: false,
           resizable: false,
           minimizable: false,
