@@ -1,13 +1,28 @@
 import { execFileSync } from 'node:child_process';
 
-// Reserve 999 for stable so a beta can upgrade in place to its final build.
+// On the 2.0.0 line, reserve slots 900–998 for previews and 999 for stable.
+const preview = '2.0.0-preview.2';
+const previewBase = 200000900;
+
+export function harmonyReleaseVersion(tag, source) {
+  const version = tag ? tag.slice(1) : source;
+  const projected = version === preview && source === '2.0.0';
+  if (tag && (tag !== 'v' + version || (version !== source && !projected))) {
+    throw new Error('Tag and source version do not match');
+  }
+  harmonyVersionCode(version);
+  return version;
+}
+
 export function harmonyVersionCode(version) {
+  if (version === preview) return previewBase + 2;
   const parts = /^([1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.([1-9]\d*))?$/.exec(version);
   if (!parts) throw new Error('Invalid HarmonyOS desktop version: ' + version);
   const [, major, minor, patch] = parts.map(Number);
   const beta = Number(parts[4] ?? 999);
   const code = ((major * 100 + minor) * 1000 + patch) * 1000 + beta;
-  if (minor >= 100 || patch >= 1000 || (parts[4] && beta >= 999) || code > 2147483647) {
+  const reserved = code >= previewBase && code < previewBase + 99;
+  if (minor >= 100 || patch >= 1000 || (parts[4] && beta >= 999) || reserved || code > 2147483647) {
     throw new Error('HarmonyOS versionCode out of range: ' + version);
   }
   return code;

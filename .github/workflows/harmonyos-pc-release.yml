@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Existing version tag (e.g. v2.0.0). Leave blank to sign the selected main commit."
+        description: "Existing version tag (e.g. v2.0.0-preview.2). Leave blank to sign the selected main commit."
         type: string
         required: false
       publish:
@@ -49,10 +49,10 @@ jobs:
           set -euo pipefail
           sha="$GITHUB_SHA"
           if [[ -n "$TAG" ]]; then
-            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]]; then
-              echo "::error::Expected a stable or numbered beta version tag."
-              exit 1
-            fi
+            node --input-type=module -e '
+              import { isDesktopRecoveryTag } from "./scripts/release-channel.mjs";
+              if (!isDesktopRecoveryTag(process.env.TAG)) throw new Error("Invalid release tag");
+            '
             sha=$(git rev-parse --verify "refs/tags/${TAG}^{commit}")
             if ! git merge-base --is-ancestor "$sha" "$GITHUB_SHA"; then
               echo "::error::The release tag must point to main history."
@@ -63,11 +63,11 @@ jobs:
             exit 1
           fi
           git cat-file -e "$sha:scripts/package-desktop-nsh-harmonyos.mjs"
-          version=$(git show "$sha:package.json" | jq -er '.version')
-          if [[ -n "$TAG" && "$TAG" != "v$version" ]]; then
-            echo "::error::Tag and source version do not match."
-            exit 1
-          fi
+          source_version=$(git show "$sha:package.json" | jq -er '.version')
+          version=$(node --input-type=module -e '
+            import { harmonyReleaseVersion } from "./scripts/ci/harmonyos-pc-package.mjs";
+            console.log(harmonyReleaseVersion(process.env.TAG, process.argv[1]));
+          ' "$source_version")
           if [[ "$PUBLISH" == true ]]; then
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
               jq -e --arg asset "OpenBitFun-PC-$version-arm64-signed.app" \
@@ -98,7 +98,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          ref: ${{ needs.prepare.outputs.checkout_ref }}
+          # Use the reviewed signing tools from the workflow commit.
+          ref: ${{ github.sha }}
           persist-credentials: false
           sparse-checkout: scripts/ci
       - uses: actions/setup-java@v5
