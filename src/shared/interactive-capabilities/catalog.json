@@ -10241,8 +10241,8 @@
       "entryPathZh": "设置 (⌘, / Ctrl+,) → 设备 → 权限",
       "entryPathEn": "Settings (⌘, / Ctrl+,) → Device → Permissions",
       "shortcut": "⌘, / Ctrl+,",
-      "summaryZh": "设定智能体执行工具时的默认安全边界（需要确认、自动审批或完全访问），配置自动审批审查模型与超时兜底策略，并集中维护全局 Allow / Ask / Deny 规则。",
-      "summaryEn": "Set the default safety posture for agent tool calls (Ask, Auto-approve, or Full access), configure the auto-approval screener model and timeout fallbacks, and manage global Allow / Ask / Deny rules.",
+      "summaryZh": "OpenBitFun Agent 默认使用“完全访问”，可以直接运行命令和修改文件。你可以在这里更改默认权限模式、配置自动审批模型和超时处理方式，以及管理全局 Allow / Ask / Deny 规则。",
+      "summaryEn": "OpenBitFun Agent defaults to Full access and can run commands and edit files without prompting. Here you can change the default mode, configure the auto-approval model and timeout behavior, and manage global Allow / Ask / Deny rules.",
       "keywordsZh": [
         "权限规则",
         "自动审批",
@@ -10269,34 +10269,34 @@
         "global rules"
       ],
       "highlightsZh": [
-        "清晰对比“需要确认（默认）”、“自动审批”与带风险确认的“完全访问”三档模式",
+        "了解“完全访问”（默认）、“先询问”和“智能审批”各在什么情况下需要你确认",
         "自动审批支持复用快速/主模型等聊天模型，或接入专用 Jev 决策模型（jev-latest）",
         "可调 1–300 秒审批超时（默认 30 秒），自由指定模型不确定或异常时的回退动作",
         "统一编排全局 Allow / Ask / Deny 规则，并控制聊天输入框底部的权限切换器显隐"
       ],
       "highlightsEn": [
-        "Compare Ask (default), Auto-approve, and warning-gated Full access permission postures",
+        "Compare when Full access (default), Ask first, and Auto prompt you for approval",
         "Power Auto-approve with your Fast/Primary chat model or the dedicated Jev decision model (jev-latest)",
         "Tune the 1–300s approval timeout (30s default) and choose ask-vs-reject fallbacks on uncertainty or errors",
         "Order global Allow / Ask / Deny baseline rules and toggle the composer permission-mode switcher"
       ],
       "scenariosZh": [
-        "想顺畅推进开发又不愿盲目放开全部权限：切到“自动审批”，让快速模型或专用 Jev 决策模型自动放行常规构建与查看命令，遇到删改关键资源或拿不准的操作再交回给你确认。",
+        "如果希望模型先评估操作风险，可在设置中选择“智能审批”，让快速模型或专用 Jev 决策模型审查需要审批的操作。",
         "团队或个人有明确的红线命令（如禁止访问特定目录或禁止执行发布脚本）：打开“全局规则”配置高优先级 Deny 规则，同时为高频本地测试脚本添加 Allow 规则免打扰。",
-        "在隔离容器或临时实验分支里跑无人值守长任务：阅读风险提示后临时切到“完全访问”，任务结束后直接从聊天输入框下方切回“需要确认”或“自动审批”。"
+        "如果只想在当前会话中手动审批，可以在聊天输入框下方选择“询问”。选回“跟随默认”即可恢复设备的默认权限模式。"
       ],
       "scenariosEn": [
-        "Staying in flow without giving up safety: switch to Auto-approve so your Fast chat model or the dedicated Jev decision model clears routine build/test steps automatically and only prompts you when an action looks risky or ambiguous.",
+        "To have a model assess risk before you intervene, choose Auto in Settings. Your Fast model or the dedicated Jev decision model will review approval requests.",
         "Enforcing personal or team guardrails: add Deny rules in Global Rules for sensitive paths or deploy commands while whitelisting trusted local test scripts with Allow.",
-        "Running unattended experiments inside a disposable sandbox: confirm the warning to use Full access during the run, then switch right back to Ask or Auto-approve from below the chat input."
+        "To review approval requests yourself for just one session, choose Ask below the chat input. Choose Follow default to use the device’s default mode again."
       ],
       "items": [
         {
           "id": "default-permission-posture",
-          "titleZh": "在需要确认（默认）、自动审批与完全访问三种默认权限模式间切换",
-          "titleEn": "Switch the default permission mode between Ask (default), Auto-approve, and Full access",
-          "descriptionZh": "“需要确认”默认放行普通工作区编辑、已识别的只读命令、任务调度和会话间消息，对其他命令、删除、敏感文件和发布操作保持人工把关；“自动审批”先由模型评估风险；“完全访问”需二次确认高风险提示，跳过常规询问但依然遵守产品底层硬性安全限制。",
-          "descriptionEn": "Ask allows ordinary workspace edits, recognized read-only commands, scheduling, and messages between sessions, while keeping other commands, deletions, sensitive files, and publishing subject to confirmation; Auto-approve screens calls with an AI reviewer first; Full access requires confirming a risk warning and skips routine prompts while keeping hard product safety limits intact.",
+          "titleZh": "在“完全访问”（默认）、“先询问”和“智能审批”之间切换",
+          "titleEn": "Switch between Full access (default), Ask first, and Auto",
+          "descriptionZh": "“完全访问”跳过常规询问。显式设置的 Ask 规则仍会要求你确认，Deny 规则和产品安全限制也依然生效。在设置中从其他模式切换到“完全访问”时，需要确认风险提示。“先询问”允许普通工作区编辑、已识别的只读命令、任务调度和会话间消息，执行其他命令、删除文件、访问敏感文件或发布时会请你确认。“智能审批”则先由模型评估需要审批的操作。",
+          "descriptionEn": "Full access skips routine prompts. Explicit Ask rules still require your confirmation, and Deny rules and built-in safety limits still apply. Switching to Full access from another mode in Settings requires confirming a warning. Ask first allows ordinary workspace edits, recognized read-only commands, scheduling, and messages between sessions. It prompts you for other commands, deletions, sensitive file access, and publishing. In Auto mode, a model reviews requests that would otherwise need your approval.",
           "control": {
             "kind": "direct",
             "operations": [
@@ -10306,6 +10306,7 @@
             "options": []
           },
           "evidence": [
+            "source:src/crates/contracts/product-domains/tests/product_domain_contracts/tool_permission_contracts.rs#tool_permission_config_defaults_to_full_access_with_auto_approve_disabled",
             "source:src/nsh-ui/src/permissionPolicyStore.ts#auto_approve_ask",
             "source:src/nsh-ui/src/locales/zh-CN.ts#\"perm.ask\""
           ]
@@ -10386,8 +10387,8 @@
           "id": "composer-permission-switcher",
           "titleZh": "控制是否在聊天输入框下方显示权限模式快捷选择器",
           "titleEn": "Choose whether to show the quick permission-mode switcher below the chat input",
-          "descriptionZh": "开启后可在每个会话底部一眼确认当前处于需要确认、自动审批还是完全访问，并随时按当前任务切换。",
-          "descriptionEn": "Keep the active permission posture visible right below the composer for per-session switching, or hide it if you prefer a minimal input area.",
+          "descriptionZh": "开启后可在聊天输入框下方查看当前会话的权限模式，随时切换到“询问”、“自动”或“完全访问”，也可以选择“跟随默认”。",
+          "descriptionEn": "Show the current session’s permission mode below the chat input. Choose Ask, Auto, or Full access for that session, or select Follow default.",
           "control": {
             "kind": "open",
             "reasonCode": "unstructuredInteraction",
@@ -10402,24 +10403,24 @@
       ],
       "stepsZh": [
         "按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入「设备 → 权限」",
-        "在“默认权限模式”中选择“需要确认”、“自动审批”或“完全访问”，并按习惯决定是否在聊天输入框下方保留快捷切换器",
-        "若选择“自动审批”，在下方挑选聊天审查模型（推荐快速模型）或配置专用决策模型（Jev）及加密 API Key，再核对 30 秒超时与异常兜底策略",
+        "选择“先询问”、“智能审批”或“完全访问”作为默认权限模式，并决定是否在聊天输入框下方显示快捷切换器",
+        "若选择“智能审批”，在下方挑选聊天审查模型（推荐快速模型）或配置专用决策模型（Jev）及加密 API Key，再核对 30 秒超时与异常兜底策略",
         "在“全局规则”行点击“管理规则”，添加并排序跨项目通用的允许、询问或拒绝规则后保存"
       ],
       "stepsEn": [
         "Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Device → Permissions",
-        "Under Default permission mode, pick Ask for confirmation, Automatic approval, or Full access, and choose whether to show the quick switcher below the chat input",
-        "If using Automatic approval, select a chat screener model (Fast model recommended) or configure Decision model (Jev) and its encrypted API key, then review the 30s timeout and fallback policies",
+        "Choose Ask first, Auto, or Full access as your default permission mode and decide whether to show the quick switcher below the chat input",
+        "If using Auto, select a chat screener model (Fast model recommended) or configure Decision model (Jev) and its encrypted API key, then review the 30s timeout and fallback policies",
         "Click Manage rules beside Global rules to add, reorder, and save cross-workspace Allow, Ask, or Deny rules"
       ],
       "tipsZh": [
-        "“自动审批”模式下，只有默认设为“自动审批”时下方的模型类型、超时与回退下拉框才可编辑；若在远程控制或手机端使用，建议将“不确定时”和“出错时”保留为“询问”，这样远端也能收到审批卡片而不会静默失败。",
+        "将默认权限模式设为“智能审批”后，就能配置审批模型、超时和回退方式。使用远程控制或手机端时，建议将“无法判断时”和“评估失败时”都保留为“交由我确认”，方便在远端处理审批请求。",
         "填写专用决策模型（Jev）的 API Key 后，记得点击输入框右侧的保存图标写入主机加密凭据库；清空密钥同理点击删除图标。",
         "即使开启“完全访问”，OpenBitFun 内置的产品级硬性安全边界依然生效；项目级规则可在具体工作区中覆盖全局规则。",
         "命令规则选择 process.execute，并用 git clone * 这样的参数模式匹配已解析的单条命令；尾部 * 不会跨过 &&、管道或重定向。其他命令和文件访问仍分别检查；无法解析的命令继续请求确认。已有 bash 规则仍可使用。"
       ],
       "tipsEn": [
-        "The Auto-approve screener, timeout, and fallback controls become editable once the default mode is set to Auto-approve; keeping both fallbacks on Ask ensures mobile or Remote Connect sessions can still approve edge cases interactively.",
+        "Set the default mode to Auto to configure the approval model, timeout, and fallback actions. Keep both fallbacks set to Ask me if you want to review requests on mobile or through Remote Connect when the model is unsure or fails.",
         "After typing a dedicated Jev decision-model API key, click the Save icon beside the password box to store it in the host encrypted credential vault.",
         "Even in Full access mode, hard product safety boundaries remain enforced, and project-scoped rules can still refine global defaults.",
         "Use process.execute with an argument pattern such as git clone * to match a parsed command. A trailing * does not span &&, pipelines, or redirections. Other commands and file accesses are checked separately; unsupported syntax still asks for approval. Existing bash rules remain usable."
@@ -12335,7 +12336,7 @@
       ],
       "tipsZh": [
         "macOS 常见卡点：在“系统设置 → 隐私与安全性 → 屏幕录制”里勾选 OpenBitFun 后，macOS 通常要求退出并重新打开应用，状态卡片才会更新为“已授权”；开发调试模式下实际授权主体可能是启动它的终端应用。",
-        "不想把整块桌面暴露给智能体？发起任务时优先使用“共享单个应用窗口（App Sharing）”，把视觉捕获和点击严格限定在目标窗口内，配合默认“需要确认”权限模式更安心。",
+        "如果只需要操作一个应用，发起任务时可选择“共享单个应用窗口（App Sharing）”，将截图和点击限制在目标窗口内。",
         "如果只是操作网页或本地前端项目，优先使用内置浏览器或 CDP 浏览器控制——基于 DOM 元素的自动化比桌面截图像素点击更快、更稳且不占用你的鼠标焦点。"
       ],
       "tipsEn": [
