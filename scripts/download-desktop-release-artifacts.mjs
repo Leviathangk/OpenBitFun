@@ -55,8 +55,8 @@ function command(program, args, inherit = false) {
   });
 }
 
-function main() {
-  const args = process.argv.slice(2);
+export function downloadDesktopReleaseArtifacts(args, command, outputRoot) {
+  if (typeof command !== 'function') throw new TypeError('A command runner is required');
   const option = (name) => {
     const index = args.indexOf(name);
     return index < 0 ? undefined : args[index + 1];
@@ -84,9 +84,12 @@ function main() {
   const selected = platform ? plan.filter(item => item.directory === `release-assets/${platform}`) : plan;
   if (platform && selected.length !== 1) throw new Error('Invalid desktop package selection');
   for (const item of selected) {
-    fs.mkdirSync(item.directory, { recursive: true });
-    command('gh', ['run', 'download', item.runId, '--repo', repository, '--name', item.name, '--dir', item.directory], true);
+    const directory = path.join(outputRoot, item.directory);
+    fs.mkdirSync(directory, { recursive: true });
+    command('gh', ['run', 'download', item.runId, '--repo', repository, '--name', item.name, '--dir', directory], true);
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  downloadDesktopReleaseArtifacts(process.argv.slice(2), command, process.cwd());
+}
