@@ -52,6 +52,7 @@ function enableProductControlContract(root) {
 function runCheck(root) {
   return spawnSync(process.execPath, [scriptPath], {
     cwd: repoRoot,
+    windowsHide: true,
     env: {
       ...process.env,
       OPENBITFUN_GITHUB_CONFIG_TEST_ROOT: root,
@@ -60,7 +61,24 @@ function runCheck(root) {
   });
 }
 
-test('partial Desktop publication requires successful trusted producers and leaves update feeds untouched', (t) => {
+// These fixtures execute the Linux publisher's Bash, jq and POSIX stubs.
+// A Windows Bash bridge cannot resolve Node's temporary paths or its PATH.
+const unixFixture = { skip: process.platform === 'win32' && 'Runs in the Ubuntu GitHub configuration job' };
+
+function fixtureBin(root, tools) {
+  const bin = path.join(root, 'bin');
+  mkdirSync(bin, { recursive: true });
+  for (const tool of tools) {
+    const resolved = spawnSync('/bin/sh', ['-c', 'command -v "$1"', 'fixture', tool], {
+      encoding: 'utf8', windowsHide: true, env: { PATH: process.env.PATH },
+    });
+    assert.equal(resolved.status, 0, `Missing shell fixture dependency: ${tool}`);
+    symlinkSync(resolved.stdout.trim(), path.join(bin, tool));
+  }
+  return bin;
+}
+
+test('partial Desktop publication requires successful trusted producers and leaves update feeds untouched', unixFixture, (t) => {
   const workflow = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/publish-ready-desktop.yml'), 'utf8'));
   const steps = workflow.jobs.publish.steps;
   const setupNode = steps.find((step) => step.uses?.startsWith('actions/setup-node@'));
@@ -102,8 +120,12 @@ test('partial Desktop publication requires successful trusted producers and leav
     esac
   `);
   executable('curl', 'cp "$FIXTURE/state.json" release-state.json; printf 200');
+  // Only expose fixture commands and the local tools the publisher actually needs.
+  // A missing gh/git/curl stub must never fall through to an installed client.
+  const bin = fixtureBin(root, ['bash', 'basename', 'cat', 'cmp', 'cp', 'jq', 'mkdir']);
+  symlinkSync(process.execPath, path.join(bin, 'node'));
   const env = {
-    ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`,
+    PATH: bin, HOME: root, GH_CONFIG_DIR: path.join(root, 'gh-config'),
     FIXTURE: root, GITHUB_ENV: path.join(root, 'env'),
     GITHUB_REPOSITORY: 'GCWing/OpenBitFun', RELEASE_TAG: 'v1.0.6', SOURCE_RUN: '123',
     OPENBITFUN_SIGNING_KEY: 'fixture-only', OPENBITFUN_SIGNING_PUBKEY: 'fixture-only', GH_TOKEN: 'fixture-only',
@@ -121,7 +143,10 @@ test('partial Desktop publication requires successful trusted producers and leav
     'macOS and Windows CLI / Build (macos-x64)', 'macOS and Windows CLI / Build (windows-x64)'];
   const jobs = { jobs: names.map((name) => ({ name, conclusion: 'success' })) };
   function execute(script, overrides = {}) {
-    return spawnSync('bash', ['-c', script], { cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', windowsHide: true });
+    for (const name of ['gh', 'git', 'curl']) {
+      assert.ok(existsSync(path.join(bin, name)), `Missing publisher stub: ${name}`);
+    }
+    return spawnSync(path.join(bin, 'bash'), ['-c', script], { cwd: root, env: { ...env, ...overrides }, encoding: 'utf8', windowsHide: true });
   }
   function fixtures(nextRun = run, nextJobs = jobs) {
     writeFileSync(path.join(root, 'run.json'), JSON.stringify(nextRun));
@@ -243,6 +268,8 @@ test('partial Desktop publication requires successful trusted producers and leav
   assert.equal(readFileSync(path.join(root, 'OpenBitFun_1.0.6_aarch64.dmg.sig'), 'utf8'), 'original signature');
   writeFileSync(path.join(root, 'OpenBitFun_1.0.6_aarch64.dmg'), 'different dmg bytes');
   assert.notEqual(execute(reuseSignature, macEnv).status, 0);
+  rmSync(path.join(bin, 'gh'));
+  assert.throws(() => execute(validate), /Missing publisher stub: gh/);
 });
 
 test('rejects setup-node node-version-file below the project baseline', (t) => {
@@ -439,6 +466,17 @@ test('workflows leave CLI functional tests to local runs', () => {
   }
 });
 
+test('each Rust filter requires a passing test and preserves Cargo failures', async () => {
+  const { rustTestExitCode } = await import('./ci/require-rust-tests.mjs');
+  const empty = 'test result: ok. 0 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out;\n';
+  const matched = 'test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 464 filtered out;\n';
+  assert.equal(rustTestExitCode(0, empty), 1);
+  assert.equal(rustTestExitCode(0, ''), 1);
+  assert.equal(rustTestExitCode(0, empty + matched), 0);
+  assert.equal(rustTestExitCode(101, matched), 101);
+  assert.equal(rustTestExitCode(null, matched), 1);
+});
+
 test('keeps Rust CI independent, restore-only on PRs, and target-focused', () => {
   const workflow = yaml.parse(
     readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8'),
@@ -560,10 +598,16 @@ test('keeps Rust CI independent, restore-only on PRs, and target-focused', () =>
     rustJob.steps.indexOf(verifyMetadata) < rustJob.steps.indexOf(checkCompilation),
     'CI must validate the committed Cargo.lock before the workspace check',
   );
-  assert.equal(
-    commandByStep.get('Test model connection diagnostics'),
-    'cargo test --locked -p openbitfun-ai-adapters --lib client::healthcheck',
-  );
+  const sdkTest = 'node scripts/ci/require-rust-tests.mjs --locked --manifest-path third_party/agent-sdk/Cargo.toml --target-dir target';
+  for (const [name, target] of [
+    ['Test model connection diagnostics', '-p obf-agent-providers --lib client::healthcheck::tests::'],
+    ['Test SDK file reads', '-p obf-agent-runtime --no-default-features --lib read_file::tests::'],
+  ]) {
+    const step = rustJob.steps.find((step) => step.name === name);
+    assert.equal(step?.run, `${sdkTest} ${target}`);
+    assert.equal(step.if, undefined);
+    assert.equal(step['continue-on-error'], undefined);
+  }
   const coreLibraryTests = rustJob.steps.find(
     (step) => step.name === 'Run core library tests',
   );
@@ -1892,7 +1936,7 @@ test('Mac recovery architecture command accepts a real Mach-O executable', { ski
   assert.equal(result.status, 0, result.stderr);
 });
 
-test('Mac ticket repair repacks both distributions and fails closed on unrelated errors', (t) => {
+test('Mac ticket repair repacks both distributions and fails closed on unrelated errors', unixFixture, (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-staple-repair-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bundle = path.join(root, 'target/x86_64-apple-darwin/release/bundle');
@@ -1948,7 +1992,7 @@ test('Mac ticket repair repacks both distributions and fails closed on unrelated
   `);
   stub('ditto', 'cp -R "$1" "$2"');
   writeFileSync(path.join(root, 'scripts/sign-release-assets.sh'), '#!/usr/bin/env bash\nset -euo pipefail\nprintf signed | base64 > "$1.sig"\n');
-  const env = { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}`, FIXTURE: root,
+  const env = { PATH: [path.join(root, 'bin'), process.env.PATH].join(path.delimiter), HOME: root, FIXTURE: root,
     OPENBITFUN_APPLE_SIGNING_CONFIGURED: 'true', APPLE_SIGNING_IDENTITY: 'Fixture Developer ID',
     OPENBITFUN_SIGNING_KEY: 'fixture', OPENBITFUN_SIGNING_PUBKEY: 'untrusted comment: fixture\nfixture-key' };
   function reset() {
@@ -1999,7 +2043,8 @@ test('Mac ticket repair repacks both distributions and fails closed on unrelated
 
 
 test('release finalization requires the complete unique successful producer set', async (t) => {
-  const { planReleaseArtifactDownloads } = await import('./download-desktop-release-artifacts.mjs');
+  const { downloadDesktopReleaseArtifacts, planReleaseArtifactDownloads } =
+    await import('./download-desktop-release-artifacts.mjs');
   const repo = 'GCWing/OpenBitFun';
   const tag = 'v1.0.6';
   const platforms = ['windows-x64', 'linux-x64', 'linux-arm64', 'macos-arm64', 'macos-x64'];
@@ -2016,41 +2061,38 @@ test('release finalization requires the complete unique successful producer set'
     jobs: [{ name: 'Prepare', conclusion: 'success' }, ...entries.map(([, name]) => ({ name, conclusion: 'success' }))],
     artifacts: entries.map(([name]) => ({ name, expired: false })),
   };
-  assert.equal(planReleaseArtifactDownloads(repo, tag, [source]).length, 10);
+  const plan = planReleaseArtifactDownloads(repo, tag, [source]);
+  assert.equal(plan.length, 10);
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-finalize-history-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(path.join(root, 'bin'));
-  writeFileSync(path.join(root, 'run.json'), JSON.stringify(source.run));
-  writeFileSync(path.join(root, 'jobs.json'), JSON.stringify({ jobs: source.jobs }));
-  writeFileSync(path.join(root, 'artifacts.json'), JSON.stringify({ artifacts: source.artifacts }));
-  writeFileSync(path.join(root, 'bin/gh'), `#!/usr/bin/env bash
-    set -euo pipefail
-    if [[ "$1" == api ]]; then
-      case "$2" in
-        *'/jobs?'*) cat "$FIXTURE/jobs.json" ;;
-        *'/artifacts?'*) cat "$FIXTURE/artifacts.json" ;;
-        *) cat "$FIXTURE/run.json" ;;
-      esac
-    else
-      printf '%s\\n' "$*" >> "$FIXTURE/downloads"
-    fi
-  `, { mode: 0o755 });
-  writeFileSync(path.join(root, 'bin/git'), `#!/usr/bin/env bash
-    set -euo pipefail
-    if [[ "$1" == merge-base && "$3" == aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa && "$FAIL_HISTORY" == true ]]; then exit 1; fi
-  `, { mode: 0o755 });
+  const args = ['--repo', repo, '--tag', tag, '--run-ids', '123'];
+  const downloads = [];
   function download(failHistory) {
-    return spawnSync(process.execPath, [path.join(repoRoot, 'scripts/download-desktop-release-artifacts.mjs'),
-      '--repo', repo, '--tag', tag, '--run-ids', '123'], {
-      cwd: root, encoding: 'utf8', windowsHide: true,
-      env: { ...process.env, FIXTURE: root, FAIL_HISTORY: String(failHistory), PATH: `${path.join(root, 'bin')}:${process.env.PATH}` },
-    });
+    downloadDesktopReleaseArtifacts(args, (program, argv) => {
+      if (program === 'git') {
+        if (failHistory && argv[0] === 'merge-base' && argv[2] === source.run.head_sha) {
+          throw new Error('Source outside protected main');
+        }
+        return;
+      }
+      assert.equal(program, 'gh');
+      if (argv[0] === 'api') {
+        const endpoint = `repos/${repo}/actions/runs/123`;
+        if (argv[1] === endpoint) return JSON.stringify(source.run);
+        if (argv[1] === `${endpoint}/jobs?per_page=100`) return JSON.stringify({ jobs: source.jobs });
+        if (argv[1] === `${endpoint}/artifacts?per_page=100`) return JSON.stringify({ artifacts: source.artifacts });
+        assert.fail(`Unexpected endpoint: ${argv[1]}`);
+      }
+      downloads.push(argv);
+    }, root);
   }
-  assert.notEqual(download(true).status, 0, 'source outside protected main must fail');
-  assert.throws(() => readFileSync(path.join(root, 'downloads')), { code: 'ENOENT' });
-  const downloaded = download(false);
-  assert.equal(downloaded.status, 0, downloaded.stderr);
-  assert.equal(readFileSync(path.join(root, 'downloads'), 'utf8').trim().split('\n').length, 10);
+  assert.throws(() => downloadDesktopReleaseArtifacts(args, undefined, root), /command runner is required/);
+  assert.throws(() => download(true), /Source outside protected main/);
+  assert.deepEqual(downloads, []);
+  download(false);
+  assert.deepEqual(downloads, plan.map(item => [
+    'run', 'download', '123', '--repo', repo, '--name', item.name, '--dir', path.join(root, item.directory),
+  ]));
   const original = structuredClone(source);
   original.artifacts = source.artifacts.filter((artifact) => !artifact.name.endsWith('macos-arm64-bundle'));
   const recovery = structuredClone(source);
@@ -2526,12 +2568,19 @@ test('macOS release verification uses the pinned workflow revision without chang
   const workflow = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'));
   const step = workflow.jobs.package.steps.find(entry => entry.name === 'Verify Apple signature and notarization');
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-apple-policy-'));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
+  t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 3 }));
+  // This clone has only a local origin. Keep user hooks, credential helpers
+  // and Git telemetry out of the fixture, including the workflow's git fetch.
+  const env = {
+    PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
+    HOME: root, USERPROFILE: root, GIT_CONFIG_NOSYSTEM: '1',
+    GIT_CONFIG_GLOBAL: path.join(root, 'empty.gitconfig'), GIT_TERMINAL_PROMPT: '0',
+  };
   const source = path.join(root, 'source');
   const checkout = path.join(root, 'checkout');
   mkdirSync(path.join(source, 'scripts/ci'), { recursive: true });
   const git = (cwd, ...args) => {
-    const result = spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
+    const result = spawnSync('git', args, { cwd, env, encoding: 'utf8', windowsHide: true });
     assert.equal(result.status, 0, result.stderr);
     return result.stdout.trim();
   };
@@ -2562,7 +2611,7 @@ test('macOS release verification uses the pinned workflow revision without chang
   const result = spawnSync('bash', ['-c', step.run
     .replaceAll('${{ github.workflow_sha }}', workflowSha)
     .replaceAll('${{ matrix.platform.target }}', 'fixture-target')], {
-    cwd: checkout, encoding: 'utf8', windowsHide: true,
+    cwd: checkout, env, encoding: 'utf8', windowsHide: true,
   });
   assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
   assert.equal(readFileSync(path.join(checkout, 'policy-result'), 'utf8'), 'workflow-revision:fixture-target\n');

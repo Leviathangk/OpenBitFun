@@ -360,8 +360,13 @@ jobs:
       - name: Run Relay service tests
         run: cargo test --locked -p openbitfun-relay-service
 
+      # The product facades re-export these modules. Cargo runs their unit
+      # tests only from the SDK workspace. Require a match for each filter.
       - name: Test model connection diagnostics
-        run: cargo test --locked -p openbitfun-ai-adapters --lib client::healthcheck
+        run: "node scripts/ci/require-rust-tests.mjs --locked --manifest-path third_party/agent-sdk/Cargo.toml --target-dir target -p obf-agent-providers --lib client::healthcheck::tests::"
+
+      - name: Test SDK file reads
+        run: "node scripts/ci/require-rust-tests.mjs --locked --manifest-path third_party/agent-sdk/Cargo.toml --target-dir target -p obf-agent-runtime --no-default-features --lib read_file::tests::"
 
       # File watching is backed by a different OS API on every platform
       # (ReadDirectoryChangesW / FSEvents / inotify), so watch registration,
@@ -392,7 +397,6 @@ jobs:
           cargo test --locked -p openbitfun-services-integrations --no-default-features --features remote-ssh-concrete --lib remote_ssh::manager::tests::workspace_
           cargo test --locked -p openbitfun-services-integrations --no-default-features --features remote-ssh-concrete,workspace-archives --lib -- remote_ssh::connection:: remote_ssh::transfer:: remote_ssh::archives:: remote_ssh::latex::
           cargo test --locked -p openbitfun-services-integrations --no-default-features --features remote-connect --lib remote_connect::html_preview
-          cargo test --locked -p tool-runtime --no-default-features --lib fs::read_file::tests::
           cargo test --locked -p tool-runtime --no-default-features --test tool_io_contracts
 
       # Linux's product-full suite above already covers these tools. The
