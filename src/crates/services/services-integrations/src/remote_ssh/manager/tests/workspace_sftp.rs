@@ -292,7 +292,6 @@ struct SshServer {
     state: Arc<State>,
     channels: HashMap<russh::ChannelId, russh::Channel<russh::server::Msg>>,
 }
-#[async_trait]
 impl russh::server::Handler for SshServer {
     type Error = russh::Error;
     async fn auth_none(&mut self, _user: &str) -> Result<russh::server::Auth, Self::Error> {
@@ -301,10 +300,12 @@ impl russh::server::Handler for SshServer {
     async fn channel_open_session(
         &mut self,
         channel: russh::Channel<russh::server::Msg>,
+        reply: russh::server::ChannelOpenHandle,
         _session: &mut russh::server::Session,
-    ) -> Result<bool, Self::Error> {
+    ) -> Result<(), Self::Error> {
         self.channels.insert(channel.id(), channel);
-        Ok(true)
+        reply.accept().await;
+        Ok(())
     }
     #[cfg(unix)]
     async fn exec_request(
@@ -315,12 +316,12 @@ impl russh::server::Handler for SshServer {
     ) -> Result<(), Self::Error> {
         self.state.execs.fetch_add(1, Ordering::SeqCst);
         if self.state.reject_exec.load(Ordering::SeqCst) {
-            session.channel_failure(id);
-            session.close(id);
+            session.channel_failure(id)?;
+            session.close(id)?;
             self.channels.remove(&id);
             return Ok(());
         }
-        session.channel_success(id);
+        session.channel_success(id)?;
         let output = process_manager::create_tokio_command("/bin/sh")
             .arg("-c")
             .arg(std::str::from_utf8(command).unwrap())
@@ -329,11 +330,11 @@ impl russh::server::Handler for SshServer {
             .output()
             .await
             .unwrap();
-        session.data(id, russh::CryptoVec::from_slice(&output.stdout));
-        session.extended_data(id, 1, russh::CryptoVec::from_slice(&output.stderr));
-        session.exit_status_request(id, output.status.code().unwrap_or(1) as u32);
-        session.eof(id);
-        session.close(id);
+        session.data(id, output.stdout)?;
+        session.extended_data(id, 1, output.stderr)?;
+        session.exit_status_request(id, output.status.code().unwrap_or(1) as u32)?;
+        session.eof(id)?;
+        session.close(id)?;
         self.channels.remove(&id);
         Ok(())
     }
@@ -344,7 +345,7 @@ impl russh::server::Handler for SshServer {
         session: &mut russh::server::Session,
     ) -> Result<(), Self::Error> {
         assert_eq!(name, "sftp");
-        session.channel_success(id);
+        session.channel_success(id)?;
         self.state.channels.fetch_add(1, Ordering::SeqCst);
         let channel = self.channels.remove(&id).unwrap();
         if let Some(executable) = &self.openssh {
@@ -544,10 +545,7 @@ impl Fixture {
             state: state.clone(),
             channels: HashMap::new(),
         };
-        let config = Arc::new(russh::server::Config {
-            keys: vec![KeyPair::generate_ed25519().unwrap()],
-            ..Default::default()
-        });
+        let config = Arc::new(crate::remote_ssh::test_ssh_server_config());
         let task = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let _ = russh::server::run_stream(config, socket, server)
@@ -562,7 +560,11 @@ impl Fixture {
         )
         .await
         .unwrap();
-        assert!(handle.authenticate_none("sftp-test").await.unwrap());
+        assert!(handle
+            .authenticate_none("sftp-test")
+            .await
+            .unwrap()
+            .success());
         let dir = tempfile::tempdir().unwrap();
         let manager = Arc::new(SSHConnectionManager::new(dir.path().into()));
         let config = SSHConnectionConfig {
