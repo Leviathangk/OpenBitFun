@@ -154,6 +154,10 @@ correctness = { level = "deny", priority = -1 }
 suspicious = { level = "deny", priority = -1 }
 undocumented_unsafe_blocks = "warn"
 
+[patch.crates-io]
+# NSH pins 0.15.3, whose crypto feature requests the removed rsa/sha2 feature.
+quickjs-jit-stdlib = { path = "../../../../third_party/quickjs-jit-stdlib" }
+
 [profile.dev]
 debug = "line-tables-only"
 
