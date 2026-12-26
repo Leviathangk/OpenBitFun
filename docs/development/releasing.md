@@ -262,9 +262,22 @@ finalization above once every platform is ready.
 
 ## Mobile releases
 
-The GitHub download table links to
-[OpenBitFun-Mobile releases](https://github.com/openBitFun/OpenBitFun-Mobile/releases).
-Desktop releases carry the desktop and CLI packages listed above.
+Full desktop releases include the signed Android controller on the same
+GitHub Release. Desktop Package calls Android Package with the resolved tag
+and commit, including when finalizing from existing desktop artifacts. A
+failed Android build, signature check or upload digest check blocks publication.
+Single-platform recovery and dry runs do not sign Android packages.
+
+The build projects the tag version into the APK and native controller. The
+Android version code increases from beta through preview to stable. A separate
+job uses the `android-release` environment on main or version tags. It needs
+`ANDROID_KEYSTORE_BASE64` (a PKCS#12 store with alias `openbitfun-mobile`) and
+`ANDROID_KEYSTORE_PASSWORD`. Keep the release key and pinned certificate
+fingerprint stable across updates. Dispatch Android Package on main with an
+existing tag for a signed artifact without changing a release.
+
+The [legacy mobile releases](https://github.com/openBitFun/OpenBitFun-Mobile/releases)
+remain available for 1.x.
 
 ## Legacy update isolation
 
