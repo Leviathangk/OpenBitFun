@@ -1090,6 +1090,19 @@ jobs:
       tag_name: ${{ needs.prepare.outputs.release_tag }}
       prebuilt_web_ui_artifact: ${{ needs.build-ui.outputs.prebuilt_ui == 'true' && format('openbitfun-shared-ui-{0}-common', needs.prepare.outputs.release_tag) || '' }}
 
+  android:
+    needs: prepare
+    if: >-
+      needs.prepare.outputs.upload_to_release == 'true' &&
+      needs.prepare.outputs.target_platform == 'all' &&
+      (needs.prepare.outputs.version != '2.0.0-preview.2' || inputs.artifact_run_ids)
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android-package.yml
+    with:
+      checkout_ref: ${{ needs.prepare.outputs.checkout_ref }}
+      tag_name: ${{ needs.prepare.outputs.release_tag }}
+
   preview-compat:
     name: Verify 1.x upgrade (${{ matrix.platform }})
     needs: prepare
@@ -1151,12 +1164,13 @@ jobs:
 
   upload-release-assets:
     name: Upload Release Assets
-    needs: [prepare, package, linux-binaries, cli-binaries, preview-compat]
+    needs: [prepare, package, linux-binaries, cli-binaries, preview-compat, android]
     if: >-
       always() &&
       needs.prepare.result == 'success' &&
       needs.prepare.outputs.upload_to_release == 'true' &&
       needs.prepare.outputs.target_platform == 'all' &&
+      needs.android.result == 'success' &&
       (needs.prepare.outputs.version != '2.0.0-preview.2' || needs.preview-compat.result == 'success') &&
       (inputs.artifact_run_ids ||
        (needs.prepare.outputs.version != '2.0.0-preview.2' &&
@@ -1225,6 +1239,12 @@ jobs:
           pattern: preview-compat-*
           path: preview-assets
           merge-multiple: true
+
+      - name: Download signed Android installer
+        uses: actions/download-artifact@v7
+        with:
+          name: android-release-apk
+          path: android-release
 
       - name: List release assets
         run: |
@@ -1319,6 +1339,7 @@ jobs:
           set -euo pipefail
           mapfile -t assets < desktop-packages.txt
           node scripts/stage-github-release-assets.mjs --out-dir release-upload-assets \
+            "android-release/OpenBitFun-Mobile-${{ needs.prepare.outputs.version }}-android.apk" \
             release-updater-assets/* \
             "${assets[@]}" "${assets[@]/%/.sig}" \
             release-assets/minisign.pub \
@@ -1381,6 +1402,10 @@ jobs:
             --clobber release-upload-assets/*
           gh release view "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" \
             --json body,assets > release-state.json
+          apk="OpenBitFun-Mobile-$RELEASE_VERSION-android.apk"
+          digest=$(sha256sum "release-upload-assets/$apk" | cut -d' ' -f1)
+          jq -e --arg apk "$apk" --arg digest "sha256:$digest" \
+            'any(.assets[]; .name == $apk and .state == "uploaded" and .digest == $digest)' release-state.json
           node scripts/generate-release-downloads.mjs --release release-state.json \
             --repo "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --version "$RELEASE_VERSION" \
             --out release-notes.md

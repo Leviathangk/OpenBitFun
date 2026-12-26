@@ -514,3 +514,17 @@ function run(script, args) {
     windowsHide: true,
   });
 }
+
+test('Android download appears only for the matching APK and preserves the HarmonyOS PC row', () => {
+  const options = { repo: 'openBitFun/OpenBitFun', version: '2.0.0-preview.2', tag: 'v2.0.0-preview.2', partial: true };
+  const assets = ['OpenBitFun-PC-2.0.0-preview.2-arm64-signed.app.zip', 'OpenBitFun-Mobile-1.0.0-android.apk'];
+  const initial = releaseNotes({ ...options, assets, body: '## Changes' });
+  assert.doesNotMatch(initial, /\.apk|Beta\.1/);
+  assets.push('OpenBitFun-Mobile-2.0.0-preview.2-android.apk');
+  const updated = releaseNotes({ ...options, assets, body: initial });
+  assert.match(updated, /\/v2\.0\.0-preview\.2\/OpenBitFun-Mobile-2\.0\.0-preview\.2-android\.apk/);
+  assert.match(updated, /uninstalling Beta\.1/);
+  assert.match(updated, /HarmonyOS PC/);
+  assert.match(updated, /## Changes/);
+  assert.equal(releaseNotes({ ...options, assets, body: updated }), updated);
+});

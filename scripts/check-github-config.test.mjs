@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import {
   copyFileSync,
   existsSync,
@@ -1637,17 +1638,18 @@ test('stable and beta publication require every producer, while artifact-only ru
   for (const channel of ['stable', 'beta']) {
     for (const upload of ['true', 'false']) {
       for (const target of ['all', 'macos-arm64', 'macos-x64']) {
-        for (const desktop of results) for (const linux of results) for (const cli of results) {
+        for (const android of results) for (const desktop of results) for (const linux of results) for (const cli of results) {
           const needs = {
             prepare: { result: 'success', outputs: { release_channel: channel, upload_to_release: upload, target_platform: target } },
-            package: { result: desktop },
+            android: { result: android }, package: { result: desktop },
             'linux-binaries': { result: linux },
             'cli-binaries': { result: cli },
           };
+          assert.equal(condition(jobs.android, needs), target === 'all' && upload === 'true');
           assert.equal(condition(jobs['linux-binaries'], needs), target === 'all');
           assert.equal(condition(jobs['cli-binaries'], needs), target === 'all');
           assert.equal(condition(jobs['upload-release-assets'], needs),
-            target === 'all' && upload === 'true' && [desktop, linux, cli].every((result) => result === 'success'),
+            target === 'all' && upload === 'true' && [android, desktop, linux, cli].every((result) => result === 'success'),
             JSON.stringify(needs));
         }
       }
@@ -1658,7 +1660,7 @@ test('stable and beta publication require every producer, while artifact-only ru
   assert.equal(cli.with.checkout_ref, '${{ needs.prepare.outputs.checkout_ref }}');
   assert.equal(cli.with.tag_name, '${{ needs.prepare.outputs.release_tag }}');
   assert.equal(cli.with.prebuilt_web_ui_artifact, jobs['linux-binaries'].with.prebuilt_web_ui_artifact);
-  assert.deepEqual(jobs['upload-release-assets'].needs, ['prepare', 'package', 'linux-binaries', 'cli-binaries', 'preview-compat']);
+  assert.deepEqual(jobs['upload-release-assets'].needs, ['prepare', 'package', 'linux-binaries', 'cli-binaries', 'preview-compat', 'android']);
   const steps = jobs['upload-release-assets'].steps;
   const step = (name) => steps.find((item) => item.name === name);
   for (const name of ['Download Linux binary artifacts', 'Download macOS and Windows CLI artifacts']) {
@@ -1676,8 +1678,29 @@ test('stable and beta publication require every producer, while artifact-only ru
   const success = { result: 'success' };
   assert.equal(condition(jobs['upload-release-assets'], {
     prepare: { ...success, outputs: { upload_to_release: 'true', target_platform: 'all', version: '2.0.0-preview.2' } },
-    package: success, 'linux-binaries': success, 'cli-binaries': success, 'preview-compat': success,
+    android: success, package: success, 'linux-binaries': success, 'cli-binaries': success, 'preview-compat': success,
   }), false, 'Preview requires verified artifact finalization');
+});
+
+test('desktop publication uses a signed Android APK built from the same release tag and commit', () => {
+  const workflow = file => yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows', file), 'utf8')).jobs;
+  const desktop = workflow('desktop-package.yml');
+  const { build, sign } = workflow('android-package.yml');
+  assert.equal(desktop.android.uses, './.github/workflows/android-package.yml');
+  assert.deepEqual(desktop.android.with, {
+    checkout_ref: '${{ needs.prepare.outputs.checkout_ref }}',
+    tag_name: '${{ needs.prepare.outputs.release_tag }}',
+  });
+  assert.equal(sign.environment, 'android-release');
+  assert.equal(sign.needs, 'build');
+  assert.doesNotMatch(JSON.stringify(build), /secrets\./);
+  assert.match(build.steps.find(step => step.id === 'source').run, /git merge-base --is-ancestor/);
+  const steps = desktop['upload-release-assets'].steps;
+  const download = steps.find(step => step.name === 'Download signed Android installer');
+  assert.equal(download.with.name, sign.steps.at(-1).with.name);
+  assert.match(steps.find(step => step.name === 'Stage release assets').run, /android-release\/OpenBitFun-Mobile-.*-android\.apk/);
+  const upload = steps.find(step => step.name === 'Upload to release').run;
+  assert.ok(upload.includes('.digest == $digest') && upload.indexOf('.digest == $digest') < upload.indexOf('gh release edit'));
 });
 
 test('Desktop release and nightly share native Linux desktop build dependencies before building', () => {
@@ -2056,7 +2079,7 @@ test('release finalization requires the complete unique successful producer set'
   }
   const workflow = yaml.parse(readFileSync(path.join(repoRoot, '.github/workflows/desktop-package.yml'), 'utf8'));
   for (const prepare of ['success', 'failure', 'skipped']) {
-    const needs = { prepare: { result: prepare, outputs: { upload_to_release: 'true', target_platform: 'all' } },
+    const needs = { android: { result: 'success' }, prepare: { result: prepare, outputs: { upload_to_release: 'true', target_platform: 'all' } },
       package: { result: 'skipped' }, 'linux-binaries': { result: 'skipped' }, 'cli-binaries': { result: 'skipped' } };
     const inputs = { artifact_run_ids: '123,456' };
     const evaluate = (job) => Function('needs', 'inputs', 'always', `return Boolean(${job.if.replace(/^\$\{\{(.*)\}\}$/, '$1').replace(/needs\.([\w-]+)/g, 'needs["$1"]')});`)(needs, inputs, () => true);
@@ -2330,7 +2353,7 @@ test('Preview requires every migration job and verifies the Beta.6 feed before c
   const publish = jobs['upload-release-assets'];
   assert.deepEqual(jobs['preview-compat'].strategy.matrix.include.map(row => row.platform).sort(),
     ['linux-arm64', 'linux-x64', 'windows-x64']);
-  const needs = { prepare: { result: 'success', outputs: {
+  const needs = { android: { result: 'success' }, prepare: { result: 'success', outputs: {
     version: '2.0.0-preview.2', upload_to_release: 'true', target_platform: 'all',
   } } };
   for (const result of ['failure', 'cancelled', 'skipped', 'success']) {
@@ -2448,7 +2471,7 @@ test('release publication omits target overrides and uploads before publishing',
   const step = workflow.jobs['upload-release-assets'].steps.find((entry) => entry.name === 'Upload to release');
   const root = mkdtempSync(path.join(tmpdir(), 'openbitfun-publish-api-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const status of ['200', '404', '403']) {
+  for (const status of ['200', '404', '403', 'bad-digest']) {
     const cwd = path.join(root, status);
     mkdirSync(cwd);
     symlinkSync(path.join(repoRoot, 'scripts'), path.join(cwd, 'scripts'), 'junction');
@@ -2456,8 +2479,12 @@ test('release publication omits target overrides and uploads before publishing',
       const { installer, cli } = releaseFiles('1.0.0-beta', platform);
       return [installer, cli].map((name) => ({ name, state: 'uploaded' }));
     });
+    const apk = 'OpenBitFun-Mobile-1.0.0-beta-android.apk';
+    const digest = 'sha256:' + createHash('sha256').update('signed').digest('hex');
+    assets.push({ name: apk, state: 'uploaded', digest });
     writeFileSync(path.join(cwd, 'fixture.json'), JSON.stringify({ body: 'Changelog', assets }));
     mkdirSync(path.join(cwd, 'release-upload-assets'));
+    writeFileSync(path.join(cwd, 'release-upload-assets', apk), status === 'bad-digest' ? 'changed' : 'signed');
     writeFileSync(path.join(cwd, 'release-upload-assets/latest-v1.json'), '{}');
     const result = spawnSync('bash', ['-c', `
       curl() { printf '%s' "$HTTP_STATUS"; }
@@ -2467,9 +2494,14 @@ test('release publication omits target overrides and uploads before publishing',
       }
       ${step.run}
     `], { cwd, encoding: 'utf8', windowsHide: true, env: { ...process.env,
-      HTTP_STATUS: status, GH_TOKEN: 'fixture', GITHUB_REPOSITORY: 'test/repo',
+      HTTP_STATUS: status === 'bad-digest' ? '200' : status, GH_TOKEN: 'fixture', GITHUB_REPOSITORY: 'test/repo',
       RELEASE_TAG: 'v1.0.0-beta', RELEASE_VERSION: '1.0.0-beta',
       RELEASE_PRERELEASE: 'false', RELEASE_LATEST: 'true' } });
+    if (status === 'bad-digest') {
+      assert.notEqual(result.status, 0);
+      assert.doesNotMatch(readFileSync(path.join(cwd, 'calls'), 'utf8'), /release edit/);
+      continue;
+    }
     if (status === '403') {
       assert.notEqual(result.status, 0);
       continue;
@@ -2477,7 +2509,8 @@ test('release publication omits target overrides and uploads before publishing',
     assert.equal(result.status, 0, result.stderr);
     const calls = readFileSync(path.join(cwd, 'calls'), 'utf8');
     const notes = readFileSync(path.join(cwd, 'release-notes.md'), 'utf8');
-    assert.equal(notes.match(/\/releases\/download\//g).length, 10);
+    assert.equal(notes.match(/\/releases\/download\//g).length, 11);
+    assert.ok(notes.includes(apk));
     assert.match(notes, /Changelog/);
     assert.doesNotMatch(calls, /--target|target_commitish/);
     assert.equal(calls.includes('release create'), status === '404');
