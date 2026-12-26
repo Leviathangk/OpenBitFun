@@ -182,26 +182,67 @@ pub struct DirectoryRecord {
     session: Option<PersistedDirectorySession>,
     #[serde(rename = "pendingRevocations", skip_serializing_if = "Vec::is_empty")]
     pending: Vec<Revocation>,
+    // Preserve unknown fields in the encrypted slot across upgrades. Unparsed
+    // data is never used as a credential or a revocation request.
+    #[serde(
+        rename = "unparsedDirectoryData",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    preserved: Vec<serde_json::Value>,
+    // Compare the exact unreadable input across a login, never log it.
+    #[serde(skip)]
+    unreadable: Option<Vec<u8>>,
 }
 
 impl DirectoryRecord {
-    // Keep the original top-level fields for older clients. A record containing
-    // only pending work has no readable active credential in either version.
-    fn decode(bytes: &[u8]) -> Result<Self> {
-        let mut value: serde_json::Value = serde_json::from_slice(bytes)?;
-        let pending: Vec<Revocation> = value
-            .as_object_mut()
-            .and_then(|fields| fields.remove("pendingRevocations"))
-            .map(serde_json::from_value)
-            .transpose()?
-            .unwrap_or_default();
-        let session = if !pending.is_empty() && value.as_object().is_some_and(|obj| obj.is_empty())
-        {
-            None
-        } else {
-            Some(serde_json::from_value(value)?)
+    fn decode(bytes: &[u8]) -> Self {
+        use serde_json::Value;
+        let mut record = Self::default();
+        let Ok(Value::Object(mut fields)) = serde_json::from_slice(bytes) else {
+            use base64::Engine;
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            record.preserved.push(Value::String(encoded));
+            record.unreadable = Some(bytes.to_vec());
+            return record;
         };
-        Ok(Self { session, pending })
+        if let Some(saved) = fields.remove("unparsedDirectoryData") {
+            match saved {
+                Value::Array(parts) => record.preserved = parts,
+                other => record.preserved.push(other),
+            }
+        }
+
+        // Decode each queued logout independently. Keep unknown payloads
+        // outside the actionable list, never log their value or parse errors.
+        if let Some(tasks) = fields.remove("pendingRevocations") {
+            match tasks {
+                Value::Array(tasks) => {
+                    for task in tasks {
+                        match serde_json::from_value(task.clone()) {
+                            Ok(task) => record.pending.push(task),
+                            Err(_) => record.preserved.push(task),
+                        }
+                    }
+                }
+                other => record.preserved.push(other),
+            }
+        }
+
+        // Older builds read the active session at the top level. A slot
+        // holding only pending or preserved data has no active credential.
+        // A truly empty slot is removed by the writer. A stored empty
+        // object is damaged data, not evidence of another host's sign-out.
+        if !fields.is_empty() || (record.pending.is_empty() && record.preserved.is_empty()) {
+            let active = Value::Object(fields);
+            match serde_json::from_value(active.clone()) {
+                Ok(session) => record.session = Some(session),
+                Err(_) => {
+                    record.unreadable = Some(bytes.to_vec());
+                    record.preserved.push(active);
+                }
+            }
+        }
+        record
     }
 
     fn retire(&mut self) {
@@ -227,11 +268,15 @@ pub trait DirectorySessionVault: Send + Sync + 'static {
         action: &mut (dyn for<'r> FnMut(&'r mut DirectoryRecord) + Send),
     ) -> Result<()>;
 
-    async fn load(&self, device_id: &str) -> Result<Option<PersistedDirectorySession>> {
-        let mut current = None;
-        self.edit(device_id, &mut |record| current = record.session.clone())
+    async fn snapshot(&self, device_id: &str) -> Result<DirectoryRecord> {
+        let mut current = DirectoryRecord::default();
+        self.edit(device_id, &mut |record| current = record.clone())
             .await?;
         Ok(current)
+    }
+
+    async fn load(&self, device_id: &str) -> Result<Option<PersistedDirectorySession>> {
+        Ok(self.snapshot(device_id).await?.session)
     }
 
     async fn replace_if_current(
@@ -243,7 +288,7 @@ pub trait DirectorySessionVault: Send + Sync + 'static {
     ) -> Result<bool> {
         let mut matched = false;
         self.edit(device_id, &mut |record| {
-            if record.session.as_ref() == expected {
+            if record.unreadable.is_none() && record.session.as_ref() == expected {
                 if revoke_old {
                     record.retire();
                 }
@@ -281,22 +326,22 @@ impl DirectorySessionVault for VaultDirectorySessions {
         let key = Self::entry(device_id);
         let _guard = vault.update_lock().await?;
         let stored = vault.get(&key).await?;
-        // A record this build cannot read is left alone and a new session is
-        // made; it is replaced, never deleted on read.
-        let (mut record, unreadable) = match stored.as_deref() {
-            Some(bytes) => match DirectoryRecord::decode(bytes) {
-                Ok(record) => (record, None),
-                Err(error) => (DirectoryRecord::default(), Some(error)),
-            },
-            None => (DirectoryRecord::default(), None),
-        };
+        let mut record = stored
+            .as_deref()
+            .map(DirectoryRecord::decode)
+            .unwrap_or_default();
         let original = record.clone();
         action(&mut record);
         if record != original {
-            if let Some(error) = unreadable {
-                log::warn!("Replacing unreadable directory session record: {error:#}");
+            if original.unreadable.is_some() {
+                // No read, failed login or retirement may rewrite this slot.
+                if record.session.is_none() {
+                    return Err(anyhow!("Directory session record is unreadable"));
+                }
+                log::warn!("Preserving unreadable directory data while saving a fresh session");
             }
-            if record.session.is_none() && record.pending.is_empty() {
+            if record.session.is_none() && record.pending.is_empty() && record.preserved.is_empty()
+            {
                 vault.remove(&key).await?;
             } else {
                 vault.set(&key, &serde_json::to_vec(&record)?).await?;
@@ -458,7 +503,11 @@ impl DirectorySessions {
             let record = current.record(&self.url);
             if current.device_id == *id && self.reusable(device, &record).await? {
                 if let Some(vault) = &self.vault {
-                    if vault.load(id).await?.as_ref() != Some(&record) {
+                    let stored = vault.snapshot(id).await?;
+                    if stored.session.as_ref() != Some(&record) {
+                        if stored.unreadable.is_some() {
+                            self.revoke_in_background(self.url.clone(), current.session.clone());
+                        }
                         *entry = None;
                         return Err(anyhow!("Directory session changed in another host"));
                     }
@@ -473,8 +522,11 @@ impl DirectorySessions {
             self.retire(&previous, false).await?;
         }
         let mut retry_at_ms = i64::MAX;
+        let mut unreadable = None;
         if let Some(vault) = &self.vault {
-            let saved = vault.load(id).await?;
+            let snapshot = vault.snapshot(id).await?;
+            let saved = snapshot.session;
+            unreadable = snapshot.unreadable;
             if let Some(record) = &saved {
                 if self.reusable(device, record).await? {
                     let session = record.session().expect("checked device secret");
@@ -499,16 +551,25 @@ impl DirectorySessions {
                     return Err(anyhow!("Directory session changed in another host"));
                 }
             }
-            retry_at_ms = self.flush(id, false).await?;
+            if unreadable.is_none() {
+                retry_at_ms = self.flush(id, false).await?;
+            }
         }
 
         let session = self.login.login(&self.url, device).await?;
         let issued_at_ms = unix_ms();
         if let Some(vault) = &self.vault {
             let record = PersistedDirectorySession::of(&self.url, id, &session, issued_at_ms);
+            let mut installed = false;
             let committed = vault
-                .replace_if_current(id, None, Some(&record), false)
-                .await;
+                .edit(id, &mut |current| {
+                    if current.session.is_none() && current.unreadable == unreadable {
+                        current.session = Some(record.clone());
+                        installed = true;
+                    }
+                })
+                .await
+                .map(|()| installed);
             if !matches!(committed, Ok(true)) {
                 // A competing login or a failed write cannot publish an
                 // uncommitted identity into the process cache.
@@ -521,6 +582,9 @@ impl DirectorySessions {
                 }
                 committed?;
                 return Err(anyhow!("Directory session changed in another host"));
+            }
+            if unreadable.is_some() {
+                retry_at_ms = self.flush(id, false).await?;
             }
         }
         log::info!(
@@ -556,13 +620,28 @@ impl DirectorySessions {
 
     async fn retire(&self, entry: &Entry, wait: bool) -> Result<()> {
         if let Some(vault) = &self.vault {
-            if vault
-                .replace_if_current(&entry.device_id, Some(&entry.record(&self.url)), None, true)
-                .await?
-            {
+            let expected = entry.record(&self.url);
+            let mut unreadable = false;
+            let mut retired = false;
+            vault
+                .edit(&entry.device_id, &mut |record| {
+                    unreadable = record.unreadable.is_some();
+                    if record.session.as_ref() == Some(&expected) {
+                        record.retire();
+                        retired = true;
+                    }
+                })
+                .await?;
+            if retired {
                 self.flush(&entry.device_id, wait).await?;
             }
-        } else if wait {
+            if !unreadable {
+                return Ok(());
+            }
+            // Unlike a known competing retirement, an unreadable slot does
+            // not establish that another host revoked our in-memory token.
+        }
+        if wait {
             self.login.revoke(&self.url, &entry.session).await;
         } else {
             self.revoke_in_background(self.url.clone(), entry.session.clone());
@@ -779,6 +858,8 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    type LoginHook = std::pin::Pin<Box<dyn Future<Output = ()> + Send>>;
+
     #[derive(Default)]
     struct FakeLogin {
         logins: AtomicUsize,
@@ -787,7 +868,7 @@ mod tests {
         fail_ensure: bool,
         account: StdMutex<String>,
         offline: std::sync::atomic::AtomicBool,
-        during_login: StdMutex<Option<Box<dyn FnOnce() + Send>>>,
+        during_login: StdMutex<Option<LoginHook>>,
     }
 
     #[async_trait]
@@ -799,8 +880,9 @@ mod tests {
             if account.is_empty() || self.offline.load(Ordering::SeqCst) {
                 return Err(anyhow!("identity unavailable"));
             }
-            if let Some(change) = self.during_login.lock().unwrap().take() {
-                change();
+            let change = self.during_login.lock().unwrap().take();
+            if let Some(change) = change {
+                change.await;
             }
             Ok(AccountSession::new(
                 format!("token-{n}-{}", device.device_id),
@@ -850,6 +932,7 @@ mod tests {
             let mut record = DirectoryRecord {
                 session: active.remove(device_id),
                 pending: pending.remove(device_id).unwrap_or_default(),
+                ..Default::default()
             };
             action(&mut record);
             if let Some(session) = record.session {
@@ -1040,7 +1123,102 @@ mod tests {
         let saved = store.load("dev-a").await.unwrap().unwrap();
         assert_eq!(saved.token, fresh.token);
         sessions.sign_out().await;
+        assert!(fake.revoked.lock().unwrap().contains(&fresh.token));
         assert!(store.load("dev-a").await.unwrap().is_none());
+        let retained = vault.get(&key).await.unwrap().unwrap();
+        let (next, _) = sessions.context(&device("dev-a")).await.unwrap();
+        sessions.sign_out().await;
+        assert!(fake.revoked.lock().unwrap().contains(&next.token));
+        assert_eq!(vault.get(&key).await.unwrap().unwrap(), retained);
+
+        // A live host can still revoke the credential it holds if the vault
+        // becomes unreadable after sign-in. Do not disturb the new bytes.
+        for damaged in [
+            b"{}".as_slice(),
+            br#"{"pendingRevocations":[]}"#,
+            &unreadable,
+        ] {
+            let (active, _) = sessions.context(&device("dev-a")).await.unwrap();
+            vault.set(&key, damaged).await.unwrap();
+            sessions.sign_out().await;
+            assert!(fake.revoked.lock().unwrap().contains(&active.token));
+            assert_eq!(vault.get(&key).await.unwrap().unwrap(), damaged);
+        }
+
+        // Some newly booted hosts cannot represent a monotonic timestamp
+        // twelve hours in the past.
+        if let Some(then) = Instant::now().checked_sub(MAX_SESSION_AGE) {
+            let (aged, _) = sessions.context(&device("dev-a")).await.unwrap();
+            sessions.entry.lock().await.as_mut().unwrap().at = then;
+            vault.set(&key, &unreadable).await.unwrap();
+            assert!(sessions.context(&device("dev-a")).await.is_err());
+            settle().await;
+            assert!(fake.revoked.lock().unwrap().contains(&aged.token));
+        }
+
+        // Another host changes the unreadable slot while login is in flight.
+        // Its new record and outstanding logout must win the race.
+        let future = serde_json::to_vec(&serde_json::json!({
+            "newSessionShape": 2,
+            "pendingRevocations": [{
+                "url": sessions.url(), "user_id": "acct-1", "token": "previous",
+                "retry_at_ms": i64::MAX
+            }]
+        }))
+        .unwrap();
+        let writer = vault.clone();
+        let next = future.clone();
+        let slot = key.clone();
+        *fake.during_login.lock().unwrap() = Some(Box::pin(async move {
+            writer.set(&slot, &next).await.unwrap();
+        }));
+        assert!(sessions.context(&device("dev-a")).await.is_err());
+        assert_eq!(vault.get(&key).await.unwrap().unwrap(), future);
+        assert!(sessions.cached().await.is_none());
+        fake.offline.store(true, Ordering::SeqCst);
+        assert!(sessions.context(&device("dev-a")).await.is_err());
+        assert_eq!(vault.get(&key).await.unwrap().unwrap(), future);
+        fake.offline.store(false, Ordering::SeqCst);
+        let (restored, _) = sessions.context(&device("dev-a")).await.unwrap();
+        let bytes = vault.get(&key).await.unwrap().unwrap();
+        let record = DirectoryRecord::decode(&bytes);
+        assert_eq!(record.session.unwrap().token, restored.token);
+        assert_eq!(record.pending.len(), 1);
+        assert_eq!(record.pending[0].token, "previous");
+        assert_eq!(
+            record.preserved,
+            vec![serde_json::json!({"newSessionShape": 2})]
+        );
+        sessions.sign_out().await;
+        assert!(fake.revoked.lock().unwrap().contains(&restored.token));
+        let after = DirectoryRecord::decode(&vault.get(&key).await.unwrap().unwrap());
+        assert!(after.session.is_none());
+        assert_eq!(after.pending.len(), 1);
+        assert_eq!(after.pending[0].token, "previous");
+        assert_eq!(after.preserved, record.preserved);
+    }
+
+    #[test]
+    fn unknown_revocations_do_not_hide_readable_sessions_or_other_jobs() {
+        let session = AccountSession::new("active".into(), "acct-1".into(), [3; 32]);
+        let saved =
+            PersistedDirectorySession::of("https://d.test/directory", "dev-a", &session, 42);
+        let mut json = serde_json::to_value(&saved).unwrap();
+        json["pendingRevocations"] = serde_json::json!([
+            {"future": true},
+            {"url": saved.url, "user_id": "acct-1", "token": "old", "retry_at_ms": 5}
+        ]);
+        let record = DirectoryRecord::decode(&serde_json::to_vec(&json).unwrap());
+        assert!(record.unreadable.is_none());
+        assert_eq!(record.pending.len(), 1);
+        assert_eq!(record.pending[0].token, "old");
+        assert_eq!(record.preserved, vec![serde_json::json!({"future": true})]);
+        let encoded = serde_json::to_vec(&record).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<PersistedDirectorySession>(&encoded).unwrap(),
+            saved
+        );
+        assert!(DirectoryRecord::decode(&encoded) == record);
     }
 
     #[tokio::test]
@@ -1120,7 +1298,7 @@ mod tests {
         let device = device("dev-a");
         let newer = AccountSession::new("newer".into(), "acct-2".into(), [5; 32]);
         let record = PersistedDirectorySession::of(host.url(), "dev-a", &newer, unix_ms());
-        *fake.during_login.lock().unwrap() = Some(Box::new(move || {
+        *fake.during_login.lock().unwrap() = Some(Box::pin(async move {
             vault.0.lock().unwrap().insert("dev-a".into(), record);
         }));
         assert!(host.context(&device).await.is_err());
@@ -1229,9 +1407,7 @@ mod tests {
         assert!(json.get("pendingRevocations").is_none());
         let back: PersistedDirectorySession = serde_json::from_value(json).unwrap();
         assert_eq!(
-            DirectoryRecord::decode(&serde_json::to_vec(&back).unwrap())
-                .unwrap()
-                .session,
+            DirectoryRecord::decode(&serde_json::to_vec(&back).unwrap()).session,
             Some(back.clone())
         );
         assert_eq!(back.session().unwrap().master_key, [3; 32]);
