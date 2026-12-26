@@ -128,6 +128,7 @@ async function readComposerClipboard(allowAttachments: boolean): Promise<Compose
 
 export interface ComposerInputHandle {
   focus(): void;
+  blur(): void;
   setSelection(start: number, end?: number): void;
   selection(): ComposerSelection | undefined;
   insertText(text: string): void;
@@ -346,6 +347,7 @@ export function PromptReferenceEditor(props: {
   }
   const handle: ComposerInputHandle = {
     focus: () => { if (mounted) ref?.focus(); },
+    blur: () => { if (mounted && editor.isFocused) ref?.blur(); },
     setSelection: (start, end = start) => {
       if (!mounted) return;
       syncedInitialSink = true;

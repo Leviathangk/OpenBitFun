@@ -21,7 +21,7 @@ import { openPhoneActionSheet } from "./phone/PhoneActionSheet";
 import { nativeIOSPhone } from "./phone/phoneTokens";
 import { TooltipBubble } from "./primitives";
 
-export { registerEscapeDismiss } from "../../../../design-system/packages/nsh-ui/src/overlayStack";
+export { hasEscapeDismiss, registerEscapeDismiss } from "../../../../design-system/packages/nsh-ui/src/overlayStack";
 export type { ModalSize } from "../../../../design-system/packages/nsh-ui/src/modalDialog";
 export type { SelectDropdownOption, SelectDropdownSize, SelectDropdownVariant } from "../../../../design-system/packages/nsh-ui/src/selectDropdown";
 export { DEFAULT_TOAST_DURATION_MS, FloatingNotice, dismissToast, pushToast,

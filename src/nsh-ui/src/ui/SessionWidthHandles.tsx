@@ -4,6 +4,7 @@ import { CONTENT_WIDTH_STEP, contentWidth, MIN_CONTENT_WIDTH, resetContentWidth,
 import { tr } from "../i18n";
 import { compactLayout, palette, radii, space } from "../theme";
 import { motionReduced, MOTION_DURATION } from "./motion";
+import { registerEscapeDismiss } from "./overlays";
 
 // A split pane previews its own column. Only the committed preference is shared.
 export const SessionColumnWidth = context<() => number>(contentWidth);
@@ -56,7 +57,7 @@ export function SessionWidthHandles(props: {
     windowFocused();
     return () => finish();
   });
-  effect(() => dragging() ? keymap.bind("escape", () => finish(), { when: "always", overFocused: true }) : undefined);
+  effect(() => dragging() ? registerEscapeDismiss(() => finish()) : undefined);
   cleanup(() => finish());
 
   function handle(side: Side) {
