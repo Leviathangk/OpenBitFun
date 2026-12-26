@@ -103,8 +103,7 @@ bon.workspace = true
 shellexpand = "3.1.2"
 
 # DNS connector (txt:// / srv:// peers).
-hickory-resolver = { version = "0.25.2", optional = true }
-hickory-proto = { version = "0.25.2", optional = true }
+hickory-resolver = { version = "0.26.4", optional = true }
 
 # UPnP / NAT-PMP port mapping for direct connections.
 http-body-util = { workspace = true, optional = true }
@@ -183,7 +182,7 @@ ffi-dataplane = ["socks5"]
 aes-gcm = ["easytier-core/aes-gcm"]
 ring-crypto = ["easytier-core/ring-crypto"]
 logging = []
-dns-resolver = ["dep:hickory-proto", "dep:hickory-resolver"]
+dns-resolver = ["dep:hickory-resolver"]
 zstd = ["easytier-core/zstd", "easytier-proto/zstd"]
 lzo = ["easytier-core/lzo", "easytier-proto/lzo"]
 upnp = [

@@ -68,6 +68,11 @@ network namespaces).
   `generated/`.
 - `easytier-core` builds as `rlib` only; a few items used only by the web
   client carry `allow(dead_code)` when it is compiled out.
+- Hickory 0.26.4 replaces 0.25.2 for RUSTSEC-2026-0505 and RUSTSEC-2026-0531.
+  `easytier-core` uses `hickory-proto` for DNS record parsing and encoding.
+  The fork preserves zone-relative names, strict field counts and TXT escapes.
+  Only the optional `dns-resolver` feature pulls in `hickory-resolver` and
+  `hickory-net` for network queries. OpenBitFun Link leaves it disabled.
 - Manifests: `publish = false`, `license = "LGPL-3.0-only"`.
 
 ## Behaviour changes (all marked `OpenBitFun` in the code)
