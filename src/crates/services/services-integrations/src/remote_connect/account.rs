@@ -448,6 +448,27 @@ impl AccountClient {
         AccountSession,
         openbitfun_product_domains::account::GitHubUser,
     )> {
+        self.exchange_identity_with_kind(
+            relay_url,
+            device,
+            std::future::ready(device_kind),
+            previous,
+        )
+        .await
+    }
+
+    /// Defer CLI capability discovery until there is an identity to register.
+    /// Link also asks for a directory session on every signed-out account poll.
+    pub(super) async fn exchange_identity_with_kind<'a>(
+        &self,
+        relay_url: &str,
+        device: &DeviceIdentity,
+        device_kind: impl std::future::Future<Output = &'a str>,
+        previous: Option<&super::session_store::LoadedSession>,
+    ) -> Result<(
+        AccountSession,
+        openbitfun_product_domains::account::GitHubUser,
+    )> {
         let mut identity =
             crate::account_identity::AccountIdentityClient::from_environment().await?;
         let profile = identity
@@ -470,7 +491,7 @@ impl AccountClient {
         let body = login_request_body(
             &access_token,
             device,
-            device_kind,
+            device_kind.await,
             device_crypto::public_key_base64(&device_secret),
             uuid::Uuid::new_v4().to_string(),
         );
@@ -599,9 +620,12 @@ impl AccountClient {
             RelayHttpRetry::IdempotentWrite,
         )
         .await?;
-        if !resp.status().is_success() {
-            // Non-fatal — best-effort revocation
-            log::warn!("revoke_token: relay returned {}", resp.status());
+        // An already-invalid token is the requested end state.
+        if !resp.status().is_success() && resp.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Err(anyhow!(
+                "account token revocation answered HTTP {}",
+                resp.status()
+            ));
         }
         Ok(())
     }
