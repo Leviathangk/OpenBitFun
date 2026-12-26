@@ -29,6 +29,15 @@ sudo apparmor_parser -r /etc/apparmor.d/openbitfun-nsh
 
 CSV and TSV open in the source editor. Choose **Preview** to read the saved UTF-8 file as a table. ZIP, TAR and TAR.GZ archives open as read-only lists of entry names.
 
+To copy a file from another device, right-click its link in a conversation
+and choose **Download**. If the file cannot open here, clicking the link
+also offers **Download**. The desktop saves the copy in this computer’s
+Downloads folder and adds a number if the name is taken. You can stop a
+transfer from its progress notice. Downloaded files never launch automatically.
+
+Large files transfer in chunks. If the source device runs an older version
+without chunked reads, update OpenBitFun on that device for files over 10 MiB.
+
 ## Hand a conversation to another external agent
 
 Start a workspace chat with **External agents → Claude Code**. When its answer

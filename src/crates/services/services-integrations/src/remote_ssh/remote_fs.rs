@@ -221,7 +221,15 @@ impl RemoteFileService {
         if limit == 0 {
             return Ok(Vec::new());
         }
-        let mut reader = self.open_read(connection_id, path).await?;
+        let manager = self.get_manager(connection_id).await?;
+        if manager.is_shell_workspace(connection_id).await {
+            return manager
+                .container_read_file_range(connection_id, path, offset, limit)
+                .await;
+        }
+        let mut reader = manager
+            .open_workspace_file_read(connection_id, path)
+            .await?;
         if offset > 0 {
             reader.seek(std::io::SeekFrom::Start(offset)).await?;
         }

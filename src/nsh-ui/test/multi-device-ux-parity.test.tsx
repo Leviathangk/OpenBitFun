@@ -494,6 +494,7 @@ test("CLI peer HTML export reads bounded chunks on the owner and commits only on
 test("Peer Diagnostics log folder opens read-only host browser and Export downloads bundle to controller", async () => {
   const backend = createBackend();
   const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;
+  let missingBundle = false;
   const savedDownloads: Array<Record<string, unknown>> = [];
   backend.handlers["openbitfun.invoke"] = (data: unknown) => {
     const args = asRecord(data);
@@ -519,13 +520,8 @@ test("Peer Diagnostics log folder opens read-only host browser and Export downlo
       };
     }
     if (action === "export_diagnostics_bundle") {
+      if (missingBundle) return { ok: true, value: {}, transport: "dev" };
       return { ok: true, value: { bundlePath: "/Users/raing/.openbitfun/logs/diag-42.zip" }, transport: "dev" };
-    }
-    if (action === "get_file_metadata") {
-      return { ok: true, value: { size: 12, isDir: false }, transport: "dev" };
-    }
-    if (action === "read_file_content" && request.filePath === "/Users/raing/.openbitfun/logs/diag-42.zip") {
-      return { ok: true, value: Buffer.from("PK\x03\x04diag").toString("base64"), transport: "dev" };
     }
     if (action === "save_file_to_downloads") {
       savedDownloads.push(request);
@@ -561,9 +557,19 @@ test("Peer Diagnostics log folder opens read-only host browser and Export downlo
   await app.waitFor("id:logging-export-confirm");
   await app.press("id:logging-export-confirm >> Export");
   await app.waitUntil(() => savedDownloads.length === 1);
-  expect(savedDownloads[0]).toMatchObject({ fileName: "diag-42.zip" });
+  expect(savedDownloads[0].peerSource).toEqual({ deviceId: "dev-b", path: "/Users/raing/.openbitfun/logs/diag-42.zip" });
+  expect(savedDownloads[0].path).toBeUndefined();
+  expect(savedDownloads[0].contentBase64).toBeUndefined();
+  expect(wire.fleetCalls.some(call => ["read_file_content", "save_file_to_downloads"].includes(call.command))).toBe(false);
   expect(wire.fleetCalls.some(call => call.target === "dev-b" && call.command === "export_diagnostics_bundle")).toBe(true);
   expect(wire.fleetCalls.some(call => call.command === "reveal_in_explorer")).toBe(false);
+
+  missingBundle = true;
+  await app.press("logging-export");
+  await app.waitFor("id:logging-export-confirm");
+  await app.press("id:logging-export-confirm >> Export");
+  await app.waitFor("The file changed or the download was incomplete. Try downloading it again.");
+  expect(savedDownloads).toHaveLength(1);
 });
 
 function peerSshNavigator() {
