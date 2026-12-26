@@ -83,6 +83,19 @@ in-app restart request exits with status code `75` so
 `scripts/desktop-nsh-dev.mjs` relaunches the runner against the existing dev
 server instead of quitting.
 
+### macOS Dock reopen (`macos.patch`)
+
+In NSH 0.11.0, reopening from the Dock with no visible windows brings the
+empty AppKit host forward before the app handles `reopen`. The main window
+created by `mount(App)` is separate from that host. The patch leaves the host
+hidden and lets OpenBitFun restore its existing main or compact chat window.
+Recovery for a stopped runner or engine stays unchanged.
+
+Drop this patch when upstream keeps the host hidden on Dock reopen. To check
+on macOS, close the main window with the red button, then click the Dock icon.
+Repeat with no other windows open. Each time, only the original window should
+return. The headless shell tests cannot see the native host window.
+
 ### macOS scrollbar placement during layout and animation (`macos.patch`)
 
 NSH 0.11.0 moves a scrollbar inward when a parent clips the scroll view.
