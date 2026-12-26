@@ -268,7 +268,7 @@ export async function probeBrowserAvailability(): Promise<void> {
   }
   let shows = false;
   try {
-    shows = await WebView.available();
+    shows = (await WebView.available()) && (await WebView.evaluateAvailable());
     webViewInputAvailable = shows && (await WebView.inputAvailable());
   } catch {
     shows = false;

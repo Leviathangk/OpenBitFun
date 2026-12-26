@@ -63,7 +63,9 @@ and the published sources led to the following removals.
 
 - macOS keeps a never-shown host window hidden during Dock reopen and handles
   minimized windows ([#7582](https://github.com/longbridge/nsh/pull/7582),
-  [#7709](https://github.com/longbridge/nsh/pull/7709)).
+  [#7709](https://github.com/longbridge/nsh/pull/7709)). The upstream AppKit
+  test still verifies this with `NSH_DOCK_REOPEN_CHECK_ONLY=1 cargo test
+  --locked --test native -- --ignored`.
 - The Web encoder omits zero depth rotations for flat motion and retains
   the axes needed by keyframes ([#7996](https://github.com/longbridge/nsh/pull/7996)).
   The player no longer rewrites CSS transforms.
@@ -130,7 +132,6 @@ runtime=$(node --input-type=module -e 'import { platformSource } from "./scripts
 work=$(mktemp -d)
 cp -R "$runtime" "$work/macos"
 (cd "$work/macos" && NSH_SCROLLBAR_PINNING_CHECK_ONLY=1 cargo test --locked --test native -- --ignored)
-(cd "$work/macos" && NSH_DOCK_REOPEN_CHECK_ONLY=1 cargo test --locked --test native -- --ignored)
 ```
 
 ### Windows DirectWrite 125% hinting threshold (`windows.patch`)
