@@ -3618,14 +3618,21 @@ function WhiteboardSlot() {
   );
 }
 
-function WhiteboardLayer() {
+const whiteboardWarmed = signal(false);
+
+function WhiteboardLayer(props: { active: () => boolean }) {
+  effect(() => {
+    if (props.active()) untracked(() => whiteboardWarmed.set(true));
+  });
   const root = signal<ViewRef | null>(null);
   const frame = signal<{ left: number; top: number; width: number; height: number } | null>(null);
+  let lastSize = { width: 1024, height: 768 };
   effect(() => {
+    const isActive = props.active();
     const slot = whiteboardSlot();
     const layer = root();
     // Keep the last frame while the old inspector hands off to the new one.
-    if (!slot || !layer) return;
+    if (!isActive || !slot || !layer) return;
     // A sidebar drag or window resize can move the slot without changing its local bounds.
     sidebarDocked();
     navWidth();
@@ -3640,6 +3647,7 @@ function WhiteboardLayer() {
       if (!current) return;
       void Promise.all([slot.measure(), layer.measure()]).then(([box, origin]) => {
         if (!current || !box || !origin) return;
+        lastSize = { width: box.bounds.size.width, height: box.bounds.size.height };
         frame.set({
           left: box.pagePosition.x - origin.pagePosition.x,
           top: box.pagePosition.y - origin.pagePosition.y,
@@ -3665,13 +3673,17 @@ function WhiteboardLayer() {
     >
       <View style={{
         position: "absolute",
-        ...frame(),
-        visibility: frame() ? "visible" : "hidden",
+        left: props.active() && frame() ? frame()!.left : -40000,
+        top: props.active() && frame() ? frame()!.top : 0,
+        width: props.active() && frame() ? frame()!.width : lastSize.width,
+        height: props.active() && frame() ? frame()!.height : lastSize.height,
+        visibility: props.active() && frame() ? "visible" : "hidden",
         overflow: "hidden",
+        pointerEvents: props.active() && frame() ? "auto" : "none",
         backgroundColor: palette().canvas,
       }}>
         <ErrorBoundary fallback={(error, reset) => <SceneErrorCard error={error} reset={reset} area="aux" />}>
-          <SessionWhiteboard />
+          <SessionWhiteboard onIdleEvicted={() => whiteboardWarmed.set(false)} />
         </ErrorBoundary>
       </View>
     </View>
@@ -4206,8 +4218,8 @@ function StudioApp() {
       <BrowserPageLayer
         overlayOccluded={Boolean((overlayNav() && drawerOpen()) || (compactShell() && drawerOpen() && superAgentUi()))}
       />
-      <If when={auxPaneOpen() && auxPaneTab() === "whiteboard"}>
-        <WhiteboardLayer />
+      <If when={whiteboardWarmed() || (auxPaneOpen() && auxPaneTab() === "whiteboard")}>
+        <WhiteboardLayer active={() => auxPaneOpen() && auxPaneTab() === "whiteboard"} />
       </If>
       <CompactDrawer open={() => compactShell() && drawerOpen() && superAgentUi()} />
       <OverlaySidebarDrawer open={() => overlayNav() && drawerOpen()} />

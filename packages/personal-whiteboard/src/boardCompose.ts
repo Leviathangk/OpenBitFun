@@ -1,4 +1,5 @@
 import { newId } from './id';
+import { parseMermaidToExcalidraw } from './sessionMermaid';
 import { convertToExcalidrawElements } from '@excalidraw/excalidraw';
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types';
 import type { AssistBoardEdit, AssistBoardNewNote, AssistBoardNote } from './types';
@@ -161,8 +162,10 @@ export function convertMermaidElements(source: string, elements: ElementSkeleton
 }
 
 /** Convert Mermaid source into board drawings, placed at `at`. Unsupported pieces are dropped. */
-export async function mermaidElements(source: string, at: { x: number; y: number }): Promise<ExcalidrawElement[]> {
-  const { parseMermaidToExcalidraw } = await import('@excalidraw/mermaid-to-excalidraw');
+export async function mermaidElements(
+  source: string,
+  at: { x: number; y: number },
+): Promise<ExcalidrawElement[]> {
   const { elements } = await parseMermaidToExcalidraw(source, { themeVariables: { fontSize: '16px' } });
   const converted = convertMermaidElements(source, elements)
     .filter(element => mermaidDrawingTypes.has(element.type));
