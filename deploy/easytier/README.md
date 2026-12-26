@@ -75,6 +75,15 @@ verifies and has not expired; tokenless or foreign tokens are refused before
 any relay traffic or route exchange. Established connections are not cut when
 a token expires; reconnects need a current one.
 
+Members pause new relay dials while a ticket is missing or expired. A refresh
+resumes dialing on the next connector check. Direct links and existing streams
+keep running. The relay checks admission before replying to a plain handshake.
+For older clients with a one-second retry loop it waits three seconds before
+closing a refused handshake, with at most 32 such waits and no waiting queue.
+Valid joins skip the delay. During a rolling upgrade, count the relay's
+`Link join refused` events once per attempt, including `no join token` on the
+updated node. Transport errors and WebSocket upgrades are not admission counts.
+
 ## Issuer (`openbitfun-mesh-issuer.service`)
 
 Built from `src/apps/relay-server` (binary `openbitfun-mesh-issuer`).

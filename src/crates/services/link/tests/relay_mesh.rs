@@ -455,24 +455,27 @@ async fn devices_meet_through_a_gated_relay_and_exchange_streams() {
         false,
     )
     .await;
+    // Link ids are also registry keys. A 32-byte hostname truncation would
+    // silently lose both this member's ticket and its route identity.
+    let long_device = "d".repeat(64);
     let d = start_device(
         &network,
         &secret,
         &relay_url,
-        "dev-d",
-        Some(good_token(&network, "dev-d")),
+        &long_device,
+        Some(good_token(&network, &long_device)),
         Some(free_port()),
         false,
     )
     .await;
-    assert!(wait_for_peer(&c, "dev-d", Duration::from_secs(40)).await);
+    assert!(wait_for_peer(&c, &long_device, Duration::from_secs(40)).await);
     let deadline = Instant::now() + Duration::from_secs(40);
     let mut route = None;
     while Instant::now() < deadline {
         route = c
             .refresh_status()
             .await
-            .peer("dev-d")
+            .peer(&long_device)
             .and_then(|peer| peer.route);
         if matches!(route, Some(MeshRoute::DirectLan)) {
             break;
