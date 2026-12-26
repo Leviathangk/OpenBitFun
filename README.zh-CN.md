@@ -9,8 +9,8 @@
 <h3>持续推进，直到完成。</h3>
 
 <p>
-  <b>快如原生的开源 Agent 工作台。</b><br />
-  轻巧流畅，电脑、手机、浏览器实时同步，走到哪都能接着干。
+  <b>OpenBitFun 是一款面向软件开发的开源 AI 智能体工作台。</b><br />
+  用桌面端或命令行让智能体修改代码、运行测试、审查变更，再从手机或浏览器接着处理同一会话。
 </p>
 
 <p>
@@ -81,7 +81,7 @@
 
 家里电脑、公司主机、服务器登录即互联。点一下切换设备，文件、终端和会话瞬间就位，操作跟本机一样顺手。
 
-离开工位，用手机、浏览器（[super.openbitfun.com](https://super.openbitfun.com/)）或微信 / 飞书 / Telegram 随时看实时进度、批权限、接着聊；关掉窗口，任务照常在目标电脑跑完。
+离开工位后，可以用手机、[浏览器](https://super.openbitfun.com/)、微信、飞书或 Telegram 查看进度、审批权限。断开手机或浏览器后，任务仍在目标电脑上执行。请让这台电脑保持在线，并持续运行 OpenBitFun 桌面端或 CLI 守护进程。遇到需要审批的操作时，任务会等待你回复。
 
 <div align="center">
   <img src="./png/openbitfun-multi-device.png" alt="多设备切换与手机远程控制" width="100%" />
@@ -217,9 +217,9 @@ Git 看板、PPT 工作台、效率表单——说出想法，Agent 就能做出
 
 ## Star 历史
 
-<a href="https://www.star-history.com/?repos=gcwing%2Fopenbitfun&amp;type=date&amp;legend=top-left">
+<a href="https://www.star-history.com/?repos=openBitFun%2FOpenBitFun&amp;type=date&amp;legend=top-left">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left&amp;theme=dark" />
-    <img alt="OpenBitFun Star 历史图" src="https://api.star-history.com/chart?repos=gcwing/openbitfun&amp;type=date&amp;legend=top-left" />
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/chart?repos=openBitFun/OpenBitFun&amp;type=date&amp;legend=top-left&amp;theme=dark" />
+    <img alt="OpenBitFun Star 历史图" src="https://api.star-history.com/chart?repos=openBitFun/OpenBitFun&amp;type=date&amp;legend=top-left" />
   </picture>
 </a>
