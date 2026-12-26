@@ -535,6 +535,90 @@ test('warmBundle prefetches only critical boot files and deduplicates in-flight 
   assert.equal(fetchedHashes.includes(sha(hot)), false);
 });
 
+function adapterTag(receipt, wrapped) {
+  return `<script src="../../__CONTROLLER_COMPAT_FILE__" integrity="__CONTROLLER_COMPAT_INTEGRITY__" data-loader="${receipt}" data-wrapped="${wrapped ? 1 : 0}"></script>`;
+}
+
+test('the controller entry verifies cached HTML, retains CSP and never changes the manifest file', async () => {
+  const { manifest } = bundle();
+  const html = '<!doctype html><html><head><title>Device</title></head><body></body></html>';
+  const index = Buffer.from(html);
+  manifest.files[1] = file('index.html', index);
+  const world = environment();
+  world.pool.set(sha(index), index);
+  const ui = loader.createUiLoader(world.env);
+  const { bundleId } = await ui.storeManifest({ manifest, deviceId: 'desk-1' });
+  const base = SCOPE + bundleId + '/';
+  const url = base + '.obf-controller.html';
+  const receipt = world.records.get(bundleId).loaderReceipt;
+  assert.match(receipt, /^[0-9a-f]{32}$/);
+  const page = await ui.handle(navigate(url + '?wrapped=1'), 'c1');
+  assert.equal(await page.text(), html.replace('<head>', '<head>' + adapterTag(receipt, true)));
+  const raw = await ui.handle(navigate(base + 'index.html'), 'c1');
+  assert.equal(await raw.text(), html);
+  assert.equal(page.headers.get('Content-Security-Policy'), raw.headers.get('Content-Security-Policy'));
+  assert.equal(raw.headers.get('Server-Timing'), `obf-worker;desc="${receipt}:${world.clock.now}"`);
+  assert.equal((await ui.handle(get(url), 'c1')).status, 404);
+  const normal = await ui.handle(navigate(url), 'c1');
+  assert.equal(await normal.text(), html.replace('<head>', '<head>' + adapterTag(receipt, false)));
+  assert.equal(world.fetched.length, 1);
+  const cache = await world.env.caches.open(loader.CAS_CACHE);
+  await cache.put(CAS + 'verified/' + sha(index), new Response(html.replace('Device', 'Broken')));
+  const damaged = await ui.handle(navigate(url), 'c1');
+  assert.equal(damaged.status, 302);
+  assert.match(damaged.headers.get('Location'), /#ui-error=verification&file=index.html/);
+});
+
+test('concurrent reads of an old bundle use one worker receipt across restarts', async () => {
+  const { manifest, index } = bundle();
+  const world = environment();
+  world.pool.set(sha(index), index);
+  const { bundleId } = await loader.createUiLoader(world.env).storeManifest({ manifest, deviceId: 'desk-1' });
+  delete world.records.get(bundleId).loaderReceipt;
+  const put = world.env.records.put;
+  world.env.records.put = async record => {
+    await new Promise(resolve => setTimeout(resolve, 5));
+    await put(record);
+  };
+  const url = SCOPE + bundleId + '/index.html';
+  const ui = loader.createUiLoader(world.env);
+  const replies = await Promise.all([ui.handle(get(url), 'c1'), ui.handle(get(url), 'c2')]);
+  replies.push(await loader.createUiLoader(world.env).handle(get(url), 'c3'));
+  const receipt = world.records.get(bundleId).loaderReceipt;
+  for (const reply of replies) {
+    assert.equal(reply.headers.get('Server-Timing'), `obf-worker;desc="${receipt}:${world.clock.now}"`);
+  }
+});
+
+test('only a matching worker receipt repairs a missing timing inside the controlled bundle', () => {
+  const compat = readFileSync(join(here, 'controller-compat.js'), 'utf8');
+  const base = SCOPE + 'a'.repeat(64) + '/';
+  function install(controller) {
+    class Timing {
+      constructor(native, name, description) {
+        this.native = native;
+        this.name = name;
+        this.serverTiming = description ? [{ name: 'obf-worker', description }] : [];
+      }
+      get workerStart() { return this.native; }
+    }
+    vm.runInNewContext(compat, {
+      URL, PerformanceResourceTiming: Timing, performance: { timeOrigin: 1000 },
+      navigator: { serviceWorker: { controller } }, location: { href: base + '.obf-controller.html' },
+      document: { currentScript: { dataset: { loader: 'local', wrapped: '0' } } },
+    });
+    return (native, description, name = base + 'app.js') => new Timing(native, name, description).workerStart;
+  }
+  const start = install({});
+  assert.equal(start(0, 'local:1024'), 24);
+  assert.equal(start(8, 'local:1024'), 8);
+  assert.equal(start(0, 'other:1024'), 0);
+  assert.equal(start(0, 'local:1024', SCOPE + 'other/app.js'), 0);
+  assert.equal(start(0, 'local:bad'), 0);
+  assert.equal(start(0), 0);
+  assert.equal(install(null)(0, 'local:1024'), 0);
+});
+
 test('realm page permits same-origin base-uri while bundle entry keeps base-uri none', async () => {
   const { manifest, index } = bundle();
   const world = environment();
@@ -545,7 +629,8 @@ test('realm page permits same-origin base-uri while bundle entry keeps base-uri 
   assert.match(realm.headers.get('Content-Security-Policy'), /frame-ancestors 'self'/);
   assert.match(realm.headers.get('Content-Security-Policy'), /base-uri 'self'/);
   assert.match(realm.headers.get('Content-Security-Policy'), /(?:^|; )script-src 'self' 'wasm-unsafe-eval' blob: 'unsafe-inline';/);
-  assert.equal(await realm.text(), '<!doctype html><html><head><meta charset="utf-8"></head><body></body></html>');
+  const adapter = adapterTag(world.records.get(bundleId).loaderReceipt, false);
+  assert.equal(await realm.text(), `<!doctype html><html><head><meta charset="utf-8">${adapter}</head><body></body></html>`);
   const entry = await ui.handle(navigate(`${SCOPE}${bundleId}/index.html`), 'c1');
   assert.match(entry.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
   assert.match(entry.headers.get('Content-Security-Policy'), /base-uri 'none'/);
