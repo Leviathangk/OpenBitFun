@@ -168,6 +168,32 @@ fn runtime_context_needs_for_manifest(manifest: &ResolvedToolManifest) -> Runtim
     needs
 }
 
+/// Fixed inputs shared by native child turn selectors and per-round execution.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct TurnPermissionContext {
+    pub(crate) inherited: Option<PermissionMode>,
+    recovery_ceiling: Option<PermissionMode>,
+}
+
+impl TurnPermissionContext {
+    pub(crate) fn from_context(context: &HashMap<String, String>) -> Self {
+        Self {
+            inherited: context
+                .get(PERMISSION_MODE_CONTEXT_KEY)
+                .map(|value| PermissionMode::parse(value).unwrap_or(PermissionMode::Ask)),
+            recovery_ceiling: context
+                .get(INTERRUPTED_TURN_PERMISSION_MODE_METADATA_KEY)
+                .and_then(|value| PermissionMode::parse(value)),
+        }
+    }
+
+    pub(crate) fn restrict(self, mode: PermissionMode) -> PermissionMode {
+        self.recovery_ceiling.map_or(mode, |original| {
+            restrict_recovered_permission_mode(original, mode)
+        })
+    }
+}
+
 fn resolve_round_permission_mode(
     active_turn_mode: Option<PermissionMode>,
     fixed_context_mode: Option<PermissionMode>,
@@ -773,9 +799,7 @@ impl ExecutionEngine {
         turn_id: &str,
     ) -> HashMap<String, String> {
         let mut context_vars = base.clone();
-        let fixed_context_mode = base
-            .get(PERMISSION_MODE_CONTEXT_KEY)
-            .map(|value| PermissionMode::parse(value).unwrap_or(PermissionMode::Ask));
+        let fixed = TurnPermissionContext::from_context(base);
         let active_turn_mode = self
             .session_manager
             .active_turn_permission_mode(session_id, turn_id);
@@ -791,15 +815,11 @@ impl ExecutionEngine {
         };
         let current = resolve_round_permission_mode(
             active_turn_mode,
-            fixed_context_mode,
+            fixed.inherited,
             self.session_manager.session_permission_mode(session_id),
             global_default,
         );
-        let resolved = base
-            .get(INTERRUPTED_TURN_PERMISSION_MODE_METADATA_KEY)
-            .and_then(|value| PermissionMode::parse(value))
-            .map(|original| restrict_recovered_permission_mode(original, current))
-            .unwrap_or(current);
+        let resolved = fixed.restrict(current);
         context_vars.insert(
             PERMISSION_MODE_CONTEXT_KEY.to_string(),
             resolved.as_str().to_string(),

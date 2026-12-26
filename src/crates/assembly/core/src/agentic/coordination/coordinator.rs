@@ -11734,6 +11734,15 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 .await?;
                 (index, id, initial_messages, None)
             };
+        // Both desktop and peer selectors read the exact live turn. Publish
+        // inherited permissions before either the link or start event is visible.
+        let _child_permissions = external_executor.is_none().then(|| {
+            self.session_manager.track_child_turn_permissions(
+                &session_id,
+                &dialog_turn_id,
+                &context,
+            )
+        });
         // Register timeout handle so it can be adjusted at runtime.
         let timeout_handle = Arc::new(SubagentTimeoutHandle {
             deadline_tx: deadline_tx.clone(),

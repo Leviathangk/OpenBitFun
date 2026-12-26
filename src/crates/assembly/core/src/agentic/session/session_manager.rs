@@ -18,6 +18,7 @@ use crate::agentic::core::{
     SessionKind, SessionModelBindingPolicy, SessionState, SessionSummary, ToolPresentationMode,
     TurnStats,
 };
+use crate::agentic::execution::TurnPermissionContext;
 use crate::agentic::image_analysis::ImageContextData;
 use crate::agentic::keyed_lock::{KeyedAsyncLock, KeyedAsyncLockGuard};
 use crate::agentic::memories::db::{MemoryDatabase, MEMORY_PHASE2_GLOBAL_JOB_KEY};
@@ -441,7 +442,7 @@ pub struct SessionManager {
     ///
     /// This state is intentionally separate from `SessionConfig`: it may change
     /// between model rounds, and it must disappear when the owning turn ends.
-    active_turn_permission_modes: Arc<DashMap<String, ActiveTurnPermissionMode>>,
+    active_turn_permission_modes: Arc<DashMap<String, TurnPermissions>>,
 
     /// Process-local durability classification owned by the Session lifecycle.
     /// Entries are installed before a transient Session becomes visible and are
@@ -497,6 +498,28 @@ pub struct SessionManager {
 pub struct ActiveTurnPermissionMode {
     pub turn_id: String,
     pub mode: PermissionMode,
+}
+
+struct TurnPermissions {
+    current: ActiveTurnPermissionMode,
+    fixed: TurnPermissionContext,
+}
+
+/// A child may exit before its execution task starts, or be cancelled while running.
+pub(crate) struct ChildTurnPermissionGuard<'a> {
+    manager: &'a SessionManager,
+    session_id: String,
+    turn_id: &'a str,
+}
+
+impl Drop for ChildTurnPermissionGuard<'_> {
+    fn drop(&mut self) {
+        self.manager
+            .active_turn_permission_modes
+            .remove_if(&self.session_id, |_, state| {
+                state.current.turn_id == self.turn_id
+            });
+    }
 }
 
 #[derive(Default)]
@@ -5073,6 +5096,25 @@ impl SessionManager {
             .and_then(|session| session.config.permission_mode)
     }
 
+    /// Publish the fixed child context before announcing the turn. A user
+    /// selection can temporarily override it without changing the saved session.
+    pub(crate) fn track_child_turn_permissions<'a>(
+        &'a self,
+        session_id: &str,
+        turn_id: &'a str,
+        context: &std::collections::HashMap<String, String>,
+    ) -> ChildTurnPermissionGuard<'a> {
+        let fixed = TurnPermissionContext::from_context(context);
+        if let Some(mode) = fixed.inherited {
+            self.update_turn_permissions(session_id, turn_id, mode, |state| state.fixed = fixed);
+        }
+        ChildTurnPermissionGuard {
+            manager: self,
+            session_id: session_id.to_string(),
+            turn_id,
+        }
+    }
+
     /// Installs or replaces the ephemeral permission mode for one exact active
     /// turn. A stale update can never leak into a newer turn in the session.
     pub fn set_active_turn_permission_mode(
@@ -5080,6 +5122,18 @@ impl SessionManager {
         session_id: &str,
         turn_id: &str,
         permission_mode: PermissionMode,
+    ) -> bool {
+        self.update_turn_permissions(session_id, turn_id, permission_mode, |state| {
+            state.current.mode = permission_mode;
+        })
+    }
+
+    fn update_turn_permissions(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        initial: PermissionMode,
+        update: impl FnOnce(&mut TurnPermissions),
     ) -> bool {
         let Some(session) = self.sessions.get(session_id) else {
             return false;
@@ -5091,16 +5145,23 @@ impl SessionManager {
             return false;
         }
 
-        // Keep the session shard read-locked through the write. A concurrent
-        // turn-completion state update must happen after this insert, so its
-        // cleanup cannot run just before a stale override is published.
-        self.active_turn_permission_modes.insert(
-            session_id.to_string(),
-            ActiveTurnPermissionMode {
+        // Hold the session read lock through the write. Preserve an override
+        // that arrived between turn admission and child context registration.
+        let fresh = || TurnPermissions {
+            current: ActiveTurnPermissionMode {
                 turn_id: turn_id.to_string(),
-                mode: permission_mode,
+                mode: initial,
             },
-        );
+            fixed: TurnPermissionContext::default(),
+        };
+        let mut state = self
+            .active_turn_permission_modes
+            .entry(session_id.to_string())
+            .or_insert_with(fresh);
+        if state.current.turn_id != turn_id {
+            *state = fresh();
+        }
+        update(&mut state);
         true
     }
 
@@ -5118,8 +5179,8 @@ impl SessionManager {
         }
         self.active_turn_permission_modes
             .get(session_id)
-            .filter(|entry| entry.turn_id == turn_id)
-            .map(|entry| entry.mode)
+            .filter(|entry| entry.current.turn_id == turn_id)
+            .map(|entry| entry.fixed.restrict(entry.current.mode))
     }
 
     /// Clears an ephemeral override only when it belongs to the expected turn.
@@ -5128,8 +5189,14 @@ impl SessionManager {
             .active_turn_permission_modes
             .entry(session_id.to_string())
         {
-            dashmap::mapref::entry::Entry::Occupied(entry) if entry.get().turn_id == turn_id => {
-                entry.remove();
+            dashmap::mapref::entry::Entry::Occupied(mut entry)
+                if entry.get().current.turn_id == turn_id =>
+            {
+                if let Some(inherited) = entry.get().fixed.inherited {
+                    entry.get_mut().current.mode = inherited;
+                } else {
+                    entry.remove();
+                }
                 true
             }
             _ => false,
