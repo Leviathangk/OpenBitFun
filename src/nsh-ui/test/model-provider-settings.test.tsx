@@ -363,3 +363,51 @@ test("adding offers the provider's catalog when the endpoint lists nothing, and 
   expect(deletes).toEqual(["one", "two"]);
   expect(app.shows("model-actions-two")).toBe(false);
 });
+
+test("OpenCode Go switches protocol bases and keeps saved aliases usable offline", async () => {
+  const openai = "https://opencode.ai/inference/go/openai/v1";
+  const anthropic = "https://opencode.ai/inference/go/anthropic";
+  const legacy = "https://opencode.ai/zen/go/v1";
+  const provider = { id: "opencode-go", name: "OpenCode Go", models: [{ id: "go-offline" }],
+    endpoints: [{ base_url: openai, api_format: "openai", trusted_aliases: [legacy],
+      protocol_base_urls: { openai, responses: openai, anthropic } }] };
+  const backend = createBackend({ modelCatalog: { provider_catalog: { providers: [provider] } } });
+  const invoke = backend.handlers["openbitfun.invoke"];
+  const model = { id: "old", name: provider.name, provider: "openai", model_name: "existing",
+    base_url: legacy + "/", request_url: legacy + "/chat/completions", enabled: true };
+  let probe: unknown;
+  const handlers = { ...backend.handlers, "openbitfun.invoke": (data: unknown) => {
+    const { action, request } = data as { action: string; request: { config: unknown } };
+    if (action === "get_ai_model_settings") return { ok: true, transport: "dev", value: {
+      models: [model], providers: [{ sourceId: model.id, name: model.name, modelIds: [model.id], enabledCount: 1 }],
+    } };
+    if (action === "list_ai_models_by_config") return { ok: false, error: "Offline", transport: "dev" };
+    if (action === "test_ai_config_connection") {
+      probe = request.config;
+      return { ok: true, value: { success: true }, transport: "dev" };
+    }
+    return invoke(data);
+  } };
+  const app = await open("../App.tsx", { width: 1440, height: 1000, platform: "macos", host: { handlers } });
+  await app.press("Settings");
+  await app.press("nav-settings-page-models");
+  await app.press("provider-add-model-old");
+  await app.waitFor("model-discovery-option-go-offline");
+  await app.press("model-editor-cancel");
+  await app.press("add-model");
+  await app.press("model-catalog-provider-opencode-go");
+  await app.press("model-format-anthropic");
+  expect(app.value("model-base-url")).toBe(anthropic);
+  await app.press("model-format-responses");
+  expect(app.value("model-base-url")).toBe(openai);
+  await app.press("model-format-anthropic");
+  await app.press("save-model");
+  await app.press("model-discovery-option-go-offline");
+  await app.press("model-draft-test");
+  expect(probe).toMatchObject({ provider: "anthropic", base_url: anthropic });
+  await app.press("model-provider-back");
+  await app.clear("model-base-url");
+  await app.type("model-base-url", "https://proxy.example/v1");
+  await app.press("model-format-openai");
+  expect(app.value("model-base-url")).toBe("https://proxy.example/v1");
+});

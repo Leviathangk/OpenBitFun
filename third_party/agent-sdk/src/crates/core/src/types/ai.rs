@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
+pub mod opencode;
+
 fn is_false(value: &bool) -> bool {
     !*value
 }
@@ -343,6 +345,12 @@ pub struct ProviderCatalogEndpoint {
     pub label: String,
     pub is_default: bool,
     pub trusted_for_auto_detection: bool,
+    /// Equivalent saved bases for catalog lookup, never automatic rewrite targets.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub trusted_aliases: Vec<String>,
+    /// Base to display for each selectable protocol of this connection.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub protocol_base_urls: std::collections::BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub catalog_provider_ids: Vec<String>,
 }

@@ -305,6 +305,7 @@ import {
   canExpandCatalog,
   catalogProviders,
   chooseCatalogProvider,
+  chooseModelProtocol,
   chooseCustomCatalogProvider,
   closeModelForm,
   chooseDefaultModel,
@@ -4926,7 +4927,7 @@ function ModelProtocolField() {
         }))}
         onChange={format => {
           resetRemoteDiscovery();
-          updateDraft({ provider: format as (typeof PROVIDER_FORMATS)[number] });
+          chooseModelProtocol(format);
         }}
       />
     </View>

@@ -27,6 +27,7 @@ use crate::types::*;
 use anyhow::Result;
 use format::ApiFormat;
 use log::warn;
+use obf_agent_core::types::ai::opencode::Endpoint as OpenCodeEndpoint;
 use obf_agent_core::types::errors::{AiProviderError, ErrorCategory};
 use reqwest::Client;
 use std::time::Duration;
@@ -703,8 +704,8 @@ impl AIClient {
     }
 
     pub async fn list_models(&self) -> Result<Vec<RemoteModelInfo>> {
-        if let Some(plan) = crate::opencode_catalog::api_key_plan(&self.config.base_url) {
-            return crate::opencode_catalog::api_key_models(&self.client, plan).await;
+        if let Some(endpoint) = OpenCodeEndpoint::from_base(&self.config.base_url) {
+            return crate::opencode_catalog::api_key_models(&self.client, endpoint).await;
         }
         match ApiFormat::parse(&self.config.format)? {
             ApiFormat::OpenAIChat | ApiFormat::OpenAIResponses => {

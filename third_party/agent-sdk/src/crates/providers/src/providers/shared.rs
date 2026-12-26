@@ -526,32 +526,24 @@ pub(crate) fn is_generic_reasoning_preset(preset: &ReasoningPresetDescriptor) ->
     preset.execution_provider.as_deref() == Some(GENERIC_REASONING_PROVIDER_ID)
 }
 
-pub(crate) fn is_https_endpoint(raw: &str, host: &str, path: &str) -> bool {
-    reqwest::Url::parse(raw).ok().is_some_and(|url| {
+pub(super) fn official_https_url(raw: &str, host: &str) -> Option<reqwest::Url> {
+    reqwest::Url::parse(raw).ok().filter(|url| {
         url.scheme() == "https"
             && url.host_str() == Some(host)
             && url.port_or_known_default() == Some(443)
             && url.username().is_empty()
             && url.password().is_none()
-            && (url.path() == path
-                || url
-                    .path()
-                    .strip_prefix(path)
-                    .is_some_and(|suffix| suffix.starts_with('/')))
     })
 }
 
-/// Session affinity is a protocol requirement, independent of OAuth. API-key
-/// clients opt into this header alone at the official Zen/Go inference routes.
-fn uses_opencode_affinity(url: &str) -> bool {
-    ["/zen", "/inference"]
-        .iter()
-        .any(|root| is_https_endpoint(url, "opencode.ai", root))
-        && reqwest::Url::parse(url).ok().is_some_and(|url| {
-            ["/chat/completions", "/responses", "/messages"]
-                .iter()
-                .any(|wire| url.path().ends_with(wire))
-        })
+pub(crate) fn is_https_endpoint(raw: &str, host: &str, path: &str) -> bool {
+    official_https_url(raw, host).is_some_and(|url| {
+        url.path() == path
+            || url
+                .path()
+                .strip_prefix(path)
+                .is_some_and(|suffix| suffix.starts_with('/'))
+    })
 }
 
 /// OpenCode requires an affinity header even for standalone calls such as
@@ -561,7 +553,7 @@ pub(crate) fn prepare_request_context(
     client: &AIClient,
     context: Option<crate::types::ModelRequestContext>,
 ) -> Option<crate::types::ModelRequestContext> {
-    if !uses_opencode_affinity(&client.config.request_url)
+    if !super::opencode::uses_affinity(&client.config.request_url)
         || context
             .as_ref()
             .and_then(|context| context.prompt_cache_route_key.as_deref())
@@ -607,7 +599,7 @@ pub(crate) fn apply_affinity_headers(
     else {
         return builder;
     };
-    if !uses_opencode_affinity(url) {
+    if !super::opencode::uses_affinity(url) {
         return builder;
     }
     let Ok(value) = reqwest::header::HeaderValue::from_str(key) else {

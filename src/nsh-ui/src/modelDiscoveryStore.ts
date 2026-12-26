@@ -8,8 +8,10 @@ import { formatCount } from "./format";
 import { modelErrorReasons } from "./reviewRecovery";
 import { localizeHostError, tr, type MessageKey } from "./i18n";
 import {
+  catalogEndpointUrls,
   modelCatalog,
   modelCatalogProvider,
+  normalizeModelFormat,
   saveModelDraft,
   storedModels,
   parseDraftModelOptions,
@@ -187,14 +189,16 @@ export function buildTransientModelConfig(
   const parsedMaxTokens = Number(draft.maxTokens.trim());
   const headers = parseHeaderLines(draft.customHeaders);
   if (typeof headers === "string") return null;
-  // A saved provider can override the derived URL. A new connection uses the host default.
+  // Keep an override only while testing the same connection. After a protocol
+  // or base change, let the host derive the URL it would save.
   return {
     ...(draft.action === "editModel" ? source : {}),
     metadata: source?.metadata,
     custom_request_body: source?.custom_request_body,
     custom_request_body_mode: source?.custom_request_body_mode,
     responses_defaults: source?.responses_defaults,
-    request_url: source?.request_url,
+    request_url: source && source.base_url?.trim() === baseUrl && normalizeModelFormat(source.provider) === provider
+      ? source.request_url : undefined,
     custom_headers: headers,
     custom_headers_mode: draft.customHeadersMode,
     skip_ssl_verify: draft.skipSslVerify,
@@ -304,7 +308,8 @@ function discoveredMetadata(draft: ModelDraft, remotes: RemoteModelOption[]): Ma
   const others: ModelCatalogProvider[] = [];
   for (const provider of modelCatalog()) {
     const matchesEndpoint = provider.endpoints.some(ep =>
-      (base && ep.baseUrl.replace(/\/+$/, "").toLowerCase() === base) || ep.format.toLowerCase() === format,
+      ep.format.toLowerCase() === format ||
+      (base && catalogEndpointUrls(ep).some(url => url.replace(/\/+$/, "").toLowerCase() === base)),
     );
     if (matchesEndpoint) preferred.push(provider);
     else others.push(provider);
@@ -382,7 +387,9 @@ function catalogProvidersFor(draft: ModelDraft) {
   if (chosen) return providers.filter(provider => provider.id === chosen);
   const base = endpointKey(draft.baseUrl);
   if (!base) return [];
-  return providers.filter(provider => provider.endpoints.some(endpoint => endpointKey(endpoint.baseUrl) === base));
+  return providers.filter(provider => provider.endpoints.some(endpoint =>
+    catalogEndpointUrls(endpoint).some(url => endpointKey(url) === base),
+  ));
 }
 
 export function toggleDiscoveredModel(modelId: string): void {
