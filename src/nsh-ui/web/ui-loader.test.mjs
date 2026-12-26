@@ -539,6 +539,96 @@ function adapterTag(receipt, wrapped) {
   return `<script src="../../__CONTROLLER_COMPAT_FILE__" integrity="__CONTROLLER_COMPAT_INTEGRITY__" data-loader="${receipt}" data-wrapped="${wrapped ? 1 : 0}"></script>`;
 }
 
+test('a legacy host can switch cached bundles without dropping the controller adapter', async () => {
+  const { manifest } = bundle();
+  const world = environment();
+  const keys = new Set(['device', 'device-wrapped-v1']);
+  let probes = 0;
+  world.env.indexedDB = {
+    open(name) {
+      assert.equal(name, 'openbitfun-controller');
+      probes++;
+      const request = { result: {
+        close() {},
+        transaction(store, mode) {
+          assert.equal(store, 'keys');
+          assert.equal(mode, 'readonly');
+          const tx = { objectStore: () => ({
+            getKey: id => ({ result: keys.has(id) ? id : undefined }),
+          }) };
+          queueMicrotask(() => tx.oncomplete());
+          return tx;
+        },
+      } };
+      queueMicrotask(() => request.onsuccess());
+      return request;
+    },
+  };
+  const ui = loader.createUiLoader(world.env);
+  const urls = [];
+  for (const version of ['A', 'B']) {
+    const bytes = Buffer.from(`<html><head><title>${version}</title></head></html>`);
+    world.pool.set(sha(bytes), bytes);
+    const files = [file('index.html', bytes)];
+    const { bundleId } = await ui.storeManifest({ manifest: { ...manifest, version, files }, deviceId: 'desk-1' });
+    urls.push(SCOPE + bundleId + '/');
+  }
+  const [first, second] = urls;
+  const page = await ui.handle(navigate(first + '.obf-controller.html?wrapped=1'), '');
+  assert.match(await page.text(), /data-wrapped="1"/);
+  const index = second + 'index.html';
+  const raw = await ui.handle(get(index), 'client');
+  assert.equal(await raw.text(), '<html><head><title>B</title></head></html>');
+  const frame = await ui.handle({ ...navigate(index), destination: 'iframe' }, 'client');
+  assert.equal(await frame.text(), '<html><head><title>B</title></head></html>');
+  assert.equal(probes, 0);
+
+  // Old launchUiBundle opens index.html#device=desk-1. The worker may
+  // receive neither a fragment nor a referrer or client id after a restart.
+  const restarted = loader.createUiLoader(world.env);
+  const launch = (query = '') => restarted.handle({ ...navigate(index + query), destination: 'document' }, '');
+  const update = await launch();
+  assert.equal(update.status, 302);
+  assert.equal(update.headers.get('Location'), second + '.obf-controller.html?wrapped=1');
+  const target = await restarted.handle(navigate(update.headers.get('Location')), '');
+  assert.match(await target.text(), /data-wrapped="1".*<title>B<\/title>/);
+  assert.equal(target.headers.get('Content-Security-Policy'), raw.headers.get('Content-Security-Policy'));
+  assert.equal(world.fetched.length, 2);
+
+  // Do not cache the key format on a bundle across sign-out or re-enrollment.
+  keys.delete('device-wrapped-v1');
+  assert.equal((await launch()).headers.get('Location'), second + '.obf-controller.html');
+  assert.equal((await launch('?lang=fr&wrapped=1')).headers.get('Location'), second + '.obf-controller.html?lang=fr');
+  keys.clear();
+  assert.equal(await (await launch()).text(), '<html><head><title>B</title></head></html>');
+  assert.equal(probes, 4);
+});
+
+test('legacy navigation leaves a missing controller DB uncreated and reports storage failures', async () => {
+  const { manifest, index } = bundle();
+  const world = environment();
+  world.pool.set(sha(index), index);
+  let aborted = false;
+  world.env.indexedDB = {
+    open() {
+      const request = { transaction: { abort() { aborted = true; } } };
+      queueMicrotask(() => request.onupgradeneeded());
+      return request;
+    },
+  };
+  const ui = loader.createUiLoader(world.env);
+  const { bundleId } = await ui.storeManifest({ manifest, deviceId: 'desk-1' });
+  const request = { ...navigate(SCOPE + bundleId + '/index.html'), destination: 'document' };
+  const raw = await ui.handle(request, '');
+  assert.equal(aborted, true);
+  assert.equal(await raw.text(), index.toString());
+
+  world.env.indexedDB.open = () => { throw new Error('Storage unavailable'); };
+  const failure = await ui.handle(request, '');
+  assert.equal(failure.status, 302);
+  assert.equal(failure.headers.get('Location'), LAUNCHER + '#ui-error=unavailable&file=index.html&bundle=' + bundleId);
+});
+
 test('the controller entry verifies cached HTML, retains CSP and never changes the manifest file', async () => {
   const { manifest } = bundle();
   const html = '<!doctype html><html><head><title>Device</title></head><body></body></html>';

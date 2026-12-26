@@ -334,7 +334,7 @@
   // ── The loader (environment-free; the worker and the test give it one) ──
 
   /**
-   * `env`: `{ subtle, caches, records: { get(id), put(record), remove(id), all() },
+   * `env`: `{ subtle, caches, indexedDB, records: { get(id), put(record), remove(id), all() },
    * fetch(url, init), now(), scopeUrl, casUrl, launcherUrl, navigateClient(clientId, url, bundleId),
    * prefetch?: boolean }`.
    */
@@ -1392,6 +1392,26 @@
         // Not stored in this browser (cleared, or an old link): connect again.
         return navigation ? Response.redirect(env.launcherUrl, 302) : new Response("Unknown bundle", { status: 404 });
       }
+      // Previously shipped hosts switch bundles via index.html#device=...
+      // without the adapter flag. A navigation may have no referring client,
+      // so check the current key format even after a worker restart.
+      const legacyEntry = parsed.path === "index.html" && parsed.path === record.manifest.entry;
+      if (navigation && request.destination === "document" && legacyEntry) {
+        let mode;
+        try {
+          mode = await controllerKeyMode(env.indexedDB);
+        } catch {
+          return Response.redirect(failureUrl({ reason: "unavailable", path: parsed.path }, bundleId), 302);
+        }
+        if (mode) {
+          // Leave the fragment unset so the browser carries #device across.
+          const target = new URL(`${bundleId}/${CONTROLLER_PAGE}`, env.scopeUrl);
+          target.search = new URL(request.url).search;
+          target.searchParams.delete("wrapped");
+          if (mode === "wrapped") target.searchParams.set("wrapped", "1");
+          return Response.redirect(target, 302);
+        }
+      }
       const servedHeaders = (path, size) => ({
         ...headersFor(path, size),
         "Server-Timing": `obf-worker;desc="${record.loaderReceipt}:${started}"`,
@@ -1451,6 +1471,33 @@
 
   // ── IndexedDB records (worker) ──
 
+  // Only inspect record names. Key material stays in the controller page.
+  async function controllerKeyMode(indexedDB) {
+    const db = await new Promise((resolve, reject) => {
+      const request = indexedDB.open("openbitfun-controller");
+      request.onupgradeneeded = () => {
+        // The controller owns schema creation on first sign-in.
+        request.transaction.abort();
+        resolve(null);
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    if (!db) return null;
+    try {
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction("keys", "readonly");
+        const store = tx.objectStore("keys");
+        const wrapped = store.getKey("device-wrapped-v1");
+        const native = store.getKey("device");
+        tx.oncomplete = () => resolve(wrapped.result ? "wrapped" : native.result ? "native" : null);
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }
+
   function idbRecords(indexedDB) {
     function open() {
       return new Promise((resolve, reject) => {
@@ -1493,6 +1540,7 @@
     const loader = createUiLoader({
       subtle: worker.crypto.subtle,
       caches: worker.caches,
+      indexedDB: worker.indexedDB,
       records: idbRecords(worker.indexedDB),
       fetch: (url, init) => worker.fetch(url, init),
       now: () => Date.now(),
