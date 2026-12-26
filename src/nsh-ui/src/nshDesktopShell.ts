@@ -13,17 +13,14 @@ import { startPermissionGuideWindow } from "./permissionGuideWindow";
 import { remoteDesktopWindowFocused, startRemoteDesktopWindow } from "./remoteDesktopWindow";
 import { compactChatMode, compactChatOpen } from "./miniAppChatBridge";
 import { tr } from "./i18n";
-import { effectiveKeystroke, isCaretShortcut, keystrokeReservedHere, SHORTCUT_DEFINITIONS } from "./shortcutsStore";
+import { bindAppShortcut, effectiveKeystroke, isCaretShortcut, keystrokeReservedHere, SHORTCUT_DEFINITIONS, shortcutRecording } from "./shortcutsStore";
 import { layout, macWindowControlsInset, macWindowTitleBarHeight } from "./theme";
 import type { FileDialogOptions, ShellActions, WindowChromeSink, WindowShell } from "./windowShell";
 
 export interface NshDesktopShellDeps {
   onReopen?: (listener: () => void) => () => void;
   readPointer?: import("./windowShell").ReadDesktopPointer;
-  /**
-   * The folder picker. NSH has a file picker but no folder picker, so the
-   * native host supplies one; without it the picker is refused with a reason.
-   */
+  /** The desktop host returns the local path selected through NSH's native folder dialog. */
   pickDirectory?: (options: { title: string; defaultPath?: string }) => Promise<string | null>;
   saveTextFile?: NonNullable<WindowShell["textFileExport"]>["run"];
   saveFileStream?: (optionsJson: string) => Promise<string>;
@@ -158,11 +155,21 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
   }
 
   function menuShortcut(id: string, fallback: string): string | undefined {
+    if (shortcutRecording()) return undefined;
     const def = SHORTCUT_DEFINITIONS.find(item => item.id === id);
     const chord = def ? effectiveKeystroke(def) : fallback;
     // Native menu accelerators can run before the field editor. Route navigation
     // remaps through the focus-aware keymap, keeping the menu action clickable.
     return chord && !isCaretShortcut(chord) && !keystrokeReservedHere(chord) ? chord : undefined;
+  }
+
+  // RichEditor passes unused chords to the keymap without trying the native
+  // menu. Keep the key binding under the menu effect so it follows remaps,
+  // recording and Remote Desktop focus. Only the keymap tracks editor focus.
+  function menuAction(id: string, label: string, fallback: string, onSelect: () => void): MenuItem {
+    const shortcut = menuShortcut(id, fallback);
+    if (shortcut) effect(() => bindAppShortcut(id, shortcut, onSelect));
+    return { label, shortcut, onSelect };
   }
 
   function buildApplicationMenu(actions: ShellActions): MenuItem[] {
@@ -199,14 +206,10 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
             },
           },
           { type: "separator" },
-          {
-            label: tr("shell.menu.settings"),
-            shortcut: menuShortcut("scene.openSettings", "mod+,"),
-            onSelect: () => {
-              ensureMainWindowVisible();
-              actions.openSettings();
-            },
-          },
+          menuAction("scene.openSettings", tr("shell.menu.settings"), "mod+,", () => {
+            ensureMainWindowVisible();
+            actions.openSettings();
+          }),
           { type: "separator" },
           os === "macos" && { label: tr("shell.menu.hide"), role: "hide" },
           os === "macos" && { label: tr("shell.menu.hideOthers"), role: "hideOthers" },
@@ -218,14 +221,10 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       {
         label: tr("shell.menu.file"),
         submenu: [
-          {
-            label: tr("nav.newSession"),
-            shortcut: menuShortcut("chat.newSession", "mod+n"),
-            onSelect: () => {
-              ensureMainWindowVisible();
-              actions.newSession();
-            },
-          },
+          menuAction("chat.newSession", tr("nav.newSession"), "mod+n", () => {
+            ensureMainWindowVisible();
+            actions.newSession();
+          }),
           {
             label: tr("nav.newWorkspace"),
             onSelect: () => {
@@ -263,7 +262,7 @@ export function createNshDesktopShell(deps: NshDesktopShellDeps = {}): WindowShe
       {
         label: tr("shell.menu.view"),
         submenu: [
-          { label: tr("nav.toggleSidebar"), shortcut: menuShortcut("panel.toggleLeft", "mod+b"), onSelect: () => actions.toggleSidebar() },
+          menuAction("panel.toggleLeft", tr("nav.toggleSidebar"), "mod+b", () => actions.toggleSidebar()),
           { label: tr("shortcuts.action.sidePane"), shortcut: menuShortcut("panel.toggleRight", "mod+j"), onSelect: () => actions.toggleSidePane?.() },
           { label: tr("shortcuts.action.terminal"), shortcut: menuShortcut("panel.toggleTerminal", "ctrl+`"), onSelect: () => actions.toggleTerminal?.() },
           { type: "separator" },

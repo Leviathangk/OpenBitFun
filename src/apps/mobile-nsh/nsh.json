@@ -71,10 +71,10 @@
   "dependencies": {
     "nsh-platform-harmonyos": {
       "github": "huacnlee/nsh-platform-harmonyos",
-      "rev": "b36cb2f9a8702b5251850fcc193c3c39e359af41"
+      "rev": "ffe4c244dcf343b3effebe80470b0e0a92ae986b"
     },
     "nsh-extra": {
-      "version": "^0.11.0",
+      "version": "^0.11.1",
       "features": [
         "share"
       ]

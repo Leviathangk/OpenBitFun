@@ -241,7 +241,6 @@ import {
   keybindingOverrides,
   loadKeybindings,
   markdownVisualFocused,
-  registerShortcutAction,
   shortcutDefinition,
   shortcutLabelFor,
   shortcutRecording,
@@ -2795,15 +2794,6 @@ function runShellShortcut(id: string): void {
 }
 
 function bindShellShortcuts(): void {
-  // Register every shell shortcut on the action stack so focused RichEditors
-  // (PromptReferenceEditor, MarkdownDocumentEditor) can forward them on desktop and web.
-  for (const shortcut of SHELL_SHORTCUTS) {
-    cleanup(registerShortcutAction(shortcut.id, () => {
-      if (shortcut.enabled?.() === false) return false;
-      shortcut.run();
-      return true;
-    }));
-  }
   // A native application menu carries some of these keys itself; binding them
   // again would run the action twice.
   const menuOwned = shellMenuShortcutIds();

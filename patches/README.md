@@ -52,13 +52,39 @@ selection and heavy-output verification are documented in
 [`tests/e2e/AGENTS.md`](../tests/e2e/AGENTS.md); results and outstanding work are
 tracked in the [workload report](../docs/performance/06-workload-residency-baseline-2026-11-05.md).
 
-## NSH `v0.11.0` minimal patches
+## NSH `v0.11.1` minimal patches
 
-OpenBitFun pins the official `longbridge/nsh` `v0.11.0` release (GitHub Release
-CLI + `crates.io` `=0.11.0` crates) and keeps only product-essential patches
-under `patches/nsh-0.11.0/`.
+OpenBitFun pins the official `longbridge/nsh` `v0.11.1` release (GitHub Release
+CLI + `crates.io` `=0.11.1` crates) and keeps only product-essential patches
+under `patches/nsh-0.11.1/`.
 
-Retired in `v0.11.0` (shipped upstream in `longbridge/nsh` `v0.11.0`):
+Review of the [0.11.1 release](https://github.com/longbridge/nsh/releases/tag/v0.11.1)
+and the published sources led to the following removals.
+
+- macOS keeps a never-shown host window hidden during Dock reopen and handles
+  minimized windows ([#7582](https://github.com/longbridge/nsh/pull/7582),
+  [#7709](https://github.com/longbridge/nsh/pull/7709)).
+- The Web encoder omits zero depth rotations for flat motion and retains
+  the axes needed by keyframes ([#7996](https://github.com/longbridge/nsh/pull/7996)).
+  The player no longer rewrites CSS transforms.
+- RichEditor passes unused shortcuts to app bindings
+  ([#7917](https://github.com/longbridge/nsh/pull/7917),
+  [#7990](https://github.com/longbridge/nsh/pull/7990)). The composer and
+  Markdown editor no longer mirror the app's shortcut table. The native
+  desktop menu also binds New Session, Settings and Toggle Sidebar to the
+  keymap. RichEditor can pass unused keys to the keymap only. The same
+  bindings are suspended while recording shortcuts or using Remote Desktop.
+- The desktop browser uses `WebViewRef.evaluate` for script results. The old
+  macOS timeout did not reproduce on 0.11.1, including off-screen pages.
+  OpenBitFun still normalizes JSON completion values and cancels outstanding
+  requests when a page closes or navigates. Live views check the full
+  serialized result against the native 1 MiB limit and report `tooLarge`
+  with page metadata.
+- The pinned HarmonyOS adapter now handles keyboard shortcut focus
+  ([#90](https://github.com/huacnlee/nsh-platform-harmonyos/pull/90)).
+
+The following fixes shipped upstream and were retired in `v0.11.0`.
+
 - Web input text guard ([longbridge/nsh#5973](https://github.com/longbridge/nsh/pull/5973)).
   The core queues text runs only for text blocks, including after an offscreen
   input returns to view following a resize.
@@ -76,6 +102,10 @@ against the pinned crates.io release checksums. HarmonyOS uses the commit in
 `src/apps/mobile-nsh/nsh.lock`. Update these patches together with the NSH pin
 in `scripts/ci/install-nsh.mjs`.
 
+The desktop [QuickJS standard library override](../third_party/quickjs-jit-stdlib/OPENBITFUN-PATCH.md)
+is maintained separately. NSH 0.11.1 still requires exactly `quickjs-jit-stdlib`
+0.15.3, so the compatibility fix remains necessary.
+
 ### Desktop `dev:server` restart exit code (`macos.patch`, `windows.patch`, `linux.patch`)
 
 When running under `pnpm run desktop:dev` (`OPENBITFUN_NSH_DEV_SERVER` set), an
@@ -83,22 +113,9 @@ in-app restart request exits with status code `75` so
 `scripts/desktop-nsh-dev.mjs` relaunches the runner against the existing dev
 server instead of quitting.
 
-### macOS Dock reopen (`macos.patch`)
-
-In NSH 0.11.0, reopening from the Dock with no visible windows brings the
-empty AppKit host forward before the app handles `reopen`. The main window
-created by `mount(App)` is separate from that host. The patch leaves the host
-hidden and lets OpenBitFun restore its existing main or compact chat window.
-Recovery for a stopped runner or engine stays unchanged.
-
-Drop this patch when upstream keeps the host hidden on Dock reopen. To check
-on macOS, close the main window with the red button, then click the Dock icon.
-Repeat with no other windows open. Each time, only the original window should
-return. The headless shell tests cannot see the native host window.
-
 ### macOS scrollbar placement during layout and animation (`macos.patch`)
 
-NSH 0.11.0 moves a scrollbar inward when a parent clips the scroll view.
+NSH 0.11.1 moves a scrollbar inward when a parent clips the scroll view.
 Opening a split can leave that offset in place after the pane slides into
 view. A resize can also pin the bar before the child gets its final frame.
 The patch updates native indicators and pinned bars after placement, once
@@ -113,11 +130,12 @@ runtime=$(node --input-type=module -e 'import { platformSource } from "./scripts
 work=$(mktemp -d)
 cp -R "$runtime" "$work/macos"
 (cd "$work/macos" && NSH_SCROLLBAR_PINNING_CHECK_ONLY=1 cargo test --locked --test native -- --ignored)
+(cd "$work/macos" && NSH_DOCK_REOPEN_CHECK_ONLY=1 cargo test --locked --test native -- --ignored)
 ```
 
 ### Windows DirectWrite 125% hinting threshold (`windows.patch`)
 
-Upstream `nsh-platform-windows` `0.11.0` switches smoothed text from
+Upstream `nsh-platform-windows` `0.11.1` switches smoothed text from
 `DWRITE_RENDERING_MODE_DEFAULT` to `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC` at
 `scale > 1.01` (125% DPI). Keeping `DWRITE_RENDERING_MODE_DEFAULT` through 125%
 (`scale < 1.49`) lets DirectWrite follow TrueType-hinted UI fonts' `gasp` tables
@@ -127,22 +145,21 @@ at both 100% (96 DPI) and 125% (120 DPI), switching to symmetric antialiasing at
 
 ### Web runtime (`web.patch`)
 
-The web player omits zero-degree X/Y rotations from flat transforms
-([longbridge/nsh#7996](https://github.com/longbridge/nsh/pull/7996)).
-It also releases the compositor layers of small vector icons after 500 ms
+The web player releases the compositor layers of small vector icons after 500 ms
 at rest ([longbridge/nsh#7995](https://github.com/longbridge/nsh/pull/7995)).
 A GPU canvas can read back pixels synchronously inside `toBlob`. The player
 yields after 4 ms of work or 32 starts in a frame, whichever comes first.
 A single readback can take longer. The canvas stays visible through the
 asynchronous read and decode, and returns on the next draw or zoom.
 Fractional sizes in points or pixels, animated slots, text and images keep
-their canvas. Check both upstream changes when upgrading.
+their canvas. Recheck #7995 when upgrading.
 
 The web player also caches the offset of a clipped scrollbar. As on macOS,
 a sliding pane can leave the bar over the text. The patch reads the visible
 edges of affected scroll views together after a mount batch, then places the
 bars. It follows browser animations that move those views between batches.
-When upgrading, check split entry, pane swaps and resizing without scrolling.
+Sleeping screens defer measurement until they wake. When upgrading, check
+split entry, pane swaps, wake-up and resizing without scrolling.
 
 Verify the web runtime (including upstream's LAN `randomUUID` fix) with:
 
@@ -150,15 +167,23 @@ Verify the web runtime (including upstream's LAN `randomUUID` fix) with:
 node --test scripts/nsh-motion-runtime.test.mjs
 ```
 
+### Android loopback policy (`android-manifest.rs`)
+
+The stock Android runtime needs no patch. NSH's packaged AppActivity still
+lacks the loopback-only network policy of DevActivity. During resource linking,
+`scripts/package-mobile-nsh.mjs` attaches the app's `openbitfun_loopback.xml`
+for the local Remote Desktop tunnel. Remove the wrapper when NSH supports
+that policy for packaged apps without enabling app-wide cleartext traffic.
+
 ### HarmonyOS mobile adapter (`harmonyos.patch`)
 
 `harmonyos.patch` applies to the separately locked
 [`huacnlee/nsh-platform-harmonyos`](https://github.com/huacnlee/nsh-platform-harmonyos)
-adapter, and has two parts:
+adapter at [`ffe4c244`](https://github.com/huacnlee/nsh-platform-harmonyos/commit/ffe4c244dcf343b3effebe80470b0e0a92ae986b). It has two parts.
 
 - OpenBitFun's launcher icon, device types, keyboard resize, fullscreen video
   gesture, and base64 data-URL media fixes.
-- A port of the adapter from NSH `0.10` to `0.11`, its version included, since
+- A port of the adapter from NSH `0.10` to `0.11.1`, its version included, since
   the adapter retargets an app's `nsh-*` requirements to its own version. It
   adds polygon clip paths and shader transitions that turn around, and moves
   folder picking to file dialogs. Not ported, as OpenBitFun uses neither:
@@ -172,5 +197,5 @@ tests cover the packager; run them in a checkout of the locked revision with the
 patch applied:
 
 ```sh
-cargo test --workspace
+cargo test --locked --workspace
 ```

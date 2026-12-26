@@ -215,7 +215,7 @@ The package script attaches `android/res/xml/openbitfun_loopback.xml` before
 NSH signs the APK or App Bundle. It permits HTTP and WebSocket connections
 to `127.0.0.1` only. The temporary build directory links to the installed
 SDK and is removed after packaging. NSH's development host already allows
-loopback. A direct `nsh package` with NSH 0.11.0 skips this step and can
+loopback. A direct `nsh package` with NSH 0.11.1 skips this step and can
 produce `ERR_CLEARTEXT_NOT_PERMITTED` on the first frame.
 
 Standard Cargo builds keep the caller's `CARGO_TARGET_DIR`. With the
@@ -235,7 +235,7 @@ debug.openbitfun.mesh_disable_p2p 1` turns P2P off (relay only, like
 HarmonyOS packaging uses the community
 [`nsh-platform-harmonyos`](https://github.com/huacnlee/nsh-platform-harmonyos) module,
 pinned in `nsh.json` and `nsh.lock` to its NSH 0.10 release line.
-`patches/nsh-0.11.0/harmonyos.patch` ports that revision to NSH 0.11, so the
+`patches/nsh-0.11.1/harmonyos.patch` ports that revision to NSH 0.11.1, so the
 adapter and OpenBitFun's own crates build against one NSH version. Always package
 through `pnpm run mobile-nsh:package:harmonyos`, which stages the patched
 adapter; a direct `nsh package` uses the unpatched one. Install the Rust target

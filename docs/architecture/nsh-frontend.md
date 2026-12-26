@@ -166,7 +166,7 @@ process.
   display language orders installed Simplified and Traditional Chinese fallback
   families. Chinese text requires a system font with those glyphs, such as
   Microsoft YaHei UI / Microsoft JhengHei UI on Windows or Noto Sans CJK on
-  Linux. On Windows, `patches/nsh-0.11.0/windows.patch` keeps DirectWrite in
+  Linux. On Windows, `patches/nsh-0.11.1/windows.patch` keeps DirectWrite in
   `DWRITE_RENDERING_MODE_DEFAULT` through 125% (`scale < 1.49`) so 100% and
   125% execute each font's `gasp` and TrueType hinting bytecode before
   switching to `DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC` at 150%+. Windows
@@ -596,13 +596,13 @@ platform-specific capabilities:
 
 The native desktop runner (`src/apps/desktop-nsh/native/Cargo.toml`) and mobile
 native module (`src/apps/mobile-nsh/native/Cargo.toml`) pin the `nsh-*` crates
-to `=0.11.0` (`v0.11.0`) and declare `rust-version = "1.97"`. The matching
+to `=0.11.1` (`v0.11.1`) and declare `rust-version = "1.97"`. The matching
 pinned NSH CLI (`scripts/ci/install-nsh.mjs`) is downloaded (SHA-256 verified)
 and installed automatically by `pnpm install`:
 
 - `pnpm install` runs `node scripts/ci/install-nsh.mjs --postinstall`, which
-  reuses an existing matching `v0.11.0` installation if present or downloads
-  the pinned `v0.11.0` release archive into `~/.nsh/bin`, then links/shims it
+  reuses an existing matching `v0.11.1` installation if present or downloads
+  the pinned `v0.11.1` release archive into `~/.nsh/bin`, then links/shims it
   into `node_modules/.bin/nsh`. `pnpm-workspace.yaml` sets
   `optimisticRepeatInstall: false` so `pnpm install` still runs `postinstall`
   on existing checkouts after pulling an NSH bump even when `pnpm-lock.yaml` is
@@ -656,17 +656,17 @@ generated `.d.ts` contracts. Check every item below in the same change:
    - Read the upstream NSH changes and inspect the upstream crate sources
      **before** rebasing. Drop any patch or workaround that upstream has
      already shipped instead of carrying dead patches forward.
-   - Rebase remaining minimal patches (`OPENBITFUN_NSH_DEV_SERVER` exit code
-     `75`, Windows 125% DirectWrite hinting threshold and file-dialog working
-     directory, `web.patch` layer savings for flat transforms and small
-     canvases, and `harmonyos.patch`) into
+   - Rebase the remaining patches (development restart exit code `75`,
+     Windows 125% DirectWrite hinting, macOS and web scrollbar placement,
+     idle web canvas snapshots, the Android loopback manifest and the
+     HarmonyOS adapter) into
      `patches/nsh-<version>/`, and delete the previous `patches/nsh-<old>/`
      directory. Prefer an adapter revision that supports the new NSH over the
      version port in `harmonyos.patch`, and drop that part once there is one.
    - Re-check tracked upstream workarounds and platform shims against the new
      NSH source to retire any that upstream has resolved:
      - `src/nsh-ui/src/ui/PromptReferenceEditor.tsx` (macOS initial sink priming
-       on `autoFocus` with non-empty text — still required on `0.11.0`)
+       on `autoFocus` with non-empty text — still required on `0.11.1`)
      - `src/apps/desktop-nsh/native/src/file_dialogs.rs` (the bridge's
        directory, file and export dialogs, over NSH's `file_dialog()`: exports
        are written by Rust, so JS needs no `fs.write` grant)
@@ -676,12 +676,19 @@ generated `.d.ts` contracts. Check every item below in the same change:
      - `src/apps/desktop-nsh/native/src/runner/genui_card.rs` (nested `AppView`
        cards on macOS only — compiled under `#[cfg(target_os = "macos")]`;
        Windows and Linux `register_native_cards()` currently return `false`)
-     - `src/nsh-ui/src/browserStore.ts` (cross-platform `injectJavaScript` +
-       `postMessage` evaluation wrapper; re-verify macOS `WebViewRef.evaluate`
-       on real macOS hardware before retiring)
+     - `src/nsh-ui/src/browserStore.ts` (native `WebViewRef.evaluate` since
+       0.11.1). Check off-screen pages, undefined and Promise results,
+       navigation and close. Keep the live preview's serialized byte limit
+       in `src/apps/desktop/src/native_browser.rs` aligned with NSH.
+     - `src/nsh-ui/host.js` (`prepareBundleRealm`). The Web player still
+       starts the app inside an empty iframe. Recheck whether the player can
+       load it from a URL under the UI loader's service worker scope.
+     - `third_party/quickjs-jit-stdlib/OPENBITFUN-PATCH.md` (the desktop
+       override for NSH's exact 0.15.3 dependency). Remove it once NSH's
+       selected version supports stable RSA.
      - `src/nsh-ui/src/ui/terminalColors.ts` (ANSI 16-color SGR rewriter with
        separate `foreground` / `foregroundOnColor` / `background` palettes +
-       DEC 2004 bracketed paste tracker — `nsh-base 0.11.0` ships a flat
+       DEC 2004 bracketed paste tracker — `nsh-base 0.11.1` ships a flat
        `Terminal.palette` prop `#6306`, so the contrast-preserving split and
        bracketed paste tracker remain required)
 4. **Refresh `.nsh/types` & audit API/behavior changes**:
@@ -701,7 +708,8 @@ generated `.d.ts` contracts. Check every item below in the same change:
    - `nsh check src/apps/desktop-nsh && nsh check src/apps/mobile-nsh && nsh check design-system/packages/nsh-ui`
    - `cargo test --manifest-path src/apps/mobile-nsh/native/Cargo.toml`
    - Focused `nsh test` suites covering affected `src/nsh-ui/test/*.test.tsx`
-     surfaces.
+     surfaces. From `src/nsh-ui`, run `nsh test --target web test/rich-editor-shortcuts.test.tsx`
+     to verify focus changes and shortcut dispatch in a browser.
 
 ## Verification
 
@@ -1299,7 +1307,7 @@ body, so they go through `invokeCommand` like the rest of the settings surface.
 
 ## Risks and open decisions
 
-- NSH is pinned at `0.11.0` (`v0.11.0`): APIs can still change across 0.x
+- NSH is pinned at `0.11.1` (`v0.11.1`): APIs can still change across 0.x
   releases, and `.nsh/types` is generated truth. Re-run `nsh check` after
   toolchain updates. Keep capabilities explicit in `src/apps/desktop-nsh/nsh.json`
   and `src/nsh-ui/nsh.json` (which grant `application`, `clipboard`, `picker`,
