@@ -1,6 +1,22 @@
 # Frequently asked questions
 
-Find out what the MIT license covers, when you need an account, where session data lives, and how to reconnect after an upgrade.
+Check supported platforms and models, what the MIT license covers, when you need an account, where session data lives, and how to reconnect after an upgrade.
+
+## What is OpenBitFun?
+
+OpenBitFun is an open-source AI agent workspace for software development. An agent can read and edit project files, run terminal commands and tests, and show you the changes for review. You can work in the desktop app or the command line, then follow the same session from a phone or browser.
+
+## Which platforms does OpenBitFun support?
+
+The desktop app and CLI run on macOS (Apple silicon and Intel), Windows (x64), and Linux (x64 and ARM64). Phone apps for Android, iOS, and HarmonyOS control a computer that runs Desktop or the CLI daemon. Check [GitHub Releases](https://github.com/openBitFun/OpenBitFun/releases) for the packages published with each version. The [mobile guide](https://github.com/openBitFun/OpenBitFun/blob/main/src/apps/mobile-nsh/README.md) explains how to build the phone apps from source.
+
+## Which AI models can I use?
+
+Add a built-in provider or a custom endpoint with your own credentials. Custom endpoints can use the OpenAI chat completions, OpenAI responses, Anthropic messages, or Gemini generateContent format. You can assign different models as Primary, Fast, and Economy defaults. See [Models and providers](https://docs.openbitfun.com/reference/setting.ai.models/) for the setup steps.
+
+## Can I use OpenBitFun with Claude Code, Codex, or Cursor?
+
+Yes. OpenBitFun finds existing work from Claude Code, Codex, OpenCode, Cursor, DeepSeek Harness, Pi, and Zcode. Discovered Skills are available to use, and past sessions continue on independent branches. You can import MCP servers and Hooks after reviewing conflicts. See [the compatibility reference](https://docs.openbitfun.com/reference/feature.ecosystem-compatibility/).
 
 ## Is OpenBitFun open source? What costs extra?
 

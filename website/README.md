@@ -33,37 +33,41 @@ pnpm --dir website run docs:preview
 pnpm run theme:color-audit:website
 ```
 
-`website:build` builds both sites. `docs:build` builds only the docs and homepage metadata without packaging NSH. `docs:preview` serves the docs at <http://127.0.0.1:4175/>.
+`website:build` builds both sites. `docs:build` builds only the docs and landing pages without packaging NSH. `docs:preview` serves the docs at <http://127.0.0.1:4175/>.
 
 ## Immutable Release Deployment
 
 The Playbook build emits `dist/release.json` containing an immutable `releaseId` hashed from the catalog digest, website sources, design tokens, theme CSS, and brand assets. Deploy each `dist/` output into an immutable `releases/<releaseId>/` directory and atomically repoint the `current` symlink.
 
-### Docs and homepage metadata
+### Docs and landing pages
 
 Publish `website/docs/dist/` as a separate versioned release. Keep the release root private and expose only these outputs.
 
 | Output | Use |
 | --- | --- |
-| `site/` | Document root for the docs host. Serve directory indexes, return 404 for missing paths, and map `.md` to `text/markdown; charset=utf-8`. |
+| `site/` | Document root for the docs host. Serve directory indexes, redirect page paths to their trailing slash, return 404 for missing paths, and map `.md` to `text/markdown; charset=utf-8`. |
 | `main/` | Serve only `/llms.txt`, `/robots.txt` and `/sitemap.xml` from here on the main host, ahead of the SPA fallback. |
-| `head.en.html`, `head.zh.html` | Metadata for the exact English and Chinese homepage routes. |
-| `head.en.conf`, `head.zh.conf` | Equivalent Nginx `sub_filter` includes for a static SPA. Each inserts the corresponding fragment immediately before `</head>`. Use one insertion method. |
+| `landing/*.conf` | Nginx `sub_filter` includes for the home and download pages in each language. They set the language, title, description, social and product metadata, and put a readable summary in the app root. |
 
-For Nginx with `http_sub_module`, use the site's existing document root and scope each include to exactly one route. Leave the shared HTML shell, asset rules and download routes intact. The following example assumes a dedicated main host.
+The main site is a separate single-page app that serves one HTML shell for every route. For Nginx with `http_sub_module`, use its existing document root and scope each include to exactly one route. Leave the shared HTML shell and asset rules intact. The app replaces the summary when it renders. Page content lives in `docs/landing.mjs`, together with the shell text that the edits match. If the main site changes that text, Nginx skips the edit without an error, so update `shell` and publish the docs again. The following example assumes a dedicated main host and shows the English home page. Repeat the exact location for `/zh` (`zh.conf`), `/download` (`en.download.conf`) and `/zh/download` (`zh.download.conf`).
 
 ```nginx
 location = / {
     try_files /index.html =404;
-    include /srv/example-docs/current/head.en.conf;
+    include /srv/example-docs/current/landing/en.conf;
 }
-location = /zh {
-    try_files /index.html =404;
-    include /srv/example-docs/current/head.zh.conf;
+location = /zh/          { return 301 https://example.com/zh$is_args$args; }
+location = /download/    { return 301 https://example.com/download$is_args$args; }
+location = /zh/download/ { return 301 https://example.com/zh/download$is_args$args; }
+location = /index.html {
+    # The SPA fallback also reaches this file. Redirect only direct requests.
+    if ($request_uri ~ ^/index\.html) { return 301 https://example.com/$is_args$args; }
 }
 location = /llms.txt   { root /srv/example-docs/current/main; charset utf-8; }
 location = /robots.txt { root /srv/example-docs/current/main; charset utf-8; }
 location = /sitemap.xml { root /srv/example-docs/current/main; }
 ```
 
-Validate the candidate configuration and compare the homepage responses with the original shell after stripping the exact fragments. Check that both download routes remain byte-identical. Test the configuration with `nginx -t` and reload Nginx after switching releases, since it reads includes at configuration time. To roll back, restore the previous symlink and reload after validation.
+`sub_filter` needs an uncompressed upstream response. Nginx can still compress its own output. Test the configuration with `nginx -t` and reload Nginx after switching releases, since it reads includes at configuration time. Then request all four landing pages and check that each has its own title, one canonical link and a `main` element, and that the app still starts. Check that other routes still return the original shell. To roll back, restore the previous symlink and reload after validation.
+
+Build from a full Git clone. Modification dates in the pages and sitemaps come from the latest commit of each source file.

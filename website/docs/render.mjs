@@ -1,8 +1,8 @@
 import { Marked } from 'marked';
 import { escapeShortcuts } from './content.mjs';
-import { docs, main, repository, escapeHtml as html, jsonLd, software, productId } from './discovery.mjs';
+import { docs, main, repository, escapeHtml as html, jsonLd, socialMeta, software, productId } from './discovery.mjs';
 
-function renderArticle(source) {
+export function renderArticle(source) {
   const sections = [];
   const markdown = new Marked({
     gfm: false,
@@ -24,6 +24,17 @@ function renderArticle(source) {
   return { body: markdown.parse(escapeShortcuts(source)), sections };
 }
 
+// Each FAQ section is one question followed by its complete answer.
+function questions(source) {
+  return source.split(/^## /mu).slice(1).map(section => {
+    const [question, ...answer] = section.split('\n');
+    return {
+      '@type': 'Question', name: question,
+      acceptedAnswer: { '@type': 'Answer', text: renderArticle(answer.join('\n')).body.trim() },
+    };
+  });
+}
+
 export function renderPage(edition, page, playbook) {
   const { locale, root, t, home, pages } = edition;
   const { body, sections } = renderArticle(page.body);
@@ -40,8 +51,11 @@ export function renderPage(edition, page, playbook) {
   }).join('\n');
   const anchors = sections.map(({ id, text }) => '<a href="#' + id + '">' + html(text) + '</a>').join('\n');
   const entity = page === home ? software(locale) : {
-    '@type': 'TechArticle', headline: page.title, description: page.description, url, inLanguage: lang,
+    '@type': page.questions ? 'FAQPage' : 'TechArticle',
+    headline: page.title, description: page.description, url, inLanguage: lang, dateModified: page.modified,
     about: { '@id': productId }, isPartOf: { '@type': 'WebSite', name: 'OpenBitFun Docs', url: docs + '/' },
+    publisher: { '@type': 'Organization', name: 'OpenBitFun', url: main + '/' },
+    ...(page.questions && { mainEntity: questions(page.body) }),
   };
 
   return `<!doctype html>
@@ -51,10 +65,7 @@ export function renderPage(edition, page, playbook) {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${html(title)}</title>
 <meta name="description" content="${html(page.description)}">
-<meta property="og:title" content="${html(title)}">
-<meta property="og:description" content="${html(page.description)}">
-<meta property="og:url" content="${url}">
-<meta property="og:type" content="${page === home ? 'website' : 'article'}">
+${socialMeta({ locale, title, description: page.description, url, type: page === home ? 'website' : 'article' })}
 <link rel="canonical" href="${url}">
 <link rel="alternate" hreflang="en" href="${docs + enPath}">
 <link rel="alternate" hreflang="zh-CN" href="${docs + zhPath}">
@@ -94,6 +105,7 @@ ${jsonLd(entity)}
     <h1>${html(page.title)}</h1>
     <p class="intro">${html(page.description)}</p>
     ${body}
+    ${page.modified ? `<p class="modified">${t('Updated', '更新于')} <time datetime="${page.modified}">${page.modified}</time></p>` : ''}
     <footer><a href="${root}">${home.title}</a><a href="/llms.txt">llms.txt</a><a href="${repository}">GitHub ↗</a></footer>
   </main>
   <nav class="outline" aria-label="${t('On this page', '本页内容')}"><p>${t('On this page', '本页内容')}</p>${anchors}</nav>

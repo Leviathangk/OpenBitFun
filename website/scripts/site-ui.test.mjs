@@ -82,6 +82,7 @@ test('Playbook links to the official docs and exposes bilingual scenarios and pr
     for (const root of ['/', '/zh/']) {
       const docs = 'https://docs.openbitfun.com' + root + (entry ? 'reference/' + entry.id + '/' : '');
       assert.ok(main.querySelector('a[href="' + docs + '"]'), url);
+      assert.ok(document.querySelector('link[type="text/markdown"][href="' + docs + 'index.md"]'), url);
     }
     return main;
   }

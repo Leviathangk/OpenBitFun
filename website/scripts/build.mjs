@@ -8,7 +8,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { packageNshWebSurface } from '../../scripts/package-nsh-web-surface.mjs';
-import { docs } from '../src/links.js';
+import { docs, documentationUrl } from '../src/links.js';
 import { normalizePlaybookCatalog } from '../src/playbook-data.js';
 import { escapeHtml, reader } from './playbook-reader.mjs';
 
@@ -52,6 +52,8 @@ function renderPage(shell, catalog, { title, description, url, pageData, assetVe
     .replace('</head>', () => [
       ...metadata,
       '<link rel="canonical" href="' + escapeHtml(url) + '">',
+      ...[['zh', 'zh-CN'], ['en', 'en']].map(([language, lang]) =>
+        '<link rel="alternate" type="text/markdown" hreflang="' + lang + '" href="' + documentationUrl(language, entry?.id) + 'index.md">'),
       '<link rel="describedby" href="' + docs + '/llms.txt">',
       '<link rel="icon" href="/assets/openbitfun.png">',
       '<link rel="stylesheet" href="/assets/design-tokens.css?v=' + assetVersion + '">',

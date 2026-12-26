@@ -9,14 +9,20 @@ function page(path, markdown) {
   return { path, title: heading.slice(2), description: intro, body: body.join('\n') };
 }
 
-export async function readEdition(locale, catalog) {
+export async function readEdition(locale, catalog, dates = new Map()) {
   const zh = locale === 'zh';
   const root = zh ? '/zh/' : '/';
   const t = (en, cn) => zh ? cn : en;
   const field = (entry, key) => entry[key + (zh ? 'Zh' : 'En')];
   const reference = root + 'reference/';
-  const guides = await Promise.all(guideSlugs.map(async slug =>
-    page(root + slug + '/', await readFile(new URL('./content/' + locale + '/' + slug + '.md', import.meta.url), 'utf8'))));
+  const guides = await Promise.all(guideSlugs.map(async slug => {
+    const file = 'content/' + locale + '/' + slug + '.md';
+    return {
+      ...page(root + slug + '/', await readFile(new URL(file, import.meta.url), 'utf8')),
+      modified: dates.get('website/docs/' + file),
+      questions: slug === 'faq',
+    };
+  }));
 
   const entries = new Map(catalog.capabilities.map(entry => [entry.id, entry]));
   const link = entry => '[' + field(entry, 'title') + '](' + reference + entry.id + '/)';
@@ -39,6 +45,7 @@ export async function readEdition(locale, catalog) {
       path: reference + entry.id + '/',
       title: field(entry, 'title'),
       description: field(entry, 'summary').replaceAll('`', ''),
+      modified: dates.get('docs/interactive-capabilities/capabilities/' + entry.id + '.md'),
       body: [
         '## ' + t('Where to find it', '功能入口'),
         field(entry, 'entryPath'),

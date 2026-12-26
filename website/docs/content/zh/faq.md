@@ -1,6 +1,22 @@
 # 常见问题
 
-了解 MIT 许可的范围、模型费用、账号要求和数据存放位置，以及升级后如何重新连接设备。
+了解支持的平台和模型、MIT 许可的范围、账号要求和数据存放位置，以及升级后如何重新连接设备。
+
+## OpenBitFun 是什么？
+
+OpenBitFun 是面向软件开发的开源 AI 智能体工作区。智能体可以读写项目文件、执行终端命令、运行测试，并把改动交给你检查。你可以在桌面端或命令行里工作，再用手机或浏览器继续同一会话。
+
+## OpenBitFun 支持哪些平台？
+
+桌面端和 CLI 支持 macOS（Apple 芯片和 Intel）、Windows（x64）和 Linux（x64 和 ARM64）。Android、iOS 和鸿蒙手机应用用来控制运行桌面端或 CLI 守护进程的电脑。每个版本提供的安装包以 [GitHub Releases](https://github.com/openBitFun/OpenBitFun/releases) 为准。[移动端指南](https://github.com/openBitFun/OpenBitFun/blob/main/src/apps/mobile-nsh/README.md)介绍了如何从源码构建手机应用。
+
+## 可以使用哪些 AI 模型？
+
+你可以用自己的凭据添加内置供应商，或接入自定义端点。自定义端点支持 OpenAI chat completions、OpenAI responses、Anthropic messages 和 Gemini generateContent 格式。主模型、快速模型和经济模型可以分别指定，设置步骤见[模型与供应商](https://docs.openbitfun.com/zh/reference/setting.ai.models/)。
+
+## 可以和 Claude Code、Codex 或 Cursor 一起使用吗？
+
+可以。OpenBitFun 能发现 Claude Code、Codex、OpenCode、Cursor、DeepSeek Harness、Pi 和 Zcode 的已有内容。发现的 Skills 可以直接使用，历史会话会在独立分支上继续，MCP 服务器和 Hooks 在检查冲突后即可导入。详见[兼容性说明](https://docs.openbitfun.com/zh/reference/feature.ecosystem-compatibility/)。
 
 ## OpenBitFun 开源吗？哪些服务可能收费？
 

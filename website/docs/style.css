@@ -62,6 +62,8 @@ h2 { font-size: 1.42rem; letter-spacing: -.025em; margin: 2.4rem 0 .9rem; }
 h2 a:hover::after { content: ' #'; color: var(--openbitfun-color-content-muted); }
 .intro { font-size: 1.1rem; margin: 0 0 2rem; color: var(--openbitfun-color-content-secondary); }
 :lang(zh-CN) :is(h1, h2) { letter-spacing: 0; }
+.modified { margin-top: 3rem; font-size: .84rem; color: var(--openbitfun-color-content-secondary); }
+.modified + footer { margin-top: 1rem; }
 ul, ol { padding-left: 1.5rem; }
 li { margin: .5rem 0; padding-inline-start: .2rem; }
 li::marker { color: var(--openbitfun-color-content-muted); }
