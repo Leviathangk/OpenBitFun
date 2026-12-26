@@ -339,6 +339,7 @@ import {
   unreadNotificationCount,
 } from "./src/notificationStore";
 import { SessionsScene, SideQuestionCloseDialog } from "./src/scenes/SessionsScene";
+import { SessionKeyboardRoot } from "./src/ui/SessionKeyboard";
 import { MiniAppAuxPane } from "./src/ui/miniAppFrame";
 import { notePaneToggle, sceneLeft } from "./src/ui/paneTravel";
 import { expandAuxSpaceToPage, openSpace } from "./src/spaceViewStore";
@@ -4275,13 +4276,13 @@ function App() {
     return 0;
   });
   return (
-    <View style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
+    <SessionKeyboardRoot style={{ flex: 1, minHeight: 0, flexDirection: "column" }}>
       <If when={hasWindowsTitleBar()}>
         <WindowsTitleBar />
       </If>
       {controllerPort() ? <ControllerShell>{() => <StudioApp />}</ControllerShell> : <StudioApp />}
       <ToastHost bottomOffset={toastBottomOffset()} />
-    </View>
+    </SessionKeyboardRoot>
   );
 }
 

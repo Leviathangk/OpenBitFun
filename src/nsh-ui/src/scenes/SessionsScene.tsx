@@ -400,6 +400,7 @@ import {
 import { openSessionFileLink } from "../fileOpenAction";
 import { handleSessionLink, sessionFileTarget, sessionLinkMenu, showSessionFileMenu, type SessionLinkContext } from "../ui/sessionFileLinks";
 import {
+  activeScene,
   activeSession,
   activeSessionDevice,
   activeSessionId,
@@ -545,6 +546,7 @@ import { nativeIOSPhone } from "../ui/phone/phoneTokens";
 import { SessionReferenceChip } from "../ui/SessionReferenceChip";
 import { PromptReferenceText } from "../ui/PromptReferenceText";
 import { PromptReferenceEditor, type ComposerInputHandle, type ComposerPaste } from "../ui/PromptReferenceEditor";
+import { SessionTypingTarget } from "../ui/SessionKeyboard";
 import { skillPromptToken } from "../promptReferences";
 import { filterModelPickerCatalog, findModelPickerMatches, modelPickerCatalog, modelPickerProviders,
   readModelPickerCatalog, type ModelPickerGroup } from "../ui/modelPickerCatalog";
@@ -601,6 +603,7 @@ import {
 import {
   FloatingNotice,
   DropdownMenu,
+  hasEscapeDismiss,
   ListRowContent,
   ModalDialog,
   listRowHoverBg,
@@ -1047,6 +1050,7 @@ function paneRuntimeFor(id: SessionPaneId): SessionPaneRuntime | undefined {
 }
 
 function focusedSessionPaneId(): SessionPaneId {
+  if (compactLayout() && sideQuestionOpen()) return "btw";
   if (focusedPane() === 1) {
     if (splitPaneOpen() && !compactLayout()) return "secondary";
     if (sideQuestionOpen()) return "btw";
@@ -1625,9 +1629,9 @@ function createPaneTranscriptSearch(options: {
   };
 }
 
-function TranscriptSearchBar(props: { search: PaneTranscriptSearch; ids: SessionPaneIds }) {
+function TranscriptSearchBar(props: { search: PaneTranscriptSearch; model: SessionPaneModel }) {
   const contentWidth = SessionColumnWidth();
-  const search = props.search;
+  const { search, model } = props;
   const focused = signal(false);
   const composing = signal(false);
   cleanup(() => {
@@ -1635,7 +1639,12 @@ function TranscriptSearchBar(props: { search: PaneTranscriptSearch; ids: Session
     composing.set(false);
     search.inputRef.set(null);
   });
-  cleanup(registerEscapeDismiss(search.closeSearch));
+  // A search can stay visible in a background pane. Keep its query there,
+  // but release its keyboard focus and Escape handler on pane switches.
+  effect(() => {
+    if (focusedSessionPaneId() === model.id) return registerEscapeDismiss(search.closeSearch);
+    if (focused()) search.inputRef()?.blur();
+  });
   effect(() => {
     if (!focused() || composing()) return;
     try {
@@ -1671,9 +1680,12 @@ function TranscriptSearchBar(props: { search: PaneTranscriptSearch; ids: Session
           size="sm"
           autoFocus={true}
           inputRef={node => search.inputRef.set(node ?? null)}
-          accessibilityLabel={props.ids.searchInputLabel}
+          accessibilityLabel={model.ids.searchInputLabel}
           style={{ flex: 1, minWidth: 0 }}
-          onFocus={() => focused.set(true)}
+          onFocus={() => {
+            model.onFocusPane();
+            focused.set(true);
+          }}
           onBlur={() => {
             focused.set(false);
             composing.set(false);
@@ -1722,7 +1734,7 @@ function TranscriptSearchBar(props: { search: PaneTranscriptSearch; ids: Session
           icon="chevron-up"
           size="sm"
           disabled={search.matchCount() === 0}
-          accessibilityLabel={props.ids.searchPrevLabel}
+          accessibilityLabel={model.ids.searchPrevLabel}
           tooltip={tr("chat.searchPrevious")}
           style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
           onPress={() => search.stepMatch(-1)}
@@ -1731,7 +1743,7 @@ function TranscriptSearchBar(props: { search: PaneTranscriptSearch; ids: Session
           icon="chevron-down"
           size="sm"
           disabled={search.matchCount() === 0}
-          accessibilityLabel={props.ids.searchNextLabel}
+          accessibilityLabel={model.ids.searchNextLabel}
           tooltip={tr("chat.searchNext")}
           style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
           onPress={() => search.stepMatch(1)}
@@ -1739,7 +1751,7 @@ function TranscriptSearchBar(props: { search: PaneTranscriptSearch; ids: Session
         <IconButton
           icon="close"
           size="sm"
-          accessibilityLabel={props.ids.searchCloseLabel}
+          accessibilityLabel={model.ids.searchCloseLabel}
           tooltip={tr("sessions.closeSearch")}
           style={compactLayout() ? { width: layout.touchTarget, height: layout.touchTarget } : undefined}
           onPress={search.closeSearch}
@@ -5651,7 +5663,7 @@ function createComposerSlash(pane: ComposerSlashPane) {
   });
   const rows = computed(() => sections().flatMap(section => section.rows));
   const visible = () => Boolean(pane.sessionKey())
-    && ((pane.id === "btw" && compactLayout() && sideQuestionOpen()) || focusedSessionPaneId() === pane.id)
+    && focusedSessionPaneId() === pane.id
     && !searchOpen()
     && (tokenOpen() || Boolean(inlineToken())) && !mentionOpen() && !dismissed();
   const dismiss = () => dismissed.set(true);
@@ -7903,6 +7915,7 @@ function ComposerSubmitAction(props: {
   embedded?: boolean;
   sendLabel?: string;
   stopLabel?: string;
+  stopShortcut?: string;
   onSend: () => void;
   onStop: () => void;
 }) {
@@ -7942,7 +7955,7 @@ function ComposerSubmitAction(props: {
               size={submitSize()}
               iconSize={submitIconSize()}
               accessibilityLabel={label()}
-              tooltip={<TooltipBubble shape="pill" text={tr(tooltipKey())} />}
+              tooltip={<TooltipBubble shape="pill" text={tr(tooltipKey())} shortcut={showStop() ? props.stopShortcut : undefined} />}
               disabled={disabled()}
               style={{ borderWidth: 0 }}
               onPress={activate}
@@ -8116,7 +8129,29 @@ function SessionComposer(props: SessionComposerProps) {
       props.workspaceId?.(),
     ]),
   );
-  let inputHandle: ComposerInputHandle | undefined;
+  const inputHandle = signal<ComposerInputHandle>();
+  const typingTarget = SessionTypingTarget();
+  const active = () => (activeScene() === "sessions" || compactChatOpen()) && focusedSessionPaneId() === props.paneId;
+  effect(() => {
+    const input = inputHandle();
+    if (!input) return;
+    // A pointer press on the other pane need not move native keyboard focus.
+    if (!active()) return input.blur();
+    if (!typingTarget || isDisabled()) return;
+    typingTarget.set(input);
+    return () => {
+      if (untracked(typingTarget) === input) typingTarget.set(undefined);
+    };
+  });
+  const canStop = () => active() && props.running() && !hasEscapeDismiss() && !localComposing();
+  const stopActiveTurn = () => { if (canStop()) props.onStop(); };
+  // While editing, only the composer's own Escape plugin can stop a turn.
+  // Other fields and the terminal retain their usual Escape behavior.
+  effect(() => {
+    if (!canStop()) return;
+    // Keep the implicit main window's binding out of detached windows.
+    return keymap.bind("escape", stopActiveTurn, { when: "notEditing", forFocus: true });
+  });
   const slash = props.slash;
   const mentionPaneId = props.paneId;
   const pickerOpen = () => Boolean(slash && !localComposing() && (
@@ -8145,7 +8180,7 @@ function SessionComposer(props: SessionComposerProps) {
     if (isDisabled()) return;
     const text = rawText.replace(/\r\n?/g, "\n");
     if (!text) return;
-    const input = inputHandle;
+    const input = inputHandle();
     if (input) {
       input.insertText(text);
       return;
@@ -8299,7 +8334,7 @@ function SessionComposer(props: SessionComposerProps) {
               <Each of={[editorOwner()]} key={owner => owner}>
                 {() => {
                   let mountedHandle: ComposerInputHandle | undefined;
-                  const isActiveInstance = () => !mountedHandle || inputHandle === mountedHandle;
+                  const isActiveInstance = () => !mountedHandle || inputHandle() === mountedHandle;
                   return (
                     <PromptReferenceEditor
                       draft={props.draft}
@@ -8339,16 +8374,17 @@ function SessionComposer(props: SessionComposerProps) {
                       onMount={handle => {
                         if (handle) {
                           mountedHandle = handle;
-                          inputHandle = handle;
+                          inputHandle.set(handle);
                           props.inputRef?.(handle);
-                        } else if (mountedHandle && inputHandle === mountedHandle) {
+                        } else if (mountedHandle && inputHandle() === mountedHandle) {
                           mountedHandle = undefined;
-                          inputHandle = undefined;
+                          inputHandle.set(undefined);
                           localComposing.set(false);
                           props.inputRef?.(undefined);
                         }
                       }}
                       onSubmit={submit}
+                      onEscape={canStop() ? stopActiveTurn : undefined}
                       onPickerKey={props.onKeyPress}
                       onPaste={event => {
                         if (!isDisabled()) props.onPaste?.(event, insertTextAtSelection);
@@ -8574,6 +8610,7 @@ function SessionComposer(props: SessionComposerProps) {
                         embedded
                         sendLabel={props.sendAccessibilityLabel}
                         stopLabel={props.stopAccessibilityLabel}
+                        stopShortcut={canStop() ? keymap.label("escape") : undefined}
                         onSend={props.onSubmit}
                         onStop={props.onStop}
                       />
@@ -8607,6 +8644,7 @@ function SessionComposer(props: SessionComposerProps) {
                   compact={isTouch}
                   sendLabel={props.sendAccessibilityLabel}
                   stopLabel={props.stopAccessibilityLabel}
+                  stopShortcut={canStop() ? keymap.label("escape") : undefined}
                   onSend={props.onSubmit}
                   onStop={props.onStop}
                 />
@@ -14974,6 +15012,10 @@ function SessionPaneHeader(props: {
 }) {
   const contentWidth = SessionColumnWidth();
   const { model, runtime, isPrimarySlot, compact } = props;
+  let renameInput: InputRef | undefined;
+  effect(() => {
+    if (runtime.renaming() && focusedSessionPaneId() !== model.id) renameInput?.blur();
+  });
   const copyTimerRef: { current: ReturnType<typeof setTimeout> | null } = { current: null };
   cleanup(() => {
     runtime.threadMenuOpen.set(false);
@@ -15264,6 +15306,8 @@ function SessionPaneHeader(props: {
               size="sm"
               autoFocus={true}
               accessibilityLabel={model.ids.renameInputLabel}
+              inputRef={node => { renameInput = node ?? undefined; }}
+              onFocus={model.onFocusPane}
               style={{ flex: 1, minWidth: 0 }}
               onChange={value => runtime.renameValue.set(value)}
               onKeyPress={event => {
@@ -15290,7 +15334,7 @@ function SessionPaneHeader(props: {
       </If>
 
       <If when={runtime.search.open()}>
-        <TranscriptSearchBar search={runtime.search} ids={model.ids} />
+        <TranscriptSearchBar search={runtime.search} model={model} />
       </If>
     </View>
   );
@@ -16501,6 +16545,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
         title={tr("btw.title")}
         size="lg"
         accessibilityLabel="side-question-compact-sheet"
+        closeOnEscape={!btwCompactPane.running()}
         onClose={() => requestSideQuestionClose()}
         keepsInputOnClose
       >

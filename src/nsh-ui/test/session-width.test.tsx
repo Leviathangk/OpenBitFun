@@ -63,6 +63,21 @@ test("Escape and a resized pane discard the preview without shrinking the saved 
   expect(app.storage()[stored]).toBe("1400");
 });
 
+test("Escape cancels a resize even when a turn starts during the drag", async () => {
+  const { app, backend } = await session();
+  await app.dragAndHold(right, { x: -60 });
+  await app.waitUntil(() => app.layout(composer)?.width === 640);
+  backend.setRunningTurn("session-1", "live");
+  await app.host.send("openbitfun.event", {
+    event: "agentic://dialog-turn-started", payload: { sessionId: "session-1", turnId: "live" },
+  });
+  await app.waitFor("label:Stop");
+  await app.keyboard.press("escape");
+  await app.drop();
+  expect(app.layout(composer)!.width).toBe(760);
+  expect(backend.actions()).not.toContain("stop_dialog_turn");
+});
+
 test("keyboard movement follows the physical edge, with larger steps and Home/End limits", async () => {
   const { app } = await session();
   await app.press(left);
