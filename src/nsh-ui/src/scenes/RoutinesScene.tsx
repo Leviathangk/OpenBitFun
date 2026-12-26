@@ -37,9 +37,11 @@ import {
   routineDraft,
   routineFilter,
   routineFormError,
+  routineReportPolicySupported,
   routines,
   routinesBusy,
   routinesError,
+  routinesLoaded,
   routineTargetLabel,
   saveRoutineDraft,
   selectCalendarDay,
@@ -105,12 +107,10 @@ import {
   motionReduced,
   paintTransition,
   pressTransition,
-  Spinner,
   tactileActiveStyle,
   desktopWheelLineHeight,
 } from "../ui/motion";
 import {
-  GallerySkeleton,
   InsetGroup,
   InsetRow,
   MoreMenu,
@@ -134,6 +134,7 @@ import {
   IconButton,
   InlineBanner,
   InputBox,
+  LoadingSpinner,
   SearchField,
   SegmentedTabs,
   ToggleSwitch,
@@ -566,42 +567,32 @@ function FilteredRoutinesEmpty() {
 }
 
 function RoutineListSection() {
-  const isEmpty = () => routines().length === 0;
   return (
     <If
-      when={!isEmpty() || routinesBusy()}
+      when={routines().length > 0}
       else={
-        <If when={!routinesError()}>
-          <StudioEmpty
-            icon="calendar"
-            message={tr("routines.emptyTitle")}
-            detail={tr("routines.emptySubtitle")}
-          />
-        </If>
+        <>
+          <If when={!routinesLoaded() && !routinesError()}><LoadingSpinner testID="routines-loading" /></If>
+          <If when={routinesLoaded() && !routinesError()}>
+            <StudioEmpty
+              icon="calendar"
+              message={tr("routines.emptyTitle")}
+              detail={tr("routines.emptySubtitle")}
+            />
+          </If>
+        </>
       }
     >
       <StudioSection
         title={tr("routines.polish.listSection", { count: formatCount(visibleRoutines().length) || "0" })}
         trailing={
-          <If when={!isEmpty() && routineFilter() === "all" && !routineQuery().trim()}>
+          <If when={routineFilter() === "all" && !routineQuery().trim()}>
             <LibrarySectionCount count={tr("routines.activeCount", { count: formatCount(activeRoutineCount()) || "0" })} />
           </If>
         }
       >
-        <If when={routinesBusy() && isEmpty()}>
-          <GallerySkeleton count={3} height={64} minColumn={560} />
-        </If>
-        <If when={!routinesBusy() || !isEmpty()}>
-          <If
-            when={visibleRoutines().length > 0}
-            else={
-              <If when={!routinesError() || !isEmpty()}>
-                <FilteredRoutinesEmpty />
-              </If>
-            }
-          >
-            <RoutineRows jobs={visibleRoutines()} />
-          </If>
+        <If when={visibleRoutines().length > 0} else={<FilteredRoutinesEmpty />}>
+          <RoutineRows jobs={visibleRoutines()} />
         </If>
       </StudioSection>
     </If>
@@ -971,7 +962,9 @@ function CalendarAgenda(props: { split: boolean }) {
                   style={{ ...textStyle("caption"), textAlign: "center" }}>{message()}</Text>}
               </If>
             }>
-              <Spinner size={16} />
+              <If when={routinesLoaded()}>
+                <LoadingSpinner style={{ minHeight: space.lg }} />
+              </If>
             </If>
           </View>
         }
@@ -1328,6 +1321,7 @@ function RoutineEditorModal(props: { assistantSessions?: () => SessionSummary[] 
               size="md"
               options={policyOptions()}
               value={routineDraft().reportPolicy}
+              disabled={!routineReportPolicySupported()}
               accessibilityLabel="routine-policy-select"
               style={{ width: "100%" }}
               onChange={reportPolicy => updateRoutineDraft({ reportPolicy })}
@@ -1415,10 +1409,10 @@ export function AssistantRoutinesSection(props: {
       <If when={routinesError()}>
         {error => <FloatingNotice tone="danger" message={localizeHostError(error())} />}
       </If>
-      <If when={routinesBusy() && routines().length === 0}>
-        <GallerySkeleton count={2} height={64} minColumn={560} />
+      <If when={!routinesLoaded() && !routinesError()}>
+        <LoadingSpinner />
       </If>
-      <If when={!routinesBusy() && !routinesError() && routines().length === 0}>
+      <If when={routinesLoaded() && !routinesError() && routines().length === 0}>
         <StudioEmpty icon="calendar" message={tr("routines.emptyTitle")} />
       </If>
       <If when={routines().length > 0}>
@@ -1514,7 +1508,8 @@ export function RoutinesScene() {
               {err => <FloatingNotice tone="danger" message={localizeHostError(err())} />}
             </If>
             <RoutineListSection />
-            <If when={showCalendar() && !sideCalendar()}>
+            {/* A stacked calendar would jump down when the first rows arrive. */}
+            <If when={routinesLoaded() && showCalendar() && !sideCalendar()}>
               <CalendarBlock />
             </If>
             <If when={routinesElsewhere().length > 0}>

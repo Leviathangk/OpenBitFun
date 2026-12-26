@@ -56,7 +56,7 @@ import { sessionIsOnThisMachine } from "./sessionActions";
 import { ASSISTANT_AVATAR_PRESETS, AssistantAvatar, assistantAvatarPreset, DEFAULT_ASSISTANT_AVATAR } from "./studio";
 import { openWorkspaceSessionBatch, WorkspaceSessionBatchDialog } from "./workspaceSessionBatch";
 import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
-import { Button, focusRingStyle, IconButton, SkeletonBlock, TextField } from "./primitives";
+import { Button, focusRingStyle, IconButton, LoadingSpinner, TextField } from "./primitives";
 
 /** A workspace anywhere on the account. `deviceId` is `""` on a backend without the fleet layer. */
 export interface WorkspaceActionTarget {
@@ -714,8 +714,6 @@ function GlyphTile(props: { glyph: string }) {
   );
 }
 
-const ICON_SKELETON_TILES = Array.from({ length: 12 }, (_, idx) => idx);
-
 function WorkspaceIconDialog(): JSX.Element {
   const assistant = () => isAssistant(iconTarget());
   const unsupported = () => iconView() !== null && (iconView()?.supportedGlyphs.length ?? 0) === 0;
@@ -770,19 +768,7 @@ function WorkspaceIconDialog(): JSX.Element {
           </View>
           <Text style={textStyle("caption", { color: palette().textMuted })}>{tr("workspaceIcon.hint")}</Text>
         </If>
-        <If when={loading()}>
-          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-            <Each of={ICON_SKELETON_TILES} key={idx => String(idx)}>
-              {() => (
-                <SkeletonBlock
-                  width={compactLayout() ? layout.touchTarget : space.x4l}
-                  height={compactLayout() ? layout.touchTarget : space.x4l}
-                  borderRadius={radii.md}
-                />
-              )}
-            </Each>
-          </View>
-        </If>
+        <If when={loading()}><LoadingSpinner /></If>
         <If when={unsupported()}>
           <Text style={textStyle("body", { color: palette().textSecondary })}>
             {deviceName() ? tr("workspaceIcon.updateDevice", { device: deviceName() }) : tr("workspaceIcon.updateHere")}

@@ -203,7 +203,13 @@ known to work) and `JAVA_HOME`; the APK holds arm64-v8a and armeabi-v7a
 unless `--abi` says otherwise. For development, run `node scripts/nsh-motion-runtime.mjs run
 src/apps/mobile-nsh/App.tsx --target ios` (or `--target android`).
 
-For Android releases, use `pnpm run mobile-nsh:package:android`. The Android
+Download the Android APK from the same [GitHub Release](https://github.com/openBitFun/OpenBitFun/releases)
+as the desktop app. Preview 2 introduced a dedicated release certificate.
+If you have the Beta.1 debug-signed APK, back up any local data before
+uninstalling it. Uninstalling clears the app's local data. Install the new
+APK and sign in again. Subsequent releases use the same certificate.
+
+For local Android builds, use `pnpm run mobile-nsh:package:android`. The Android
 WebView reaches Remote Desktop through the controller's local Link tunnel.
 The package script attaches `android/res/xml/openbitfun_loopback.xml` before
 NSH signs the APK or App Bundle. It permits HTTP and WebSocket connections

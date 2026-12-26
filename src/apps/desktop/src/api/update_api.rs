@@ -120,7 +120,12 @@ impl PendingUpdateRecord {
 }
 
 pub(crate) fn platform() -> String {
-    format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH)
+    let os = if cfg!(target_env = "ohos") {
+        "harmonyos"
+    } else {
+        std::env::consts::OS
+    };
+    format!("{os}-{}", std::env::consts::ARCH)
 }
 
 #[derive(Deserialize)]

@@ -104,10 +104,9 @@ import { Icon } from "./icons";
 import { SpaceIcon } from "./SpaceIcon";
 import { pressTransition, Spinner, tactileActiveStyle, desktopWheelLineHeight } from "./motion";
 import { FloatingNotice, ModalDialog, pushToast, SelectDropdown, type SelectDropdownOption } from "./overlays";
-import { resolveTooltip, Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, SearchField } from "./primitives";
+import { resolveTooltip, Badge, Button, focusRingStyle, InlineBanner, InlineConfirmBar, InlineDeleteConfirm, InputBox, LoadingSpinner, SearchField } from "./primitives";
 import {
   GalleryGrid,
-  GallerySkeleton,
   InsetGroup,
   InsetRow,
   StudioBody,
@@ -356,7 +355,7 @@ export function MiniAppMarketView(props: { onCardRef: (slug: string, node: ViewR
       />
 
       <If when={marketLoading() && marketItems().length === 0 && !marketError()}>
-        <GallerySkeleton count={4} height={148} minColumn={280} />
+        <LoadingSpinner />
       </If>
       <If when={!marketLoading() ? marketError() : ""}>
         {error => (

@@ -41,7 +41,7 @@ import { Icon } from "./icons";
 import { motionReduced, pressTransition, tactileActiveStyle, wheelDeltaPoints, desktopWheelLineHeight } from "./motion";
 import { createPetMotion, petCycleMs, petTransforms, type PetMotion } from "./petMotion";
 import type { ReadDesktopPointer } from "../windowShell";
-import { focusRingStyle, SkeletonBlock, TooltipBubble } from "./primitives";
+import { focusRingStyle, LoadingSpinner, TooltipBubble } from "./primitives";
 import { MoreMenu } from "./studio";
 
 /** Dimensions shared with `desktopPresence.tsx` so the pet window fits bubbles without clipping. */
@@ -82,10 +82,9 @@ const DEFAULT_CELL_ASPECT = 192 / 208;
 const PET_TILE_WIDTH = space.x6l + space.x4l + space.sm;
 const PET_PREVIEW_HEIGHT = space.x5l + space.sm;
 
-/** A pet's picture before it arrives (skeleton) and when it cannot (the glyph). */
-function PetPicturePlaceholder(props: { width: number; height: number; failed: boolean }) {
+function PetPicturePlaceholder(props: { failed: boolean }) {
   return (
-    <If when={props.failed} else={<SkeletonBlock width={props.width} height={props.height} borderRadius={radii.sm} />}>
+    <If when={props.failed} else={<LoadingSpinner style={{ flex: 1, minHeight: 0 }} />}>
       <View
         style={{
           flex: 1,
@@ -121,11 +120,7 @@ function PetStill(props: { pet: CompanionPet; height: number }) {
       <If
         when={src()}
         else={
-          <PetPicturePlaceholder
-            width={width()}
-            height={props.height}
-            failed={Boolean(petStillErrors()[props.pet.packagePath])}
-          />
+          <PetPicturePlaceholder failed={Boolean(petStillErrors()[props.pet.packagePath])} />
         }
       >
         {still => (
@@ -221,11 +216,7 @@ export function PetSprite(props: PetSpriteProps) {
         )}
       </If>
       <If when={!sheet()}>
-        <PetPicturePlaceholder
-          width={width()}
-          height={props.height}
-          failed={Boolean(petSheetErrors()[props.pet.spritesheetPath])}
-        />
+        <PetPicturePlaceholder failed={Boolean(petSheetErrors()[props.pet.spritesheetPath])} />
       </If>
     </View>
   );
@@ -506,11 +497,7 @@ export function PetCharacterGrid() {
   return (
     <View style={{ gap: space.sm }}>
       <If when={companionPets() === null}>
-        <View accessibilityLabel="pet-characters-loading" style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
-          <SkeletonBlock width={PET_TILE_WIDTH} height={space.x6l + space.xxl} borderRadius={radii.md} />
-          <SkeletonBlock width={PET_TILE_WIDTH} height={space.x6l + space.xxl} borderRadius={radii.md} />
-          <SkeletonBlock width={PET_TILE_WIDTH} height={space.x6l + space.xxl} borderRadius={radii.md} />
-        </View>
+        <LoadingSpinner accessibilityLabel="pet-characters-loading" />
       </If>
       <If when={companionPets() !== null && (companionPets() ?? []).length === 0}>
         <Text accessibilityLabel="pet-characters-empty" style={textStyle("caption")}>

@@ -87,8 +87,6 @@ import {
   openWorkspaceById,
   removeRecentWorkspace,
   type BlankSessionPreference,
-  saveSessionName,
-  sessionMetadataForSave,
   setActiveWorkspace,
   startDialogTurn,
   stopDialogTurn,
@@ -3012,31 +3010,6 @@ async function runSessionMutation(mutate: () => Promise<void>): Promise<boolean>
     succeeded = true;
   });
   return succeeded;
-}
-
-export async function renameSession(sessionId: string, name: string): Promise<boolean> {
-  const workspaceId = activeWorkspaceId();
-  const workspace = activeWorkspaceKey();
-  if (!workspaceId) return false;
-  return runSessionMutation(async () => {
-    const row = sessions().find(item => item.sessionId === sessionId);
-    await saveSessionName(
-      sessionMetadataForSave(row as (SessionSummary & Record<string, unknown>) | undefined, {
-        sessionId,
-        sessionName: name,
-        agentType: agentTypeOf(sessionId, workspace?.deviceId),
-      }),
-      workspaceId,
-      { target: workspace?.deviceId },
-    );
-    if (activeWorkspaceKey() === workspace) {
-      catalogueGeneration++;
-      patchSessionTitle(sessionId, name, workspace?.deviceId, workspaceId);
-    }
-    if (fleetActive()) {
-      void refreshFleetNavigator();
-    }
-  });
 }
 
 /** Apply an owner-confirmed archive or restore to any pane showing that session. */

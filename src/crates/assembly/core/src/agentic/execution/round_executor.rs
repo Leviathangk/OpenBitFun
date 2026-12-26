@@ -18,7 +18,7 @@ use crate::agentic::memories::{
     strip_openbitfun_memory_citations,
 };
 use crate::agentic::permission_policy::{
-    permission_mode_from_context, resolve_effective_permission_policy,
+    permission_approval_strategy, permission_mode_from_context, resolve_effective_permission_policy,
 };
 use crate::agentic::session::SessionManager;
 use crate::agentic::tools::computer_use_host::ComputerUseHostRef;
@@ -116,12 +116,24 @@ fn normalize_deferred_tool_calls_for_replay(tool_calls: &mut [ToolCall]) {
         let Ok(parsed) = parse_call_deferred_tool_input(&tool_call.arguments) else {
             continue;
         };
-        let Ok(canonical_raw_arguments) = parsed.canonical_wire_json() else {
-            continue;
-        };
+        let canonical_arguments = parsed.canonical_wire_arguments();
+        // Keep the model's verbatim `raw_arguments` when it already parses to
+        // the canonical `{tool_name, args}` wire shape. Re-serializing through
+        // `serde_json::Value` (`BTreeMap`) would alphabetically re-sort keys
+        // inside `args` and strip whitespace, mutating the assistant tokens
+        // just emitted and breaking KV-cache prefix reuse on the next round.
+        let raw_matches_canonical = tool_call
+            .raw_arguments
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+            .is_some_and(|raw_value| raw_value == canonical_arguments);
 
-        tool_call.arguments = parsed.canonical_wire_arguments();
-        tool_call.raw_arguments = Some(canonical_raw_arguments);
+        tool_call.arguments = canonical_arguments;
+        if !raw_matches_canonical {
+            if let Ok(canonical_raw_arguments) = parsed.canonical_wire_json() {
+                tool_call.raw_arguments = Some(canonical_raw_arguments);
+            }
+        }
     }
 }
 
@@ -2146,30 +2158,8 @@ impl RoundExecutor {
             );
             let permission_mode =
                 Self::resolve_permission_mode(global_config, &context.context_vars);
-            let context_approval_strategy = context
-                .context_vars
-                .get(openbitfun_agent_runtime::permission::PERMISSION_APPROVAL_STRATEGY_CONTEXT_KEY)
-                .and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
-                    "interactive" => Some(PermissionApprovalStrategy::Interactive),
-                    "immediate_allow" => Some(PermissionApprovalStrategy::ImmediateAllow),
-                    "model" => Some(PermissionApprovalStrategy::Model),
-                    _ => None,
-                });
-            let context_approval_override = context_approval_strategy.is_some();
-            let legacy_auto_approval = global_config.tool_permissions.interaction.auto_approve_ask;
-            let permission_approval_strategy = context_approval_strategy
-                .or_else(|| {
-                    context
-                        .context_vars
-                        .get(openbitfun_agent_runtime::permission::PERMISSION_MODE_CONTEXT_KEY)
-                        .and_then(|value| openbitfun_runtime_ports::PermissionMode::parse(value))
-                        .and_then(|mode| {
-                            (mode == openbitfun_runtime_ports::PermissionMode::AutoApprove)
-                                .then_some(PermissionApprovalStrategy::Model)
-                        })
-                })
-                .or_else(|| legacy_auto_approval.then_some(PermissionApprovalStrategy::Model))
-                .unwrap_or(global_config.tool_permissions.approval.strategy);
+            let permission_approval_strategy =
+                permission_approval_strategy(global_config, &context.context_vars, permission_mode);
             let approval_config_validation = global_config.tool_permissions.approval.validate();
             let approval_config_valid = approval_config_validation.is_ok();
             let auto_approve_ask =
@@ -2185,11 +2175,10 @@ impl RoundExecutor {
                 .and_then(|value| value.parse::<bool>().ok())
                 .unwrap_or(true);
             debug!(
-                "Resolved permission approval strategy: round_id={}, strategy={:?}, context_override={}, persisted_auto_approve={}, config_valid={}, user_input_available={}",
+                "Resolved permission approval strategy: round_id={}, mode={:?}, strategy={:?}, config_valid={}, user_input_available={}",
                 round_id,
+                permission_mode,
                 permission_approval_strategy,
-                context_approval_override,
-                legacy_auto_approval,
                 approval_config_valid,
                 permission_user_input_available
             );
@@ -2878,7 +2867,7 @@ impl RoundExecutor {
     }
 }
 
-fn token_details_from_usage(
+pub(super) fn token_details_from_usage(
     usage: &crate::util::types::ai::GeminiUsage,
 ) -> Option<serde_json::Value> {
     let mut details = serde_json::Map::new();
@@ -3118,6 +3107,32 @@ pub(super) mod tests {
         assert_eq!(
             tool_calls[0].raw_arguments.as_deref(),
             Some(r##"{"tool_name":"CreatePlan","args":{"overview":"inside","plan":"# Plan"}}"##)
+        );
+    }
+
+    #[test]
+    fn deferred_tool_replay_preserves_verbatim_raw_arguments_key_order() {
+        let raw = r#"{"tool_name":"mcp__demo__echo","args":{"zeta":2,"alpha":1}}"#;
+        let mut tool_calls = vec![ToolCall {
+            tool_id: "call-verbatim".to_string(),
+            tool_name: openbitfun_agent_tools::CALL_DEFERRED_TOOL_NAME.to_string(),
+            arguments: json!({
+                "tool_name": "mcp__demo__echo",
+                "args": { "alpha": 1, "zeta": 2 }
+            }),
+            raw_arguments: Some(raw.to_string()),
+            is_error: false,
+            parse_error: None,
+            recovered_from_truncation: false,
+            repair_kind: Default::default(),
+        }];
+
+        normalize_deferred_tool_calls_for_replay(&mut tool_calls);
+
+        assert_eq!(
+            tool_calls[0].raw_arguments.as_deref(),
+            Some(raw),
+            "already-canonical deferred tool call must keep verbatim key order for KV cache reuse"
         );
     }
 

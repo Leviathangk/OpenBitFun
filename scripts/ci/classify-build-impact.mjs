@@ -17,7 +17,7 @@ function changedPaths(base, head, rangeMode) {
   const result = spawnSync(
     'git',
     ['diff', '--no-renames', '--name-only', '-z', ...rangeArgs, '--'],
-    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true },
   );
   if (result.status !== 0) {
     throw new Error(result.stderr.trim() || 'git diff failed');

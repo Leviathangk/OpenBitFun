@@ -1,5 +1,5 @@
 import { TabGroup } from "../ui/TabGroup";
-import { ResourceList, ResourceRow, ResourceSkeleton } from "../ui/ResourceList";
+import { ResourceList, ResourceRow } from "../ui/ResourceList";
 import { computed, effect, lifecycle, Scroll, signal, Text, untracked, View } from "nsh";
 import {
   agentKindFilter,
@@ -120,6 +120,7 @@ import {
   InlineConfirmBar,
   InputBox,
   SearchField,
+  LoadingSpinner,
   SegmentedTabs,
 } from "../ui/primitives";
 
@@ -1208,7 +1209,7 @@ export function AgentsScene(props: { embedded?: boolean }) {
           </If>
 
           <If when={agentsLoading() && allCatalogAgents().length === 0}>
-            <ResourceSkeleton />
+            <LoadingSpinner />
           </If>
 
           <If when={!agentsLoading() && filteredAgents().length === 0}>

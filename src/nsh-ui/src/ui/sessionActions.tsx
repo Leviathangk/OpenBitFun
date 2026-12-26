@@ -5,9 +5,7 @@
 //
 // Display only: every action is one backend command, routed to the device that
 // owns the session (`fleet_call` by the session's owner key, or the explicit
-// target). A session in the open workspace goes through the same `state.ts`
-// actions the session view uses, so the open catalogue updates in place; any
-// other row calls the command and lets the next index event redraw it. "Show
+// target). A confirmed rename updates every view of that session. "Show
 // storage folder" opens a file manager, so it is offered only for a session on
 // the machine this window runs on, and says why otherwise.
 
@@ -27,7 +25,6 @@ import {
   patchSessionTitle,
   removeSessionFromEvent,
   navigateScene,
-  renameSession,
   sessionKey,
   sessions,
 } from "../state";
@@ -67,7 +64,7 @@ function routeOptions(target: SessionActionTarget): { target: string } | undefin
   return fleetActive() && target.deviceId ? { target: target.deviceId } : undefined;
 }
 
-/** After a change to a row outside the open catalogue: the navigator answers the new state. */
+/** Refresh the owning device's index after a confirmed change. */
 function afterRemoteChange(): void {
   if (fleetActive()) void refreshFleetNavigator();
 }
@@ -110,25 +107,22 @@ export async function setSessionArchived(target: SessionActionTarget, archived: 
 
 async function performRenameSessionTarget(target: SessionActionTarget, next: string): Promise<void> {
   if (!next || next === target.title) return;
-  if (inOpenCatalogue(target)) {
-    if (!await renameSession(target.sessionId, next)) return;
-  } else {
-    await invokeCommand<unknown>(
-      "update_session_title",
-      { sessionId: target.sessionId, title: next, workspaceId: target.workspaceId },
-      routeOptions(target),
-    );
-    patchSessionTitle(target.sessionId, next, target.deviceId, target.workspaceId);
-    afterRemoteChange();
-  }
+  // The next turn saves the loaded session, so a catalogue-only edit would be lost.
+  const connection = backendConnection();
+  const title = await invokeCommand<string>(
+    "update_session_title",
+    { sessionId: target.sessionId, title: next, workspaceId: target.workspaceId },
+    routeOptions(target),
+  );
+  if (backendConnection() !== connection) return;
+  patchSessionTitle(target.sessionId, title, target.deviceId, target.workspaceId);
+  afterRemoteChange();
   refreshLoadedWorkspacePage(target.deviceId, target.workspaceId);
 }
 
 export async function renameSessionTarget(target: SessionActionTarget, name: string): Promise<void> {
-  const next = name.trim();
-  if (!next || next === target.title) return;
   try {
-    await performRenameSessionTarget(target, next);
+    await performRenameSessionTarget(target, name.trim());
   } catch (error) {
     pushToast(errorText(error), "error");
   }

@@ -76,6 +76,7 @@ tool listings.
 | `FindSkill` | Direct | None | - |
 | `Skill` | Direct | None | - |
 | `AskUserQuestion` | Direct | None | - |
+| `NotifyUser` | Deferred | None | - |
 | `get_goal` | Deferred | None | - |
 | `create_goal` | Deferred | None | - |
 | `update_goal` | Deferred | None | - |

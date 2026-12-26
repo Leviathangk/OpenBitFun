@@ -3,6 +3,7 @@
 import { computed, signal } from "nsh";
 import { onAccountRecordsApplied } from "./accountRecordsStore";
 import { fleetActive, invokeCommand, invokeRawCommand, listenEvent } from "./bridge";
+import { fleetDeviceById } from "./fleetStore";
 import { formatTime, formatTimestamp } from "./format";
 import { tr } from "./i18n";
 import { isCommandUnavailable } from "./hostCommands";
@@ -102,6 +103,8 @@ export interface CalendarCell {
 }
 
 export const routines = signal<CronJobRecord[]>([]);
+/** A loaded empty list stays on screen during refresh, just like a populated one. */
+export const routinesLoaded = signal(false);
 export const routinesBusy = signal(false);
 export const routinesError = signal("");
 export const routineFilter = signal<RoutineFilter>("all");
@@ -658,6 +661,7 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
   const ticket = ++routinesLoadTicket;
   if (scope !== routinesScope) {
     routinesScope = scope;
+    routinesLoaded.set(false);
     routines.set([]);
     selectedCalendarDay.set("");
     const today = new Date();
@@ -682,12 +686,23 @@ export async function loadRoutines(workspaceId?: string): Promise<void> {
     if (!isCurrent()) return;
     const list = (Array.isArray(raw) ? raw : []).map(item => normalizeJob(item ?? {}));
     routines.set(list);
+    routinesLoaded.set(true);
     if (!workspaceId) void refreshRoutineOccurrences();
   } catch (error) {
     if (isCurrent()) routinesError.set(error instanceof Error ? error.message : String(error));
   } finally {
     if (isCurrent()) routinesBusy.set(false);
   }
+}
+
+const BACKGROUND_RESULT_DELIVERY_CAPABILITY = "background_result_delivery_v1";
+
+/** Whether the targeted host advertises `background_result_delivery_v1` for routine report policies. */
+export function routineReportPolicySupported(): boolean {
+  if (!fleetActive()) return true;
+  // Both the device-wide task board and workspace schedules route mutations
+  // to the device in context. An entry can also be an older remote host.
+  return fleetDeviceById(deviceContext())?.hostCapabilities.includes(BACKGROUND_RESULT_DELIVERY_CAPABILITY) === true;
 }
 
 export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
@@ -697,7 +712,7 @@ export async function toggleRoutineEnabled(job: CronJobRecord): Promise<void> {
   routinesBusy.set(true);
   routinesError.set("");
   try {
-    const includePolicy = Boolean(job.reportPolicy);
+    const includePolicy = routineReportPolicySupported() && Boolean(job.reportPolicy);
     const updated = await invokeCommand<Record<string, unknown>>("update_cron_job", {
       jobId: job.id,
       name: job.name,
@@ -897,10 +912,6 @@ export async function saveRoutineDraft(): Promise<void> {
           },
         };
 
-  const reportPolicyPayload = draft.reportPolicy
-    ? { reportPolicy: draft.reportPolicy }
-    : {};
-
   routineFormError.set("");
   routinesBusy.set(true);
   routinesError.set("");
@@ -920,6 +931,10 @@ export async function saveRoutineDraft(): Promise<void> {
       return;
     }
 
+    const reportPolicyPayload =
+      routineReportPolicySupported() && draft.reportPolicy
+        ? { reportPolicy: draft.reportPolicy }
+        : {};
     if (draft.editingJobId) {
       const updated = await invokeCommand<Record<string, unknown>>("update_cron_job", {
         jobId: draft.editingJobId,

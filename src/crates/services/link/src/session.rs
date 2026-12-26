@@ -27,6 +27,10 @@ use crate::{MESH_OBP_PORT_FIRST, MESH_OBP_PORT_LAST};
 
 const CREDENTIALS_FILE: &str = "credentials.json";
 const REJECTED_CACHE: &str = "credentials.rejected";
+/// Physical TCP and UDP listeners for desktop, CLI and mobile. Leave the
+/// standalone EasyTier client's default port (11010) available in either
+/// startup order. Peers discover the selected port through the relay.
+pub const DEFAULT_LISTENER_PORT: u16 = 19731;
 /// Refresh the join token when less than this much validity remains.
 const TOKEN_REFRESH_MARGIN_SECS: i64 = 10 * 60;
 /// Inbound OBP streams waiting for the host.
@@ -103,7 +107,7 @@ impl LinkOptions {
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| DEFAULT_MESH_API_URL.to_string()),
             client_version: client_version.to_string(),
-            preferred_listener_port: Some(11010),
+            preferred_listener_port: Some(DEFAULT_LISTENER_PORT),
             disable_p2p: std::env::var("OPENBITFUN_MESH_DISABLE_P2P")
                 .is_ok_and(|value| value == "1"),
             role: NodeRole::Device,
@@ -225,7 +229,7 @@ pub fn free_listener_port(preferred: u16) -> std::io::Result<u16> {
         return Ok(port);
     }
     for _ in 0..16 {
-        if let Some(port) = free(0) {
+        if let Some(port) = free(0).filter(|port| *port != 11010) {
             return Ok(port);
         }
     }
@@ -991,6 +995,30 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[test]
+    fn default_listener_leaves_standalone_easytier_available() {
+        let options = LinkOptions::from_environment(PathBuf::new(), "test");
+        assert_eq!(options.preferred_listener_port, Some(19731));
+        assert_ne!(free_listener_port(DEFAULT_LISTENER_PORT).unwrap(), 11010);
+    }
+
+    #[test]
+    fn listener_falls_back_when_either_transport_is_busy() {
+        use std::net::{Ipv4Addr, TcpListener, UdpSocket};
+
+        let tcp = TcpListener::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        let udp = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
+        for busy in [
+            tcp.local_addr().unwrap().port(),
+            udp.local_addr().unwrap().port(),
+        ] {
+            let fallback = free_listener_port(busy).unwrap();
+            assert_ne!(fallback, busy);
+            assert_ne!(fallback, 11010);
+            assert_ne!(fallback, 0);
+        }
+    }
 
     struct StaticSession {
         identity: AccountIdentity,

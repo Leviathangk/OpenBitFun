@@ -923,13 +923,14 @@ export function formatCount(value: number): string {
 /** A token count a reader can take in at a glance: 1200 → `1.2K`. */
 export function formatTokens(value: number): string {
   if (!Number.isFinite(value) || value < 0) return "";
-  if (value < 1000) return String(Math.round(value));
-  if (value < 1_000_000) {
+  const rounded = Math.round(value);
+  if (rounded < 1000) return String(rounded);
+  if (rounded < 999_500) {
     const scaled = value / 1000;
-    return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1)}K`;
+    return `${scaled >= 99.95 ? Math.round(scaled) : scaled.toFixed(1)}K`;
   }
   const scaled = value / 1_000_000;
-  return `${scaled >= 100 ? Math.round(scaled) : scaled.toFixed(1)}M`;
+  return `${scaled >= 99.95 ? Math.round(scaled) : scaled.toFixed(1)}M`;
 }
 
 /** A 0..1 ratio as a percentage, or `null` when there is nothing to divide. */

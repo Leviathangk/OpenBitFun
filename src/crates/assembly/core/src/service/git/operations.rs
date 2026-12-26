@@ -25,6 +25,7 @@ use crate::service::remote_ssh::{
 };
 use crate::service::workspace::WorkspaceService;
 use crate::service::workspace::{WorkspaceInfo, WorkspaceKind, WorktreeTopologyFreshness};
+use crate::service::worktree::WorktreeService;
 use log::{error, info};
 use openbitfun_services_integrations::remote_ssh::{
     build_remote_git_tracked_change_count_command, SSHCommandOptions,
@@ -2155,16 +2156,19 @@ pub async fn git_add_worktree(
         return Err("Git worktrees are not supported for remote SSH workspaces yet".to_string());
     }
 
-    let worktree =
-        GitService::add_worktree(&request.repository_path, &request.branch, create_branch)
-            .await
-            .map_err(|e| {
-                error!(
-                    "Failed to add worktree: path={}, branch={}, create_branch={}, error={}",
-                    request.repository_path, request.branch, create_branch, e
-                );
-                git_error_message("Failed to add worktree", &e)
-            })?;
+    let worktree = WorktreeService::add_branch_worktree(
+        std::path::Path::new(&request.repository_path),
+        &request.branch,
+        create_branch,
+    )
+    .await
+    .map_err(|e| {
+        error!(
+            "Failed to add worktree: path={}, branch={}, create_branch={}, error={}",
+            request.repository_path, request.branch, create_branch, e
+        );
+        git_error_message("Failed to add worktree", &e)
+    })?;
     service
         .invalidate_worktree_topology(std::path::Path::new(&request.repository_path))
         .await;

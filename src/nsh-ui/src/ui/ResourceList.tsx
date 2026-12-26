@@ -1,7 +1,7 @@
 import { computed, List, Text, untracked, View, type JSX, type ViewRef } from "nsh";
-import { compactLayout, layout, palette, radii, space, textStyle, uiFontWeight } from "../theme";
+import { compactLayout, layout, palette, space, textStyle, uiFontWeight } from "../theme";
 import { createGroupEntrance, pressTransition } from "./motion";
-import { focusRingStyle, resolveTooltip, SkeletonBlock } from "./primitives";
+import { focusRingStyle, resolveTooltip } from "./primitives";
 import { InsetDivider, InsetGroup } from "./studio";
 
 const leadingSize = space.x3l;
@@ -102,10 +102,4 @@ export function ResourceRow(props: {
       {props.actions}
     </View>
   );
-}
-
-export function ResourceSkeleton() {
-  return <View accessibilityLabel="gallery-skeleton" style={{ gap: space.md }}>
-    <Each of={[0, 1, 2, 3]}>{() => <SkeletonBlock height={layout.settingsRowMinHeight} borderRadius={radii.md} />}</Each>
-  </View>;
 }

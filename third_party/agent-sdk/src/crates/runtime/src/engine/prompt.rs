@@ -140,13 +140,14 @@ impl RuntimeContextNeeds {
 
     pub fn cache_key_suffix(self) -> String {
         format!(
-            "ws:{}|ec:{}|ex:{}|cu:{}|ch:{}|mb:{}",
+            "ws:{}|ec:{}|ex:{}|cu:{}|ch:{}|mb:{}|wb:{}",
             u8::from(self.workspace_tools),
             u8::from(self.exec_command),
             u8::from(self.exec_control),
             u8::from(self.computer_use),
             u8::from(self.control_hub),
             u8::from(self.miniapp_browser),
+            u8::from(self.whiteboard),
         )
     }
 }

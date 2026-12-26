@@ -3,9 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDesktopRecoveryTag } from './release-channel.mjs';
 
 export function planMacVerificationRecovery(repository, tag, platform, { run, jobs, artifacts }) {
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !/^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(tag) ||
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repository) || !isDesktopRecoveryTag(tag) ||
       !['macos-arm64', 'macos-x64'].includes(platform) || !/^\d+$/.test(String(run.id)) ||
       run.repository?.full_name !== repository || run.head_repository?.full_name !== repository ||
       run.path !== '.github/workflows/desktop-package.yml' ||
@@ -40,7 +41,7 @@ function main() {
   const option = (name) => args.indexOf(name) < 0 ? undefined : args[args.indexOf(name) + 1];
   const repository = option('--repo'), tag = option('--tag'), platform = option('--platform'), runId = option('--run-id');
   if (!/^\d+$/.test(runId || '') || !/^[\w.-]+\/[\w.-]+$/.test(repository || '') ||
-      !/^v\d+\.\d+\.\d+(?:-beta\.\d+)?$/.test(tag || '') || !['macos-arm64', 'macos-x64'].includes(platform)) {
+      !isDesktopRecoveryTag(tag) || !['macos-arm64', 'macos-x64'].includes(platform)) {
     throw new Error('Expected repository, release tag, Mac platform, and numeric recovery run ID');
   }
   const api = (suffix) => JSON.parse(command('gh', ['api', `repos/${repository}/actions/runs/${runId}${suffix}`]));

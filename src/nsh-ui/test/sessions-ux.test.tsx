@@ -104,7 +104,9 @@ test("switching to a blank session keeps the welcome area visible while its tran
     // up and block on load.release, which only runs after the wait.
     await Promise.race([loadStarted, switchSession]);
     expect(load.release).not.toBeNull();
-    await app.waitFor("text:Loading…");
+    await app.waitFor("id:session-loading");
+    expect(app.layout("id:session-loading")).toMatchObject({ width: 16, height: 16 });
+    expect(app.shows("text:How can I help today?")).toBe(false);
     welcomeBounds = app.layout("id:session-welcome");
     expect(welcomeBounds).not.toBeNull();
     expect(app.shows("Port the session list.")).toBe(false);
@@ -114,6 +116,7 @@ test("switching to a blank session keeps the welcome area visible while its tran
   }
   await switchSession;
   await app.waitFor("How can I help today?");
+  expect(app.shows("id:session-loading")).toBe(false);
   expect(app.layout("id:session-welcome")).toEqual(welcomeBounds);
 });
 
@@ -720,8 +723,11 @@ test("sessions scene repaints reactively across the shared dark and light palett
   expect(app.spanStyle("NavPanel.tsx").color).toBe("#6a6a6aff");
 });
 
-test("rename sends the whole session record the host deserializes", async () => {
+test("a refused rename keeps the original session title and reports the error", async () => {
   const backend = createBackend();
+  const invoke = backend.handlers["openbitfun.invoke"];
+  backend.handlers["openbitfun.invoke"] = data => (data as { action: string }).action === "update_session_title"
+    ? { ok: false, error: "Rename refused by the host" } : invoke(data);
   const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
   await openSession(app, "NSH skeleton");
   await app.press("thread-actions-trigger");
@@ -730,21 +736,10 @@ test("rename sends the whole session record the host deserializes", async () => 
   await app.clear("session-rename");
   await app.type("session-rename", "Renamed session");
   await app.press("Save");
-  const request = backend.calls.find(call => call.action === "save_session_metadata")?.request as
-    | { metadata: Record<string, unknown>; fields: string[] }
-    | undefined;
-  expect(request?.fields).toEqual(["sessionName"]);
-  expect(request?.metadata).toMatchObject({
-    sessionId: "session-1",
-    sessionName: "Renamed session",
-    agentType: "Standard",
-    status: "active",
-  });
-  for (const field of ["modelName", "createdAt", "lastActiveAt", "turnCount", "messageCount", "toolCallCount"]) {
-    expect(field in (request?.metadata ?? {})).toBe(true);
-  }
-  // Fields this surface adds while normalizing never reach the host record.
-  expect("persistedStatus" in (request?.metadata ?? {})).toBe(false);
+  await app.waitFor("Rename refused by the host");
+  expect(app.shows("id:session-header >> text:NSH skeleton")).toBe(true);
+  expect(app.shows("id:sidebar-session-session-1 >> text:NSH skeleton")).toBe(true);
+  expect(backend.actions()).not.toContain("save_session_metadata");
 });
 
 test("a persisted round keeps its order and every tool card shows its result", async () => {
@@ -1462,6 +1457,34 @@ test("a split child restores its own context usage and keeps live updates in its
   await app.press("secondary-composer-plus");
   await app.press("secondary-context-usage");
   await app.waitFor("64.0K of 128K tokens (50%)");
+});
+
+test("context-compression-completed updates composer context ring immediately", async () => {
+  const backend = createBackend();
+  const app = await open("../App.tsx", { ...DESKTOP, host: { handlers: backend.handlers } });
+  await openSession(app, "NSH skeleton");
+  await app.waitFor("Port the session list.");
+  await app.host.send("openbitfun.event", {
+    event: "agentic://token-usage-updated",
+    payload: { sessionId: "session-1", turnId: "t1", inputTokens: 64_000, outputTokens: 500, maxContextTokens: 128_000, isSubagent: false },
+  });
+  await app.waitFor("context-usage");
+  await app.hover("context-usage");
+  await app.waitFor("64.0K of 128K tokens (50%)");
+
+  // Unapplied compaction must not rewrite the ring.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://context-compression-completed",
+    payload: { sessionId: "session-1", turnId: "t1", tokensBefore: 64_000, tokensAfter: 8_000, applied: false },
+  });
+  await app.waitFor("64.0K of 128K tokens (50%)");
+
+  // Applied compaction drops the displayed context ring directly to tokensAfter while preserving max.
+  await app.host.send("openbitfun.event", {
+    event: "agentic://context-compression-completed",
+    payload: { sessionId: "session-1", turnId: "t1", tokensBefore: 64_000, tokensAfter: 8_000, applied: true },
+  });
+  await app.waitFor("8.0K of 128K tokens (6%)");
 });
 
 test("slash commands run the host command instead of sending a turn", async () => {

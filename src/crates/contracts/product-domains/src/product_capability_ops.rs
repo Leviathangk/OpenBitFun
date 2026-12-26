@@ -126,6 +126,8 @@ pub enum ProductCapabilityOpRequest {
     },
     InstallMarketSkill {
         package: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        source_id: Option<String>,
         #[serde(default)]
         level: Option<String>,
         #[serde(default)]

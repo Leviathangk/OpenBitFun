@@ -1129,41 +1129,6 @@ export const forkSession = (
     ...(options?.targetAgentType ? { target_agent_type: options.targetAgentType } : {}),
   }, route);
 
-/**
- * The whole `SessionMetadata` a `save_session_metadata` request carries, built
- * from the catalogue row with every field the host stored kept as it was (the
- * desktop sends its full record too). A row this surface only knows from an event
- * may lack required fields; those get neutral values, which the host never
- * writes because it merges only the named `fields`.
- */
-export function sessionMetadataForSave(
-  row: (SessionSummary & Record<string, unknown>) | null | undefined,
-  patch: { sessionId: string; sessionName: string; agentType?: string },
-): Record<string, unknown> {
-  const now = Date.now();
-  const source: Record<string, unknown> = { ...(row ?? {}) };
-  // Fields this surface adds while normalizing are not part of the host record.
-  delete source.persistedStatus;
-  delete source.lastUpdated;
-  const num = (value: unknown, fallback: number) =>
-    typeof value === "number" && Number.isFinite(value) ? value : fallback;
-  const status = source.status === "archived" || source.status === "completed" ? source.status : "active";
-  return {
-    ...source,
-    sessionId: patch.sessionId,
-    sessionName: patch.sessionName,
-    agentType:
-      typeof source.agentType === "string" && source.agentType ? source.agentType : patch.agentType ?? "Standard",
-    modelName: typeof source.modelName === "string" ? source.modelName : "",
-    createdAt: num(source.createdAt, now),
-    lastActiveAt: num(source.lastActiveAt, num(row?.lastUpdated, now)),
-    turnCount: num(source.turnCount, 0),
-    messageCount: num(source.messageCount, 0),
-    toolCallCount: num(source.toolCallCount, 0),
-    status,
-  };
-}
-
 /** `copy_session` answers `SessionLineageCopyResult` in camelCase. */
 export interface CopiedSession {
   sessionId?: string;
@@ -1175,20 +1140,6 @@ export interface CopiedSession {
 export const copySession = (sourceSessionId: string, workspaceId: string, route?: InvokeCommandOptions) =>
   invokeCommand<CopiedSession>("copy_session", {
     source_session_id: sourceSessionId,
-    workspace_id: workspaceId,
-  }, route);
-
-/**
- * Persists the display name; the host merges the fields it is told changed.
- * `metadata` must deserialize as a whole Rust `SessionMetadata` (agentType,
- * modelName, createdAt, lastActiveAt, turnCount, messageCount, toolCallCount and
- * status are required), even though only `fields` are merged — use
- * `sessionMetadataForSave` to build it from the catalogue row.
- */
-export const saveSessionName = (metadata: Record<string, unknown>, workspaceId: string, route?: InvokeCommandOptions) =>
-  invokeCommand<unknown>("save_session_metadata", {
-    metadata,
-    fields: ["sessionName"],
     workspace_id: workspaceId,
   }, route);
 

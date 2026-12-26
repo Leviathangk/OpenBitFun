@@ -354,7 +354,6 @@ export const optionalDependencyFeatureOwnerRules = [
       { depName: 'reqwest', ownerFeatures: servicesReqwestOwnerFeatures },
       { depName: 'rmcp', ownerFeatures: ['mcp'] },
       { depName: 'russh', ownerFeatures: ['remote-ssh-concrete'] },
-      { depName: 'russh-keys', ownerFeatures: ['remote-ssh-concrete'] },
       { depName: 'russh-sftp', ownerFeatures: ['remote-ssh-concrete'] },
       { depName: 'rustls', ownerFeatures: ['remote-connect'] },
       { depName: 'rustls-native-certs', ownerFeatures: ['remote-connect'] },

@@ -59,6 +59,9 @@ CLI + `crates.io` `=0.11.0` crates) and keeps only product-essential patches
 under `patches/nsh-0.11.0/`.
 
 Retired in `v0.11.0` (shipped upstream in `longbridge/nsh` `v0.11.0`):
+- Web input text guard ([longbridge/nsh#5973](https://github.com/longbridge/nsh/pull/5973)).
+  The core queues text runs only for text blocks, including after an offscreen
+  input returns to view following a resize.
 - Desktop `TextView` link-scheme menus, the whole of `base.patch`
   ([longbridge/nsh#6495](https://github.com/longbridge/nsh/pull/6495)). Upstream
   matches local paths with the scheme `"path"`, not an empty string.
@@ -80,6 +83,38 @@ in-app restart request exits with status code `75` so
 `scripts/desktop-nsh-dev.mjs` relaunches the runner against the existing dev
 server instead of quitting.
 
+### macOS Dock reopen (`macos.patch`)
+
+In NSH 0.11.0, reopening from the Dock with no visible windows brings the
+empty AppKit host forward before the app handles `reopen`. The main window
+created by `mount(App)` is separate from that host. The patch leaves the host
+hidden and lets OpenBitFun restore its existing main or compact chat window.
+Recovery for a stopped runner or engine stays unchanged.
+
+Drop this patch when upstream keeps the host hidden on Dock reopen. To check
+on macOS, close the main window with the red button, then click the Dock icon.
+Repeat with no other windows open. Each time, only the original window should
+return. The headless shell tests cannot see the native host window.
+
+### macOS scrollbar placement during layout and animation (`macos.patch`)
+
+NSH 0.11.0 moves a scrollbar inward when a parent clips the scroll view.
+Opening a split can leave that offset in place after the pane slides into
+view. A resize can also pin the bar before the child gets its final frame.
+The patch updates native indicators and pinned bars after placement, once
+per affected branch. It skips subtrees without scroll views.
+
+When upgrading, check whether upstream keeps both axes pinned through
+ancestor transforms, moves and resizes without a new scroll event. Run the
+AppKit test from the repository root on an unlocked Mac with a display.
+
+```sh
+runtime=$(node --input-type=module -e 'import { platformSource } from "./scripts/nsh-motion-runtime.mjs"; console.log(platformSource("macos"))')
+work=$(mktemp -d)
+cp -R "$runtime" "$work/macos"
+(cd "$work/macos" && NSH_SCROLLBAR_PINNING_CHECK_ONLY=1 cargo test --locked --test native -- --ignored)
+```
+
 ### Windows DirectWrite 125% hinting threshold (`windows.patch`)
 
 Upstream `nsh-platform-windows` `0.11.0` switches smoothed text from
@@ -90,17 +125,24 @@ and CJK hinting bytecode (such as `Microsoft YaHei UI` / `Microsoft JhengHei UI`
 at both 100% (96 DPI) and 125% (120 DPI), switching to symmetric antialiasing at
 150%+ (144 DPI and above).
 
-### Windows file dialogs keep the working directory (`windows.patch`)
-
-The common item dialogs may change the process's working directory to the folder
-the user browses. The backend runs in the same process, so the patch sets
-`FOS_NOCHANGEDIR` on NSH's open and save dialogs, as OpenBitFun's own dialogs did
-before `src/apps/desktop-nsh/native/src/file_dialogs.rs` moved to NSH's.
-
 ### Web runtime (`web.patch`)
 
-`web.patch` prevents `nsh.js` from painting a duplicate DOM text run layer on
-views backed by a native `<input>` or `<textarea>` (`op_t` / `op_in`).
+The web player omits zero-degree X/Y rotations from flat transforms
+([longbridge/nsh#7996](https://github.com/longbridge/nsh/pull/7996)).
+It also releases the compositor layers of small vector icons after 500 ms
+at rest ([longbridge/nsh#7995](https://github.com/longbridge/nsh/pull/7995)).
+A GPU canvas can read back pixels synchronously inside `toBlob`. The player
+yields after 4 ms of work or 32 starts in a frame, whichever comes first.
+A single readback can take longer. The canvas stays visible through the
+asynchronous read and decode, and returns on the next draw or zoom.
+Fractional sizes in points or pixels, animated slots, text and images keep
+their canvas. Check both upstream changes when upgrading.
+
+The web player also caches the offset of a clipped scrollbar. As on macOS,
+a sliding pane can leave the bar over the text. The patch reads the visible
+edges of affected scroll views together after a mount batch, then places the
+bars. It follows browser animations that move those views between batches.
+When upgrading, check split entry, pane swaps and resizing without scrolling.
 
 Verify the web runtime (including upstream's LAN `randomUUID` fix) with:
 

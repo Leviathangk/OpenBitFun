@@ -5327,6 +5327,107 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn full_access_command_rules_keep_explicit_ask_interactive_under_global_auto() {
+        use crate::agentic::permission_policy::{
+            permission_approval_strategy, permission_mode_from_context,
+            resolve_effective_permission_policy,
+        };
+        use crate::agentic::tools::implementations::ExecCommandTool;
+        use crate::service::config::types::GlobalConfig;
+        use openbitfun_agent_runtime::permission::PERMISSION_MODE_CONTEXT_KEY;
+        use openbitfun_runtime_ports::PermissionMode;
+
+        let mut global = GlobalConfig::default();
+        global
+            .tool_permissions
+            .apply_mode(PermissionMode::AutoApprove);
+        global.tool_permissions.policy.rules = vec![
+            PermissionRule::new("process.execute", "echo ASK_PROBE", PermissionEffect::Ask),
+            PermissionRule::new("process.execute", "echo DENY_PROBE", PermissionEffect::Deny),
+        ];
+        let manager = permission_test_manager(Arc::new(MemoryPermissionStore::default()));
+        // This provider would allow every command if the global strategy leaked in.
+        let provider = Arc::new(RecordingApprovalProvider::default());
+        let pipeline = test_tool_pipeline()
+            .with_permission_request_manager(manager.clone())
+            .with_permission_decision_provider(provider.clone());
+        let tool = Arc::new(ExecCommandTool::new());
+        pipeline
+            .tool_registry
+            .write()
+            .await
+            .register_tool(tool.clone());
+        let directory = tempfile::tempdir().unwrap();
+        let mut context = permission_test_context();
+        context.workspace = Some(WorkspaceBinding::new(None, directory.path().to_path_buf()));
+        context
+            .context_vars
+            .insert(PERMISSION_MODE_CONTEXT_KEY.into(), "full_access".into());
+        let mode = permission_mode_from_context(&global, &context.context_vars);
+        let options = ToolExecutionOptions {
+            permission_policy: resolve_effective_permission_policy(
+                &global,
+                Some(mode),
+                &[],
+                None,
+                None,
+                None,
+                &[],
+            ),
+            permission_approval_strategy: permission_approval_strategy(
+                &global,
+                &context.context_vars,
+                mode,
+            ),
+            ..Default::default()
+        };
+
+        for (id, cmd) in [
+            ("routine", "echo OK"),
+            ("ask", "echo ASK_PROBE"),
+            ("deny", "echo DENY_PROBE"),
+        ] {
+            let mut call = test_tool_call(id, "ExecCommand");
+            call.arguments = json!({"cmd": cmd});
+            let task = ToolTask::new(call.clone(), context.clone(), options.clone());
+            let token = CancellationToken::new();
+            let ctx = pipeline.build_tool_use_context(&task, token.clone());
+            let intents = tool
+                .prepare_permission_intents(&call.arguments, &ctx)
+                .await
+                .unwrap();
+            let authorization =
+                pipeline.authorize_permission_intents(&task, "ExecCommand", intents, &ctx, &token);
+            tokio::pin!(authorization);
+            if id == "ask" {
+                tokio::select! {
+                    _ = &mut authorization => panic!("Ask resolved before user confirmation"),
+                    _ = wait_for_permission_request(&manager) => {}
+                }
+                assert_eq!(manager.pending_requests().len(), 1);
+                pipeline
+                    .reply_to_tool(id, PermissionReply::Once)
+                    .await
+                    .unwrap();
+            }
+            let decision = tokio::time::timeout(Duration::from_secs(2), authorization)
+                .await
+                .unwrap()
+                .unwrap();
+            if id == "deny" {
+                assert!(matches!(
+                    decision,
+                    PermissionAuthorization::PolicyDenied { .. }
+                ));
+            } else {
+                assert!(matches!(decision, PermissionAuthorization::Allowed));
+            }
+            assert!(manager.pending_requests().is_empty());
+            assert!(provider.0.lock().unwrap().is_empty());
+        }
+    }
+
+    #[tokio::test]
     async fn model_approval_carries_batched_inputs_and_effective_deferred_call() {
         let manager = permission_test_manager(Arc::new(MemoryPermissionStore::default()));
         let provider = Arc::new(RecordingApprovalProvider::default());

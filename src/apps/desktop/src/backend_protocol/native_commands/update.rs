@@ -40,13 +40,19 @@ fn package_kind() -> Result<&'static str, String> {
     }
     Ok(match std::env::consts::OS {
         "windows" => "nsh-zip",
+        "linux" if cfg!(target_env = "ohos") => "hap",
         "linux" => "nsh-tar",
         _ => "nsh-app",
     })
 }
 
 fn local_update_supported() -> bool {
-    cfg!(any(target_os = "macos", windows, target_os = "linux"))
+    // An OHOS Stage installation is updated as a HAP by the system.
+    cfg!(any(
+        target_os = "macos",
+        windows,
+        all(target_os = "linux", not(target_env = "ohos"))
+    ))
 }
 
 pub(crate) fn start_automatic_updates(host: &Arc<NativeHost>) {
@@ -103,6 +109,7 @@ const NO_RELEASE_KEY: &str = "In-app updates are not available in this build: it
 fn platform_key() -> String {
     let os = match std::env::consts::OS {
         "macos" => "darwin",
+        "linux" if cfg!(target_env = "ohos") => "harmonyos",
         other => other,
     };
     format!("{os}-{}-nsh", std::env::consts::ARCH)

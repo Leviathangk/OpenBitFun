@@ -5,7 +5,7 @@ import { localizeHostError, tr } from "../i18n";
 import { compactLayout, controlHeight, palette, radii, space, textStyle, uiFontWeight } from "../theme";
 import { Spinner } from "./motion";
 import { ModalDialog, pushToast } from "./overlays";
-import { Button, IconButton, SkeletonBlock, StatusDot } from "./primitives";
+import { Button, IconButton, LoadingSpinner, StatusDot } from "./primitives";
 import { OpenBitFunLogoMark } from "./studio";
 
 export const GITHUB_REPOSITORY_URL = "https://github.com/GCWing/OpenBitFun";
@@ -288,7 +288,7 @@ function AboutFactsPanel(props: AboutDialogProps) {
               </Text>
             }
           >
-            <SkeletonBlock width={space.x5l} height={space.md} />
+            <LoadingSpinner style={{ minHeight: space.lg }} />
           </If>
           <If when={Boolean(state()) && phase() === "checking"}>
             <View style={{ flexDirection: "row", alignItems: "center", gap: space.chip }}>

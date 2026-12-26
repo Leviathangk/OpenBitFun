@@ -486,6 +486,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("get_session_usage_report",                                   Unaudited,   Proxied,          HANDLED),
     op("get_settings_schema",                                        Agnostic,    Proxied,          HANDLED),
     op("get_skill_configs",                                          Unaudited,   Proxied,          HANDLED),
+    op("get_skill_market_settings",                                  Agnostic,    Proxied,          HANDLED),
     op("get_snapshot_sessions",                                      Unaudited,   Proxied,          HANDLED),
     op("get_snapshot_system_stats",                                  Unaudited,   Proxied,          HANDLED),
     op("get_startup_native_trace",                                   Agnostic,    Proxied,          CLI_NOT_IMPLEMENTED),
@@ -859,6 +860,7 @@ pub(super) const OPERATIONS: &[OperationDefinition] = &[
     op("set_primary_assistant_workspace",                            Agnostic,    Proxied,          HANDLED),
     op("set_session_memory_mode",                                    Unaudited,   Proxied,          HANDLED),
     op("set_session_thread_goal_status",                             Unaudited,   Proxied,          HANDLED),
+    op("set_skill_market_sources",                                   Agnostic,    Proxied,          HANDLED),
     op("set_subagent_timeout",                                       Unaudited,   Proxied,          HANDLED),
     retired("set_subscription_account_enabled"),
     // This device's cloud-agent switches (`superagent`): a per-device

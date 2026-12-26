@@ -9,6 +9,7 @@
 // `tr()` call lives inside reactive JSX expressions or callbacks.
 
 import {
+  cleanup,
   Clipboard,
   effect,
   List,
@@ -3045,6 +3046,7 @@ function RemoteFileBrowserModal() {
 // ============================================================================
 
 function PortForwardModal() {
+  cleanup(closePortForwardModal);
   return (
     <ModalDialog
       open={portForwardModalOpen()}

@@ -1775,6 +1775,43 @@ impl ConversationCoordinator {
     pub(crate) async fn build_workspace_services(
         binding: &Option<WorkspaceBinding>,
     ) -> OpenBitFunResult<Option<crate::agentic::workspace::WorkspaceServices>> {
+        #[cfg(feature = "remote-workspace")]
+        {
+            let manager =
+                crate::service::remote_ssh::workspace_state::get_remote_workspace_manager();
+            Self::build_workspace_services_with_remote_manager(binding, manager.as_deref()).await
+        }
+
+        #[cfg(not(feature = "remote-workspace"))]
+        {
+            let Some(binding) = binding.as_ref() else {
+                return Ok(None);
+            };
+
+            if !binding.is_remote() {
+                return Ok(Some(crate::agentic::workspace::local_workspace_services(
+                    binding.root_path_string(),
+                )));
+            }
+
+            let connection_id = binding.connection_id().ok_or_else(|| {
+                OpenBitFunError::service(format!(
+                    "Remote workspace services are unavailable for {}: the workspace binding has no connection id; no local fallback was attempted",
+                    binding.root_path_string()
+                ))
+            })?;
+
+            Err(OpenBitFunError::NotImplemented(format!(
+                "Remote workspace services are unavailable for connection {connection_id}: remote workspaces are not compiled into this OpenBitFun host (feature `remote-workspace`); no local fallback was attempted"
+            )))
+        }
+    }
+
+    #[cfg(feature = "remote-workspace")]
+    pub(crate) async fn build_workspace_services_with_remote_manager(
+        binding: &Option<WorkspaceBinding>,
+        remote_manager: Option<&crate::service::remote_ssh::RemoteWorkspaceStateManager>,
+    ) -> OpenBitFunResult<Option<crate::agentic::workspace::WorkspaceServices>> {
         let Some(binding) = binding.as_ref() else {
             return Ok(None);
         };
@@ -1792,42 +1829,31 @@ impl ConversationCoordinator {
             ))
         })?;
 
-        #[cfg(not(feature = "remote-workspace"))]
-        {
-            Err(OpenBitFunError::NotImplemented(format!(
-                "Remote workspace services are unavailable for connection {connection_id}: remote workspaces are not compiled into this OpenBitFun host (feature `remote-workspace`); no local fallback was attempted"
-            )))
-        }
-
-        #[cfg(feature = "remote-workspace")]
-        {
-            let unavailable = |reason: &str| {
-                OpenBitFunError::service(format!(
-                    "Remote workspace services are unavailable for connection {connection_id}: {reason}; no local fallback was attempted"
-                ))
-            };
-            let manager =
-                crate::service::remote_ssh::workspace_state::get_remote_workspace_manager()
-                    .ok_or_else(|| unavailable("remote workspace state is not initialized"))?;
-            let ssh_manager = manager
-                .get_ssh_manager()
-                .await
-                .ok_or_else(|| unavailable("the SSH connection manager is not available"))?;
-            let file_service = manager
-                .get_file_service()
-                .await
-                .ok_or_else(|| unavailable("the remote file service is not available"))?;
-            log::info!(
-                "build_workspace_services: Built remote services for connection_id={}",
-                connection_id
-            );
-            Ok(Some(crate::agentic::workspace::remote_workspace_services(
-                connection_id.to_string(),
-                file_service,
-                ssh_manager,
-                binding.root_path_string(),
-            )))
-        }
+        let unavailable = |reason: &str| {
+            OpenBitFunError::service(format!(
+                "Remote workspace services are unavailable for connection {connection_id}: {reason}; no local fallback was attempted"
+            ))
+        };
+        let manager = remote_manager
+            .ok_or_else(|| unavailable("remote workspace state is not initialized"))?;
+        let ssh_manager = manager
+            .get_ssh_manager()
+            .await
+            .ok_or_else(|| unavailable("the SSH connection manager is not available"))?;
+        let file_service = manager
+            .get_file_service()
+            .await
+            .ok_or_else(|| unavailable("the remote file service is not available"))?;
+        log::info!(
+            "build_workspace_services: Built remote services for connection_id={}",
+            connection_id
+        );
+        Ok(Some(crate::agentic::workspace::remote_workspace_services(
+            connection_id.to_string(),
+            file_service,
+            ssh_manager,
+            binding.root_path_string(),
+        )))
     }
 
     fn normalize_agent_type(agent_type: &str) -> String {
@@ -4684,7 +4710,7 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 .session_manager
                 .skill_agent_listing_baseline_snapshot(session_id)
                 .await
-                .is_some_and(|baseline| baseline.lists_deferred_tools());
+                .is_some_and(|baseline| baseline.tracks_deferred_tools());
             plan_skill_agent_listing_update(
                 &mut prepended_messages,
                 session_id,
@@ -11708,6 +11734,15 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 .await?;
                 (index, id, initial_messages, None)
             };
+        // Both desktop and peer selectors read the exact live turn. Publish
+        // inherited permissions before either the link or start event is visible.
+        let _child_permissions = external_executor.is_none().then(|| {
+            self.session_manager.track_child_turn_permissions(
+                &session_id,
+                &dialog_turn_id,
+                &context,
+            )
+        });
         // Register timeout handle so it can be adjusted at runtime.
         let timeout_handle = Arc::new(SubagentTimeoutHandle {
             deadline_tx: deadline_tx.clone(),
@@ -11852,10 +11887,24 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
                 native_hooks::dispatch_subagent_start(subagent_hook_facts, &session_id, &agent_type)
                     .await
             {
-                initial_messages.push(Message::internal_reminder(
+                let hook_message = Message::internal_reminder(
                     InternalReminderKind::HookContext,
                     format!("<hook_context>\n{section}\n</hook_context>"),
-                ));
+                );
+                // Persist SubagentStart hook context in the session store so
+                // follow-up turns (`AgentSendInput`) and reloads keep the exact
+                // Turn 0 KV-cache prefix.
+                if let Err(error) = self
+                    .session_manager
+                    .add_message(&session_id, hook_message.clone())
+                    .await
+                {
+                    warn!(
+                        "Failed to persist SubagentStart hook context: session_id={}, error={}",
+                        session_id, error
+                    );
+                }
+                initial_messages.push(hook_message);
             }
         }
         context.remove(crate::agentic::execution::model_pool::POOL_CONTEXT_KEY);
@@ -11874,6 +11923,35 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
             &mut context,
             session.config.tool_presentation_mode.unwrap_or_default(),
         );
+        if generation.is_none()
+            && turn_index == 0
+            && self
+                .session_manager
+                .skill_agent_listing_baseline_snapshot(&session_id)
+                .await
+                .is_none()
+        {
+            let subagent_terminal_port = self.terminal_port();
+            let subagent_remote_exec_port = self.remote_exec_port();
+            let subagent_tool_context =
+                crate::agentic::tools::tool_context_runtime::build_tool_description_context(
+                    &agent_type,
+                    subagent_workspace.as_ref(),
+                    subagent_services.as_ref(),
+                    Some(&session_id),
+                    subagent_terminal_port.as_ref(),
+                    subagent_remote_exec_port.as_ref(),
+                    None,
+                    &context,
+                    &runtime_tool_restrictions,
+                );
+            let snapshot_resolution =
+                resolve_skill_agent_snapshot_for_turn(&agent_type, true, &subagent_tool_context)
+                    .await;
+            self.session_manager
+                .remember_turn_skill_agent_snapshot(&session_id, 0, snapshot_resolution.snapshot)
+                .await;
+        }
         let execution_context = ExecutionContext {
             session_id: session_id.clone(),
             dialog_turn_id: dialog_turn_id.clone(),
@@ -15039,15 +15117,19 @@ Update the persona files and delete BOOTSTRAP.md as soon as bootstrap is complet
         title: &str,
     ) -> OpenBitFunResult<String> {
         self.ensure_session_runtime_ownership(session_id, None)?;
-        let normalized = title.trim().to_string();
-        if normalized.is_empty() {
-            return Err(OpenBitFunError::validation(
-                "Session title must not be empty".to_string(),
-            ));
-        }
+        self.update_session_title_in_storage(None, session_id, title)
+            .await
+    }
 
-        self.session_manager
-            .update_session_title(session_id, &normalized)
+    async fn update_session_title_in_storage(
+        &self,
+        storage_path: Option<&Path>,
+        session_id: &str,
+        title: &str,
+    ) -> OpenBitFunResult<String> {
+        let normalized = self
+            .session_manager
+            .update_session_title_in_storage(storage_path, session_id, title)
             .await?;
 
         self.emit_event(AgenticEvent::SessionTitleGenerated {
@@ -15916,19 +15998,14 @@ impl openbitfun_runtime_ports::AgentSessionManagementPort for ConversationCoordi
             .await
             .map_err(runtime_port_error_preserving_message)?;
 
-        let session_manager = self.get_session_manager();
-        if !session_manager
-            .is_session_loaded_from_storage_path(&effective_storage_path, &request.session_id)
-            .map_err(runtime_port_error_preserving_message)?
-        {
-            self.restore_session_from_storage_path(&effective_storage_path, &request.session_id)
-                .await
-                .map_err(runtime_port_error_preserving_message)?;
-        }
-        self.update_session_title(&request.session_id, &request.session_name)
-            .await
-            .map(|_| ())
-            .map_err(runtime_port_error_preserving_message)
+        self.update_session_title_in_storage(
+            Some(&effective_storage_path),
+            &request.session_id,
+            &request.session_name,
+        )
+        .await
+        .map(|_| ())
+        .map_err(runtime_port_error_preserving_message)
     }
 
     async fn archive_session(

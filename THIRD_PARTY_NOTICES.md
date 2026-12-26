@@ -19,6 +19,18 @@ attribution/source-offer notice (`NOTICES.txt`) under `remote-desktop/rustdesk/`
 (Desktop) or `resources/openbitfun-rustdesk/` (CLI). Complete corresponding
 source for the modified sidecar is published at https://github.com/bobleer/rustdesk.
 
+## QuickJS JIT standard library
+
+The desktop NSH runner uses [quickjs-jit-stdlib 0.15.3](https://github.com/quickjs-jit/quickjs-jit/tree/fcb78cb24ec33fc4dc33aaab45edaed7a8874b5f/stdlib)
+with a compatibility update for RustCrypto RSA 0.10.0. It includes modified
+[LLRT](https://github.com/awslabs/llrt) modules from revision
+`d9fd873e793c6551c5d92b2e31480f3279e3cd8d` under the Apache License 2.0.
+The source distribution retains the license, NOTICE and provenance in
+`third_party/quickjs-jit-stdlib`.
+
+LLRT
+Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+
 ## Apache ECharts and zrender
 
 OpenBitFun uses Apache ECharts 6.0.0 and zrender 6.0.0 for inline charts.
@@ -382,8 +394,8 @@ The FlowChat figure guest also bundles D3, TopoJSON Client, US Atlas, Lucide and
 ## EasyTier (OpenBitFun Link fork)
 
 - Project: EasyTier
-- Source: https://github.com/EasyTier/EasyTier (release v2.7.1, commit
-  `0d9c52b169dc2112687ddefcf571cd01d383193c`)
+- Source: https://github.com/EasyTier/EasyTier (release v2.7.2, commit
+  `2d5d1c9ee8538dbed4e3111f4f19e73a279a7d3c`)
 - Modified source: `third_party/easytier` in the OpenBitFun repository
   (https://github.com/openBitFun/OpenBitFun), with every change listed in
   `third_party/easytier/OPENBITFUN-PATCH.md`

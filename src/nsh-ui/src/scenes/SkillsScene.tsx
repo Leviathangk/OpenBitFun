@@ -1,7 +1,8 @@
-import { ResourceList, ResourceRow, ResourceSkeleton } from "../ui/ResourceList";
+import { ResourceList, ResourceRow } from "../ui/ResourceList";
 import { TabGroup } from "../ui/TabGroup";
 import { cleanup, computed, effect, lifecycle, List, openUrl, Scroll, signal, Text, untracked, View } from "nsh";
-import { fleetActive } from "../bridge";
+import { backendConnection, fleetActive, listenEvent } from "../bridge";
+import { RECORDS_APPLIED_EVENT } from "../accountRecordsStore";
 import { revealPath } from "../fileStore";
 import { fleetDeviceById } from "../fleetStore";
 import { formatCount, formatPlural } from "../format";
@@ -37,7 +38,6 @@ import {
   loadSkillMarketCatalog,
   loadSkillsCatalog,
   marketError,
-  marketLoadedKey,
   marketLoading,
   marketSearchQuery,
   marketSkills,
@@ -92,11 +92,11 @@ import {
   triggerCreateSkillGroup,
   triggerRefreshSkillGroups,
 } from "./SkillGroupsView";
+import { SkillMarketSettings } from "./SkillMarketSettings";
 import { stateColor } from "../ui/fleet";
 import { Icon, type IconName } from "../ui/icons";
 import { MarkdownPreview } from "../ui/markdownEditor";
 import {
-  GallerySkeleton,
   InsetGroup,
   MoreMenu,
   STUDIO_TOUCH_MIN,
@@ -115,6 +115,7 @@ import {
   InlineBanner,
   InputBox,
   SearchField,
+  LoadingSpinner,
   SegmentedTabs,
   ToggleSwitch,
 } from "../ui/primitives";
@@ -206,12 +207,18 @@ function semanticSkillIcon(text: string, fallback: IconName): IconName {
 
 function marketMetadataLine(item: SkillMarketRecord): string {
   const parts: string[] = [];
-  parts.push(item.source || item.id);
   if (item.marketName) parts.push(item.marketName);
+  parts.push(item.source || item.id);
   if (item.installs > 0) {
     parts.push(formatPlural(item.installs, "skills.installsOne", "skills.installsOther"));
   }
   return parts.join(" · ");
+}
+
+function marketSourceWarning(detail: string): string {
+  // A translated HTTP error alone loses the marketplace name and status code.
+  const summary = localizeHostError(detail);
+  return summary.includes(detail) ? summary : tr("error.withDetail", { summary, detail });
 }
 
 function projectScopeUnavailableReason(): string | null {
@@ -636,7 +643,7 @@ function SkillInspectModal() {
 /** One marketplace package row inside `InsetGroup`. */
 function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
   const installed = () => isMarketItemInstalled(props.item);
-  const busy = () => downloadingPackage() === (props.item.installId || props.item.id);
+  const busy = () => downloadingPackage() === props.item.key;
   const projectReason = () => projectScopeUnavailableReason();
 
   return (
@@ -733,13 +740,13 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
           leadingIcon="download"
           loading={busy()}
           disabled={busy()}
-          accessibilityLabel={`market-install-user-${props.item.id}`}
+          accessibilityLabel={`market-install-user-${props.item.key}`}
           style={libraryTouchStyle()}
           onPress={() => void installMarketSkill(props.item, "user")}
         />
         <MoreMenu
           size="xs"
-          accessibilityLabel={`market-actions-${props.item.id}`}
+          accessibilityLabel={`market-actions-${props.item.key}`}
           tooltip={tr("skills.packageActions")}
           disabled={busy()}
           items={[
@@ -749,7 +756,7 @@ function MarketSkillRow(props: { item: SkillMarketRecord; first: boolean }) {
               hint: projectReason() ?? undefined,
               icon: "folder",
               disabled: Boolean(projectReason()),
-              accessibilityLabel: `market-install-project-${props.item.id}`,
+              accessibilityLabel: `market-install-project-${props.item.key}`,
               onSelect: () => void installMarketSkill(props.item, "project"),
             },
           ]}
@@ -783,6 +790,7 @@ const installedSkillGroups = computed(() => {
 export function SkillsScene(props: { embedded?: boolean }) {
   let enteredScene = false;
   const groupSearch = signal("");
+  const marketSettingsOpen = signal(false);
   let marketSearchTimer: ReturnType<typeof setTimeout> | null = null;
   cleanup(() => {
     if (marketSearchTimer) clearTimeout(marketSearchTimer);
@@ -813,26 +821,6 @@ export function SkillsScene(props: { embedded?: boolean }) {
     untracked(() => { void loadSkillsCatalog(); });
   });
 
-  let lastMarketDevice = "";
-  effect(() => {
-    const tab = skillsTab();
-    const dev = deviceContext() || "local";
-    if (tab !== "marketplace") return;
-    const query = untracked(() => marketSearchQuery()).trim();
-    const loaded = untracked(() => marketLoadedKey());
-    if (loaded === null || (!untracked(() => marketLoading()) && lastMarketDevice !== dev)) {
-      lastMarketDevice = dev;
-      void loadSkillMarketCatalog(query);
-    }
-  });
-
-  const chooseTab = (next: SkillTab) => {
-    skillsTab.set(next);
-    if (next === "marketplace" && marketLoadedKey() === null && !marketLoading()) {
-      void loadSkillMarketCatalog();
-    }
-  };
-
   const onMarketSearchChange = (val: string) => {
     marketSearchQuery.set(val);
     if (marketSearchTimer) clearTimeout(marketSearchTimer);
@@ -842,13 +830,31 @@ export function SkillsScene(props: { embedded?: boolean }) {
     }, 280);
   };
 
-  const submitMarketSearch = (override?: string) => {
+  const submitMarketSearch = (override?: string, sourcesChanged = false) => {
     if (marketSearchTimer) {
       clearTimeout(marketSearchTimer);
       marketSearchTimer = null;
     }
-    void loadSkillMarketCatalog(override);
+    void loadSkillMarketCatalog(override, sourcesChanged);
   };
+
+  // Re-entering the market or changing its host supersedes any pending search.
+  effect(() => {
+    deviceContext();
+    backendConnection();
+    marketSettingsOpen.set(false);
+    if (marketActive()) untracked(() => submitMarketSearch());
+    else if (marketSearchTimer) {
+      clearTimeout(marketSearchTimer);
+      marketSearchTimer = null;
+    }
+  });
+
+  cleanup(listenEvent<{ collection: string; ids: string[] }>(RECORDS_APPLIED_EVENT, (event, meta) => {
+    if (marketActive() && meta.origin === deviceContext() && event.collection === "skills" && event.ids?.includes("settings:market")) {
+      submitMarketSearch(undefined, true);
+    }
+  }));
 
   const viewTabs = () => (
     <TabGroup
@@ -860,7 +866,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
         { value: "marketplace" as SkillTab, label: tr("market.viewMarket"), accessibilityLabel: "skills-tab-marketplace" },
       ]}
       value={skillsTab()}
-      onChange={chooseTab}
+      onChange={next => skillsTab.set(next)}
     />
   );
 
@@ -949,7 +955,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
       disabled={groupsActive() ? skillGroupsBusy() || skillsLoading() : marketActive() ? marketLoading() : skillsLoading()}
       onPress={() => {
         if (groupsActive()) triggerRefreshSkillGroups();
-        else if (marketActive()) void loadSkillMarketCatalog();
+        else if (marketActive()) submitMarketSearch();
         else void loadSkillsCatalog(true);
       }}
     />
@@ -958,6 +964,15 @@ export function SkillsScene(props: { embedded?: boolean }) {
   const primaryActions = () => (
     <>
       {refreshButton()}
+      <If when={marketActive()}>
+        <LibraryActionButton
+          label={tr("skills.marketSources")}
+          leadingIcon="settings"
+          variant="secondary"
+          accessibilityLabel="market-sources-open"
+          onPress={() => marketSettingsOpen.set(true)}
+        />
+      </If>
       <If when={skillsTab() === "installed"}>
         <LibraryActionButton
           label={tr("skills.installFromFolder")}
@@ -1057,7 +1072,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
 
               <If when={skillsLoading() && installedSkills().length === 0}>
-                <ResourceSkeleton />
+                <LoadingSpinner />
               </If>
 
               <If when={!skillsLoading() && !skillsError() && filteredInstalledSkills().length === 0}>
@@ -1074,7 +1089,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
                       style={libraryTouchStyle()}
                       onPress={() => {
                         if (hasActiveInstalledFilter()) resetInstalledFilters();
-                        else chooseTab("marketplace");
+                        else skillsTab.set("marketplace");
                       }}
                     />
                   }
@@ -1165,7 +1180,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
                     <Each of={marketSourceErrors()} key="index">
                       {err => (
                         <Text style={textStyle("caption", { color: palette().textSecondary })}>
-                          {localizeHostError(err())}
+                          {marketSourceWarning(err())}
                         </Text>
                       )}
                     </Each>
@@ -1174,7 +1189,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
               </If>
 
               <If when={marketLoading() && marketSkills().length === 0}>
-                <GallerySkeleton count={3} height={72} minColumn={560} />
+                <LoadingSpinner />
               </If>
 
               <If when={!marketLoading() && marketSkills().length === 0 && !marketError()}>
@@ -1216,7 +1231,7 @@ export function SkillsScene(props: { embedded?: boolean }) {
 
               <If when={marketSkills().length > 0}>
                 <InsetGroup>
-                  <List<SkillMarketRecord> viewport="parent" each={marketSkills()} keyExtractor={item => item.installId || item.id}
+                  <List<SkillMarketRecord> viewport="parent" each={marketSkills()} keyExtractor={item => item.key}
                     estimatedItemSize={compactLayout() ? 144 : 84}>
                     {(item, index) => <MarketSkillRow item={item()} first={index() === 0} />}
                   </List>
@@ -1229,6 +1244,15 @@ export function SkillsScene(props: { embedded?: boolean }) {
 
       <FolderInstallModal />
       <SkillInspectModal />
+      <If when={marketSettingsOpen()}>
+        <SkillMarketSettings
+          onClose={() => marketSettingsOpen.set(false)}
+          onSaved={() => {
+            marketSettingsOpen.set(false);
+            submitMarketSearch(undefined, true);
+          }}
+        />
+      </If>
     </View>
   );
 }

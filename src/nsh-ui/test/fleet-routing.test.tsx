@@ -64,6 +64,8 @@ function fakeConnection(fleet: FleetHelloAnswer | null, navigator: FleetNavigato
       calls.push({ command, args });
       if (command === "fleet_navigator") return navigator;
       if (command === "fleet_prompts") return { revision: 1, prompts: [] };
+      const call = args?.request as { command?: string; args?: { request?: { title?: string } } } | undefined;
+      if (command === "fleet_call" && call?.command === "update_session_title") return call.args?.request?.title;
       return { ran: command };
     },
     subscribe(onEvents) {
@@ -380,7 +382,8 @@ test("a delayed agent binding belongs to the original device after switching to 
 
 test("owner-scoped session actions and terminal history keep the target when ids repeat", async () => {
   const { startFleetStore } = await import("../src/fleetStore");
-  const { archiveSessionRow, deleteSessionRow, renameSession, loadTurns, forkActiveSession, copyActiveSession, sessions } = await import("../src/state");
+  const { archiveSessionRow, deleteSessionRow, loadTurns, forkActiveSession, copyActiveSession, sessions } = await import("../src/state");
+  const { renameSessionTarget } = await import("../src/ui/sessionActions");
   const { resyncTerminal, terminalTabs } = await import("../src/terminalStore");
   const connection = fakeConnection(ENTRY);
   installBackendConnection(connection);
@@ -392,12 +395,13 @@ test("owner-scoped session actions and terminal history keep the target when ids
   selectSession("s-a1", "dev-b", "ws-1", { freshlyCreated: true });
   sessions.set([{ sessionId: "s-a1", sessionName: "Paged B copy", workspaceId: "ws-1", deviceId: "dev-b" }]);
   await loadTurns("s-a1");
-  await renameSession("s-a1", "Renamed");
+  await renameSessionTarget({ sessionId: "s-a1", deviceId: "dev-b", workspaceId: "ws-1", title: "Paged B copy" }, "Renamed");
+  expect(sessions()[0]?.sessionName).toBe("Renamed");
   await archiveSessionRow("s-a1", false);
   await forkActiveSession("turn-1");
   await copyActiveSession();
   await deleteSessionRow("s-a1");
-  for (const command of ["delete_persisted_session", "get_session_transcript_view", "save_session_metadata", "unarchive_session", "fork_session", "copy_session"]) {
+  for (const command of ["delete_persisted_session", "get_session_transcript_view", "update_session_title", "unarchive_session", "fork_session", "copy_session"]) {
     expect(lastCall(connection, command)?.args).toMatchObject({ request: { target: "dev-b", command } });
   }
   // B remains in the foreground while A asks for its missing terminal output.

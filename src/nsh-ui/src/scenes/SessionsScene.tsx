@@ -185,7 +185,8 @@ import {
   type FileAttachment,
   type ImageAttachment,
 } from "../attachmentStore";
-import { createSessionColumn, SessionColumnWidth, SessionWidthHandles } from "../ui/SessionWidthHandles";
+import { createGlide, createPaneTravel, notePaneToggle, type PaneTravel } from "../ui/paneTravel";
+import { createSessionColumn, PaneBodyOffset, SessionColumnWidth, SessionWidthHandles } from "../ui/SessionWidthHandles";
 import {
   basename,
   commandOf,
@@ -582,6 +583,7 @@ import {
   createRowMetrics,
   SmoothDisclosure,
   enterMotion,
+  fadeRemoved,
   inlineStateEnterMotion,
   isHeadlessMotionSync,
   liveBlockEnterMotion,
@@ -707,6 +709,7 @@ import {
   IconCircleButton,
   InlineBanner,
   InputBox,
+  LoadingSpinner,
   SearchField,
   SplitHandle,
   StatusDot,
@@ -1023,6 +1026,7 @@ interface SessionPaneRuntime {
   setListRef: (ref: ListRef | undefined) => void;
   search: PaneTranscriptSearch;
   slash: ComposerSlash;
+  travel: PaneTravel;
   projection: PaneTranscriptProjection;
   jumpToEnd: (animated?: boolean) => void;
   jumpToTurn: (rowKey: string) => void;
@@ -4313,21 +4317,22 @@ function WelcomeStudio(props: {
       width={props.width}
       maxWidth={showAssistant() ? 640 : 520}
     >
-      <ConversationGreeting
-        title={props.loading ? tr("common.loading") : showAssistant() ? greeting() : tr("sessions.welcomeTitle")}
-        loading={props.loading}
-        narrow={narrow()}
-        avatar={showAssistant() ? <AssistantAvatar size={narrow() ? 40 : 56} /> : undefined}
-        markColor={palette().text}
-        titleTestID={props.greetingTestID ?? "assistant-welcome-greeting"}
-        enter={createGroupEntrance()}
-        titleStyle={showAssistant() ? textStyle("welcome") : {
-          color: props.loading ? palette().textMuted : palette().text,
-          fontSize: textSize(narrow() ? 18 : 22),
-          lineHeight: textLineHeight(narrow() ? 18 : 22, 1.28),
-          letterSpacing: textTracking(narrow() ? 18 : 22),
-        }}
-      />
+      <If when={!props.loading} else={<LoadingSpinner immediate testID="session-loading" />}>
+        <ConversationGreeting
+          title={showAssistant() ? greeting() : tr("sessions.welcomeTitle")}
+          narrow={narrow()}
+          avatar={showAssistant() ? <AssistantAvatar size={narrow() ? 40 : 56} /> : undefined}
+          markColor={palette().text}
+          titleTestID={props.greetingTestID ?? "assistant-welcome-greeting"}
+          enter={createGroupEntrance()}
+          titleStyle={showAssistant() ? textStyle("welcome") : {
+            color: palette().text,
+            fontSize: textSize(narrow() ? 18 : 22),
+            lineHeight: textLineHeight(narrow() ? 18 : 22, 1.28),
+            letterSpacing: textTracking(narrow() ? 18 : 22),
+          }}
+        />
+      </If>
     </SessionEmptyFrame>
   );
 }
@@ -4834,6 +4839,7 @@ function turnJumpPreviewFromRow(row: { key: string; turn: unknown } | undefined)
 interface SessionTranscriptListProps {
   pane: 0 | 1;
   composer: ComposerSlashPane;
+  columnLeft: PaneTravel["columnLeft"];
   stageTestID: string;
   hoveredTurnKey: Signal<string>;
   searchRowKey: (rowKey: string) => string;
@@ -4845,7 +4851,11 @@ interface SessionTranscriptListProps {
   paddingHorizontal?: () => number;
   sessionKey: () => string;
   isLoadingEmpty: () => boolean;
-  onCommitSession?: (key: string) => void;
+  /** True when the pane took over a transcript that was already on screen. */
+  onCommitSession?: (key: string) => boolean;
+  /** The rows on screen read the pane's live turn, which changes with the session. */
+  hasLiveRows?: () => boolean;
+  transferring?: () => boolean;
   blocks: () => TranscriptBlockProjection;
   visibleTurnRows: () => TurnRow[];
   railTurnRows: () => TurnRow[];
@@ -4883,6 +4893,8 @@ interface TranscriptSnapshot {
   visibleTurnCount: number;
   showEmpty: boolean;
   showLoading: boolean;
+  live: boolean;
+  changesTarget?: TurnChangesTarget;
 }
 
 /** Room kept under an opened folded group's first step, so the steps read as the expansion. */
@@ -4896,8 +4908,14 @@ const FOLDED_STEP_REVEAL_ROOM = 96;
  */
 function SessionTranscriptList(props: SessionTranscriptListProps) {
   const contentWidth = SessionColumnWidth();
+  const bodyOffset = PaneBodyOffset();
   const composer = props.composer;
   const selection = useTranscriptSelection(composer.deviceId);
+  effect(() => {
+    props.columnLeft();
+    contentWidth();
+    return selection.reposition();
+  });
   const footerPreferences = useTurnFooterPreferences(composer.deviceId);
   const quote = (text: string) => {
     composer.draft.update(draft => appendTranscriptQuote(draft, text));
@@ -4932,18 +4950,32 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   let stageHeight = 0;
   let graceTimer: ReturnType<typeof setTimeout> | null = null;
 
+  // While the next session loads, the previous one stays for a moment, inert.
+  const holding = signal(false);
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  let listEl: ListRef | undefined;
+
   const cancelGrace = () => {
     if (graceTimer !== null) clearTimeout(graceTimer);
     graceTimer = null;
   };
-  const showStage = (next: "settled" | "loading-shown") => {
+  const cancelHold = () => {
+    if (holdTimer !== null) clearTimeout(holdTimer);
+    holdTimer = null;
+    holding.set(false);
+  };
+  const canHold = () => !isHeadlessMotionSync() && untracked(stage) === "settled" && lastLive !== null
+    && lastLive.key === untracked(displayedKey) && lastLive.rows.length > 0 && !lastLive.showEmpty
+    && !lastLive.live && !untracked(() => props.transferring?.());
+  const showStage = (next: "settled" | "loading-shown", inPlace = false) => {
+    const blank = untracked(stage) !== "settled";
     stage.set(next);
-    if (isHeadlessMotionSync() || motionReduced()) {
+    if (isHeadlessMotionSync() || motionReduced() || inPlace) {
       stageOpacity.set(1);
       return;
     }
-    // One short fade for both cached and newly loaded transcripts.
-    stageOpacity.set(0.85);
+    // One short fade. After a blank it starts from nothing, or it would pop in.
+    stageOpacity.set(blank ? 0 : 0.85);
     void stageOpacity.timing(1, {
       duration: motionDuration(MOTION_DURATION.sessionFadeInMobile, {
         desktopMs: MOTION_DURATION.sessionFadeInDesktop,
@@ -4952,16 +4984,45 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     });
   };
 
+  /** Puts `key` on screen; true when its transcript was already there, in the other pane. */
+  const commit = (key: string): boolean => {
+    cancelGrace();
+    cancelHold();
+    const inPlace = props.onCommitSession?.(key) ?? false;
+    lastLive = null;
+    displayedKey.set(key);
+    return inPlace;
+  };
+  const awaitLoad = (key: string, grace: number) => {
+    stage.set("waiting-load");
+    graceTimer = setTimeout(() => {
+      graceTimer = null;
+      if (untracked(displayedKey) === key && untracked(props.isLoadingEmpty)) showStage("loading-shown");
+    }, grace);
+  };
+
   effect(() => {
     const key = props.sessionKey();
     const switched = key !== untracked(displayedKey);
-    if (switched) {
-      cancelGrace();
-      props.onCommitSession?.(key);
-      lastLive = null;
-      displayedKey.set(key);
-    }
     const loading = props.isLoadingEmpty();
+    if (switched && loading) {
+      if (holdTimer !== null) return;
+      if (canHold()) {
+        holding.set(true);
+        props.scrollController.attach(undefined);
+        holdTimer = setTimeout(() => {
+          const next = untracked(props.sessionKey);
+          commit(next);
+          awaitLoad(next, MOTION_DURATION.sessionLoadingGrace - MOTION_DURATION.sessionHold);
+        }, MOTION_DURATION.sessionHold);
+        return;
+      }
+    } else if (!switched && holdTimer !== null) {
+      // Back to the session that never left the screen.
+      cancelHold();
+      if (listEl) props.scrollController.attach(listEl);
+    }
+    const inPlace = switched && commit(key);
     const current = untracked(stage);
     if (isHeadlessMotionSync()) {
       stage.set(loading ? "loading-shown" : "settled");
@@ -4969,23 +5030,19 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     }
     if (!loading) {
       cancelGrace();
-      if (switched || current !== "settled") showStage("settled");
+      if (switched || current !== "settled") showStage("settled", inPlace);
       return;
     }
     if (!switched && (graceTimer !== null || current === "loading-shown")) return;
-    stage.set("waiting-load");
-    graceTimer = setTimeout(() => {
-      graceTimer = null;
-      if (untracked(displayedKey) === key && untracked(props.isLoadingEmpty)) showStage("loading-shown");
-    }, MOTION_DURATION.sessionLoadingGrace);
+    awaitLoad(key, MOTION_DURATION.sessionLoadingGrace);
   });
 
   // The list, rail, header and empty state share the same snapshot during a flush.
   const activeSnapshot = computed<TranscriptSnapshot>(() => {
     const currentKey = props.sessionKey();
     const shownKey = displayedKey();
-    // During the synchronous flush right after selectSession(B), hold A's last live
-    // snapshot until the new key is committed.
+    // Hold A's last snapshot until the key of B is committed: for the synchronous
+    // flush after selectSession(B), or for `sessionHold` while B loads.
     if (!isHeadlessMotionSync() && currentKey !== shownKey && lastLive && lastLive.key === shownKey) {
       return lastLive;
     }
@@ -5001,6 +5058,8 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
       visibleTurnCount: props.visibleTurnRows().length,
       showEmpty,
       showLoading,
+      live: props.hasLiveRows?.() ?? false,
+      changesTarget: props.turnChangesTarget?.(),
     };
     if (currentKey === shownKey && (currentStage === "settled" || currentStage === "loading-shown")) {
       lastLive = snap;
@@ -5014,7 +5073,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     for (const row of railRows()) map.set(row.key, row);
     return map;
   });
-  const isTransitioning = () => stage() === "waiting-load";
+  const isTransitioning = () => holding() || stage() === "waiting-load";
   props.scrollController.setStartReachHandler(() => {
     if (isTransitioning() || !props.hasEarlier() || props.loadingEarlier()) return;
     props.onLoadEarlier();
@@ -5022,6 +5081,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
   cleanup(() => {
     props.scrollController.setStartReachHandler(null);
     cancelGrace();
+    if (holdTimer !== null) clearTimeout(holdTimer);
     void stageOpacity.stop();
   });
   // The list inserts a folded group's steps where the group sits and keeps the rows under the
@@ -5074,11 +5134,13 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
     <Each of={[displayedKey()]} key={k => k}>
       {() => {
         const startAtEnd = untracked(props.scrollController.following);
+        let listHeight = 0;
         return (
           <View style={{ flex: 1, minHeight: 0 }}>
             <List<TranscriptBlockRow>
               wheelLineHeight={desktopWheelLineHeight()}
               ref={el => {
+                listEl = el;
                 if (!untracked(isTransitioning)) {
                   props.scrollController.attach(el);
                   props.onListRef(el);
@@ -5094,6 +5156,10 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
               estimatedItemSize={TRANSCRIPT_ESTIMATED_ITEM_SIZE}
               initialScrollAtEnd={startAtEnd}
               maintainVisibleContentPosition={{}}
+              onLayout={event => { listHeight = event.bounds.size.height; }}
+              onContentSizeChange={event => {
+                if (!isTransitioning()) props.scrollController.handleContentSize(event.size.height, listHeight);
+              }}
               loadMoreAtStartThreshold={0.5}
               onLoadMoreAtStart={() => {
                 if (!isTransitioning()) props.scrollController.handleLoadMoreAtStart();
@@ -5138,7 +5204,7 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
                     ephemeral={props.ephemeral}
                     hoveredTurnKey={props.hoveredTurnKey}
                     searchRowKey={props.searchRowKey}
-                    turnChangesTarget={props.turnChangesTarget}
+                    turnChangesTarget={() => activeSnapshot().changesTarget}
                     onTailResize={delta => {
                       if (!isTransitioning()) props.scrollController.handleTailResize(delta);
                     }}
@@ -5189,20 +5255,24 @@ function SessionTranscriptList(props: SessionTranscriptListProps) {
           pointerEvents: isTransitioning() || typingOnly() ? "none" : "auto",
         }}
       >
-        <If when={stage() !== "waiting-load"}>
-          <If
-            when={activeSnapshot().showEmpty}
-            else={renderList()}
-          >
-            {props.emptyView ? (
-              props.emptyView(() => activeSnapshot().showLoading)
-            ) : (
-              <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: space.xxl }}>
-                <BrandSpinner size={20} />
-              </View>
-            )}
+        {/* Outside the keyed list: a transcript that changes panes glides in this view. */}
+        <View style={{ flex: 1, minHeight: 0, transform: [{ translateX: bodyOffset }] }}>
+          <If when={stage() !== "waiting-load"}>
+            <If
+              when={activeSnapshot().showEmpty}
+              else={renderList()}
+            >
+              {props.emptyView ? (
+                props.emptyView(() => activeSnapshot().showLoading)
+              ) : (
+                <View style={{ flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: space.xxl }}>
+                  <BrandSpinner size={20} />
+                </View>
+              )}
+            </If>
           </If>
-
+        </View>
+        <If when={stage() !== "waiting-load"}>
           <TranscriptSelectionToolbar selection={selection} onQuote={quote} onBtw={btw} />
           <If when={!props.hideRail?.()}>
             <TurnJumpRail
@@ -6994,7 +7064,7 @@ function ContextUsageSurface(props: { usage: NonNullable<ReturnType<typeof popov
     if (active.length === 0) return { segments: [], filledPct: 0 };
     const total = active.reduce((sum, seg) => sum + seg.tokens, 0);
     const denom = Math.max(props.usage.max ?? b.contextWindow ?? total, total, 1);
-    const rawPct = (total / denom) * 100;
+    const rawPct = props.usage.ratio !== null ? props.usage.ratio * 100 : (total / denom) * 100;
     const minPct = Math.min(100, Math.max(2, active.length * 1.6));
     const filledPct = Number(Math.min(100, Math.max(minPct, rawPct)).toFixed(2));
     return { segments: active, filledPct };
@@ -8708,6 +8778,7 @@ function ComposerOverlays() {
 /** Shared outer pane shell reused identically by Primary, Secondary Split, and BTW sessions. */
 function SessionPaneShell(props: {
   column: ReturnType<typeof createSessionColumn>;
+  travel: PaneTravel;
   widthSession: () => string | null;
   testID?: string;
   controlsTestID?: string;
@@ -8725,7 +8796,10 @@ function SessionPaneShell(props: {
   const active = () => (props.interactive ? props.interactive() : true);
   return (
     <View
-      onLayout={event => props.column.pane.set(event.bounds.size.width)}
+      onLayout={event => {
+        props.column.pane.set(event.bounds.size.width);
+        props.travel.setFrame(event.bounds);
+      }}
       testID={props.testID}
       accessibilityLabel={props.accessibilityLabel}
       focusable={false}
@@ -8733,6 +8807,7 @@ function SessionPaneShell(props: {
         minHeight: 0,
         flexDirection: "column",
         backgroundColor: palette().canvas,
+        transform: [{ translateX: props.travel.pane.offset }],
         ...props.style(),
       }}
     >
@@ -8752,7 +8827,7 @@ function SessionPaneShell(props: {
         </View>
         {props.transcript}
         <View testID={props.controlsTestID}
-          style={props.controlInsets?.()}>
+          style={{ ...props.controlInsets?.(), transform: [{ translateX: props.travel.controls }] }}>
           {props.preComposer}
           {props.composer}
         </View>
@@ -14287,10 +14362,10 @@ function ComputerUseInPane(props: { pane: 0 | 1; padX: () => number }) {
   // underneath it, so keep floating controls in the remaining visible area.
   const inset = (side: "left" | "right") =>
     props.padX() + (!anyRightSplitOpen() && auxPaneSide() === side ? sessionOverlayWidth() : 0);
-  return <If when={!!current()}>
-    <ComputerUsePreview session={() => session() ?? ""} device={device} insets={() => ({ left: inset("left"), right: inset("right") })}
-      application={application} action={() => String(input().action ?? "")} />
-  </If>;
+  return <PopupPresence when={!!current()} exitDuration={MOTION_DURATION.popover}>
+    {() => <ComputerUsePreview session={() => session() ?? ""} device={device} insets={() => ({ left: inset("left"), right: inset("right") })}
+      application={application} action={() => String(input().action ?? "")} />}
+  </PopupPresence>;
 }
 
 function ReviewProgressInPane(props: { pane: 0 | 1; padX: () => number }) {
@@ -15327,19 +15402,21 @@ function SessionPaneTranscript(props: {
   };
   let lastPromptKey = promptTriggerKey();
 
-  const commitSessionSwitch = (nextStageKey: string) => {
+  const commitSessionSwitch = (nextStageKey: string): boolean => {
+    let inPlace = false;
     if (model.isBtw) {
       runtime.activeRailKey.set("");
       runtime.hoveredTurnKey.set("");
       runtime.scroll.reset();
-      return;
+      return inPlace;
     }
     const key = nextStageKey === "welcome" || nextStageKey === "empty" ? null : nextStageKey;
     if (key !== lastSessionKey) {
       lastSessionKey = key;
       followTracker.reset();
       runtime.hoveredTurnKey.set("");
-      if (runtime.consumeTransferTarget(key)) {
+      inPlace = runtime.consumeTransferTarget(key);
+      if (inPlace) {
         lastPromptKey = untracked(promptTriggerKey);
         lastLiveTurnId = untracked(model.liveTurn)?.turnId ?? "";
       } else {
@@ -15367,6 +15444,7 @@ function SessionPaneTranscript(props: {
     if (projection.isEmpty()) {
       runtime.scroll.scrolled.set(false);
     }
+    return inPlace;
   };
 
   effect(() => {
@@ -15435,6 +15513,7 @@ function SessionPaneTranscript(props: {
     <SessionTranscriptList
       pane={model.paneIndex}
       composer={runtime.slash.pane}
+      columnLeft={runtime.travel.columnLeft}
       stageTestID={model.ids.stageTestID}
       hoveredTurnKey={runtime.hoveredTurnKey}
       searchRowKey={runtime.search.rowKey}
@@ -15447,6 +15526,8 @@ function SessionPaneTranscript(props: {
       sessionKey={model.stageKey}
       isLoadingEmpty={loadingEmpty}
       onCommitSession={commitSessionSwitch}
+      hasLiveRows={() => Boolean(projection.matchingLiveTurnId()) || projection.awaitingResponse()}
+      transferring={() => runtime.pendingTransferTarget() !== null}
       blocks={projection.blocks}
       visibleTurnRows={projection.visibleTurnRows}
       railTurnRows={projection.railTurnRows}
@@ -15846,6 +15927,8 @@ function SessionPane(props: {
   style: () => ViewStyle;
   controlInsets?: () => ViewStyle;
   interactive?: () => boolean;
+  /** How far to the right the pane starts when somebody opened it; 0 when it is simply there. */
+  slideInFrom?: () => number;
 }) {
   const model = props.model;
   const compact = Boolean(props.compact);
@@ -15922,6 +16005,7 @@ function SessionPane(props: {
     setListRef: ref => { listRef = ref; },
     search,
     slash: null as unknown as ComposerSlash,
+    travel: null as unknown as PaneTravel,
     projection,
     jumpToEnd: (animated = false) => scroll.jumpToEnd({ animated }),
     jumpToTurn: () => {},
@@ -16007,11 +16091,19 @@ function SessionPane(props: {
 
   const padX = () => projection.padX(compact);
   const column = createSessionColumn(padX);
+  const travel = createPaneTravel(column.width, () => {
+    const inset = props.controlInsets?.();
+    return { left: Number(inset?.paddingLeft ?? 0), right: Number(inset?.paddingRight ?? 0) };
+  });
+  runtime.travel = travel;
+  if (props.slideInFrom) travel.pane.from(untracked(props.slideInFrom));
 
   return (
     <SessionColumnWidth.Provider value={column.width}>
+      <PaneBodyOffset.Provider value={travel.body.offset}>
       <SessionPaneShell
         column={column}
+        travel={travel}
         widthSession={() => compact ? null : model.contextSessionKey()}
         testID={compact ? undefined : model.ids.paneTestID}
         controlsTestID={model.ids.controlsTestID}
@@ -16074,6 +16166,7 @@ function SessionPane(props: {
           </If>
         }
       />
+      </PaneBodyOffset.Provider>
       <ComposerSlashOverlay slash={runtime.slash} />
     </SessionColumnWidth.Provider>
   );
@@ -16101,6 +16194,20 @@ function SessionWorkspace(props: SessionsSceneProps) {
     const s = paneRuntimes.get("secondary");
     p?.hoveredTurnKey.set("");
     s?.hoveredTurnKey.set("");
+    // Each conversation leaves from the side it was on. The pane that closes
+    // needs no motion of its own: the other one takes its place.
+    const from = untracked(() => ({
+      left: p?.travel.frame()?.origin.x, right: s?.travel.frame()?.origin.x,
+      leftColumn: p?.travel.columnLeft(), rightColumn: s?.travel.columnLeft(),
+    }));
+    if (event.kind === "swap" && from.left !== undefined && from.right !== undefined) {
+      p?.travel.pane.from(from.right - from.left);
+      s?.travel.pane.from(from.left - from.right);
+    }
+    if (event.kind === "promote") rightPromoted = true;
+    if (event.kind === "promote" && from.leftColumn != null && from.rightColumn != null) {
+      p?.travel.body.from(from.rightColumn - from.leftColumn);
+    }
     untracked(() => remapPaneUiStateForTransfer(event.kind));
     if (p && s) {
       const pSnap = p.transferSnapshot();
@@ -16146,6 +16253,37 @@ function SessionWorkspace(props: SessionsSceneProps) {
   const showSecondarySplit = () => splitPaneOpen() && !compactLayout();
   const showBtwSplit = () => !showSecondarySplit() && sideQuestionOpen() && !compactLayout();
   const showSplit = () => showSecondarySplit() || showBtwSplit();
+  // The second pane slides in for a click, not at launch and not because the
+  // window grew wide enough to show it.
+  let splitShown = untracked(showSplit);
+  let splitCompact = untracked(compactLayout);
+  let rightPromoted = false;
+  let splitSettled: ReturnType<typeof setTimeout> | null = null;
+  const splitOpened = () => !splitShown && splitCompact === untracked(compactLayout) && untracked(sessionsPaneWidth) > 0;
+  const dividerGlide = createGlide();
+  // The divider is the edge of the pane that comes in, so both move as one.
+  const slideInFrom = () => {
+    const px = splitOpened() ? sessionsPaneWidth() * (1 - sessionSplitRatio()) : 0;
+    dividerGlide.from(px);
+    return px;
+  };
+  effect(() => {
+    const shown = showSplit();
+    const compact = compactLayout();
+    if (shown !== splitShown && compact === splitCompact) {
+      notePaneToggle();
+      // Closing the left pane sends the right one's conversation across instead.
+      if (!shown && !rightPromoted) fadeRemoved();
+    }
+    if (splitSettled) clearTimeout(splitSettled);
+    // The pane that mounts in this same change still reads the state before it.
+    splitSettled = setTimeout(() => {
+      splitShown = shown;
+      splitCompact = compact;
+      rightPromoted = false;
+    }, 0);
+  });
+  cleanup(() => { if (splitSettled) clearTimeout(splitSettled); });
   const hasConversation = () => Boolean(activeSessionId());
   const reserveSpaceForPanes = () => showSplit() || !hasConversation();
   const overlayInset = () => {
@@ -16234,6 +16372,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
             alignItems: "center",
             justifyContent: "center",
             zIndex: 4,
+            transform: [{ translateX: dividerGlide.offset }],
           }}
         >
           <If when={canSwapSplit()}>
@@ -16331,6 +16470,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
               isPrimarySlot={false}
               paneToRight={() => false}
               auxPaneHosted={props?.auxPaneHosted}
+              slideInFrom={slideInFrom}
               style={() => ({
                 flexGrow: 1 - sessionSplitRatio(),
                 flexShrink: 1,
@@ -16345,6 +16485,7 @@ function SessionWorkspace(props: SessionsSceneProps) {
             isPrimarySlot={false}
             paneToRight={() => false}
             auxPaneHosted={props?.auxPaneHosted}
+            slideInFrom={slideInFrom}
             style={() => ({
               flexGrow: 1 - sessionSplitRatio(),
               flexShrink: 1,
