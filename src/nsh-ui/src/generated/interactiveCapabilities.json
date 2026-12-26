@@ -1,5 +1,5 @@
 {
-  "digest": "a1b78569f44597d36e5119a008c5f78ef159da4b7209dbeca8c5482be927867a",
+  "digest": "78633b926bb12dffd31dc859d38a04d0e8583e902a9738f571e2b0e0810ef086",
   "capabilities": [
     {
       "id": "feature.home-search",
@@ -3705,8 +3705,8 @@
       "kind": "setting",
       "titleZh": "权限与自动审批",
       "titleEn": "Permissions & Auto-Approval",
-      "summaryZh": "设定智能体执行工具时的默认安全边界（需要确认、自动审批或完全访问），配置自动审批审查模型与超时兜底策略，并集中维护全局 Allow / Ask / Deny 规则。",
-      "summaryEn": "Set the default safety posture for agent tool calls (Ask, Auto-approve, or Full access), configure the auto-approval screener model and timeout fallbacks, and manage global Allow / Ask / Deny rules.",
+      "summaryZh": "OpenBitFun Agent 默认使用“完全访问”，可以直接运行命令和修改文件。你可以在这里更改默认权限模式、配置自动审批模型和超时处理方式，以及管理全局 Allow / Ask / Deny 规则。",
+      "summaryEn": "OpenBitFun Agent defaults to Full access and can run commands and edit files without prompting. Here you can change the default mode, configure the auto-approval model and timeout behavior, and manage global Allow / Ask / Deny rules.",
       "searchTerms": [
         "setting.ai.permissions",
         "权限与自动审批",
@@ -3732,16 +3732,16 @@
         "screener model",
         "decision model",
         "global rules",
-        "清晰对比“需要确认（默认）”、“自动审批”与带风险确认的“完全访问”三档模式",
+        "了解“完全访问”（默认）、“先询问”和“智能审批”各在什么情况下需要你确认",
         "自动审批支持复用快速/主模型等聊天模型，或接入专用 Jev 决策模型（jev-latest）",
         "可调 1–300 秒审批超时（默认 30 秒），自由指定模型不确定或异常时的回退动作",
         "统一编排全局 Allow / Ask / Deny 规则，并控制聊天输入框底部的权限切换器显隐",
-        "Compare Ask (default), Auto-approve, and warning-gated Full access permission postures",
+        "Compare when Full access (default), Ask first, and Auto prompt you for approval",
         "Power Auto-approve with your Fast/Primary chat model or the dedicated Jev decision model (jev-latest)",
         "Tune the 1–300s approval timeout (30s default) and choose ask-vs-reject fallbacks on uncertainty or errors",
         "Order global Allow / Ask / Deny baseline rules and toggle the composer permission-mode switcher",
-        "在需要确认（默认）、自动审批与完全访问三种默认权限模式间切换",
-        "Switch the default permission mode between Ask (default), Auto-approve, and Full access",
+        "在“完全访问”（默认）、“先询问”和“智能审批”之间切换",
+        "Switch between Full access (default), Ask first, and Auto",
         "决定 OpenBitFun 能否在本设备上开展工作、能否代你批准它所启动任务的请求",
         "Decide whether OpenBitFun may start work on this device and approve requests from the jobs it started",
         "为自动审批选择聊天审查模型或专用 Jev 决策模型并加密保存凭据",
@@ -3766,8 +3766,8 @@
       "items": [
         {
           "id": "default-permission-posture",
-          "titleZh": "在需要确认（默认）、自动审批与完全访问三种默认权限模式间切换",
-          "titleEn": "Switch the default permission mode between Ask (default), Auto-approve, and Full access"
+          "titleZh": "在“完全访问”（默认）、“先询问”和“智能审批”之间切换",
+          "titleEn": "Switch between Full access (default), Ask first, and Auto"
         },
         {
           "id": "openbitfun-device-switches",

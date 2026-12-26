@@ -73,7 +73,7 @@ Manage the Allow desktop control switch and OS Accessibility / Screen Recording 
 
 - macOS 常见卡点：在“系统设置 → 隐私与安全性 → 屏幕录制”里勾选 OpenBitFun 后，macOS 通常要求退出并重新打开应用，状态卡片才会更新为“已授权”；开发调试模式下实际授权主体可能是启动它的终端应用。
   - macOS tip: after enabling OpenBitFun under System Settings → Privacy & Security → Screen Recording, macOS typically requires quitting and reopening the app before Screen Recording shows as Granted.
-- 不想把整块桌面暴露给智能体？发起任务时优先使用“共享单个应用窗口（App Sharing）”，把视觉捕获和点击严格限定在目标窗口内，配合默认“需要确认”权限模式更安心。
+- 如果只需要操作一个应用，发起任务时可选择“共享单个应用窗口（App Sharing）”，将截图和点击限制在目标窗口内。
   - Prefer sharing a single application window (App Sharing) rather than the entire screen whenever possible so visual capture and clicks stay scoped to that app.
 - 如果只是操作网页或本地前端项目，优先使用内置浏览器或 CDP 浏览器控制——基于 DOM 元素的自动化比桌面截图像素点击更快、更稳且不占用你的鼠标焦点。
   - If your target is a website or localhost web app, use the Built-in browser or Chrome/Edge CDP instead—DOM-level browser actions are faster, sharper, and do not steal your mouse cursor.

@@ -4,7 +4,7 @@
   "title": "OpenBitFun Playbook",
   "origin": "https://playbook.openbitfun.com",
   "source": "src/shared/interactive-capabilities/catalog.json",
-  "digest": "a1b78569f44597d36e5119a008c5f78ef159da4b7209dbeca8c5482be927867a",
+  "digest": "78633b926bb12dffd31dc859d38a04d0e8583e902a9738f571e2b0e0810ef086",
   "ownerDigest": "2c547764c5110158e5ab39f8363e8c241eead6eea4988f9db9a84ee0c1a617fc",
   "searchAcceptance": [
     {
@@ -39503,8 +39503,8 @@
       "categoryId": "assistant",
       "titleZh": "权限与自动审批",
       "titleEn": "Permissions & Auto-Approval",
-      "summaryZh": "设定智能体执行工具时的默认安全边界（需要确认、自动审批或完全访问），配置自动审批审查模型与超时兜底策略，并集中维护全局 Allow / Ask / Deny 规则。",
-      "summaryEn": "Set the default safety posture for agent tool calls (Ask, Auto-approve, or Full access), configure the auto-approval screener model and timeout fallbacks, and manage global Allow / Ask / Deny rules.",
+      "summaryZh": "OpenBitFun Agent 默认使用“完全访问”，可以直接运行命令和修改文件。你可以在这里更改默认权限模式、配置自动审批模型和超时处理方式，以及管理全局 Allow / Ask / Deny 规则。",
+      "summaryEn": "OpenBitFun Agent defaults to Full access and can run commands and edit files without prompting. Here you can change the default mode, configure the auto-approval model and timeout behavior, and manage global Allow / Ask / Deny rules.",
       "keywordsZh": [
         "权限规则",
         "自动审批",
@@ -39531,13 +39531,13 @@
         "global rules"
       ],
       "highlightsZh": [
-        "清晰对比“需要确认（默认）”、“自动审批”与带风险确认的“完全访问”三档模式",
+        "了解“完全访问”（默认）、“先询问”和“智能审批”各在什么情况下需要你确认",
         "自动审批支持复用快速/主模型等聊天模型，或接入专用 Jev 决策模型（jev-latest）",
         "可调 1–300 秒审批超时（默认 30 秒），自由指定模型不确定或异常时的回退动作",
         "统一编排全局 Allow / Ask / Deny 规则，并控制聊天输入框底部的权限切换器显隐"
       ],
       "highlightsEn": [
-        "Compare Ask (default), Auto-approve, and warning-gated Full access permission postures",
+        "Compare when Full access (default), Ask first, and Auto prompt you for approval",
         "Power Auto-approve with your Fast/Primary chat model or the dedicated Jev decision model (jev-latest)",
         "Tune the 1–300s approval timeout (30s default) and choose ask-vs-reject fallbacks on uncertainty or errors",
         "Order global Allow / Ask / Deny baseline rules and toggle the composer permission-mode switcher"
@@ -39545,8 +39545,8 @@
       "items": [
         {
           "id": "default-permission-posture",
-          "titleZh": "在需要确认（默认）、自动审批与完全访问三种默认权限模式间切换",
-          "titleEn": "Switch the default permission mode between Ask (default), Auto-approve, and Full access",
+          "titleZh": "在“完全访问”（默认）、“先询问”和“智能审批”之间切换",
+          "titleEn": "Switch between Full access (default), Ask first, and Auto",
           "control": {
             "kind": "direct",
             "operations": [
@@ -39617,14 +39617,14 @@
       ],
       "stepsZh": [
         "按 ⌘,（Windows / Linux 按 Ctrl+,）打开设置，进入「设备 → 权限」",
-        "在“默认权限模式”中选择“需要确认”、“自动审批”或“完全访问”，并按习惯决定是否在聊天输入框下方保留快捷切换器",
-        "若选择“自动审批”，在下方挑选聊天审查模型（推荐快速模型）或配置专用决策模型（Jev）及加密 API Key，再核对 30 秒超时与异常兜底策略",
+        "选择“先询问”、“智能审批”或“完全访问”作为默认权限模式，并决定是否在聊天输入框下方显示快捷切换器",
+        "若选择“智能审批”，在下方挑选聊天审查模型（推荐快速模型）或配置专用决策模型（Jev）及加密 API Key，再核对 30 秒超时与异常兜底策略",
         "在“全局规则”行点击“管理规则”，添加并排序跨项目通用的允许、询问或拒绝规则后保存"
       ],
       "stepsEn": [
         "Press ⌘, (Ctrl+, on Windows/Linux) to open Settings, then go to Device → Permissions",
-        "Under Default permission mode, pick Ask for confirmation, Automatic approval, or Full access, and choose whether to show the quick switcher below the chat input",
-        "If using Automatic approval, select a chat screener model (Fast model recommended) or configure Decision model (Jev) and its encrypted API key, then review the 30s timeout and fallback policies",
+        "Choose Ask first, Auto, or Full access as your default permission mode and decide whether to show the quick switcher below the chat input",
+        "If using Auto, select a chat screener model (Fast model recommended) or configure Decision model (Jev) and its encrypted API key, then review the 30s timeout and fallback policies",
         "Click Manage rules beside Global rules to add, reorder, and save cross-workspace Allow, Ask, or Deny rules"
       ],
       "agentExamplesZh": [
@@ -39801,16 +39801,16 @@
         "screener model",
         "decision model",
         "global rules",
-        "清晰对比“需要确认（默认）”、“自动审批”与带风险确认的“完全访问”三档模式",
+        "了解“完全访问”（默认）、“先询问”和“智能审批”各在什么情况下需要你确认",
         "自动审批支持复用快速/主模型等聊天模型，或接入专用 Jev 决策模型（jev-latest）",
         "可调 1–300 秒审批超时（默认 30 秒），自由指定模型不确定或异常时的回退动作",
         "统一编排全局 Allow / Ask / Deny 规则，并控制聊天输入框底部的权限切换器显隐",
-        "Compare Ask (default), Auto-approve, and warning-gated Full access permission postures",
+        "Compare when Full access (default), Ask first, and Auto prompt you for approval",
         "Power Auto-approve with your Fast/Primary chat model or the dedicated Jev decision model (jev-latest)",
         "Tune the 1–300s approval timeout (30s default) and choose ask-vs-reject fallbacks on uncertainty or errors",
         "Order global Allow / Ask / Deny baseline rules and toggle the composer permission-mode switcher",
-        "在需要确认（默认）、自动审批与完全访问三种默认权限模式间切换",
-        "Switch the default permission mode between Ask (default), Auto-approve, and Full access",
+        "在“完全访问”（默认）、“先询问”和“智能审批”之间切换",
+        "Switch between Full access (default), Ask first, and Auto",
         "决定 OpenBitFun 能否在本设备上开展工作、能否代你批准它所启动任务的请求",
         "Decide whether OpenBitFun may start work on this device and approve requests from the jobs it started",
         "为自动审批选择聊天审查模型或专用 Jev 决策模型并加密保存凭据",
