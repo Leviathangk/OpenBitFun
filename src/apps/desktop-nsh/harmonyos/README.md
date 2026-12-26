@@ -13,8 +13,9 @@ desktop packaging.
   `v2.0.1-beta.1` from main history. Approve the protected environment
   after reviewing the resolved commit. The `harmonyos-pc-arm64-signed`
   artifact contains the signed `.app`.
-- To publish, provide the tag and enable **publish**. This attaches the
-  installer to an existing published GitHub Release. The workflow checks
+- To publish, provide the tag and enable **publish**. This attaches a
+  single-file `.app.zip` to an existing published GitHub Release. Extract
+  the ZIP and install the signed `.app` manually. The workflow checks
   that the version matches, the tag has not moved and the installer is
   absent. It never creates a release or replaces an existing asset.
 

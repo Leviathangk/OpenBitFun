@@ -9,7 +9,7 @@ on:
         type: string
         required: false
       publish:
-        description: "Attach the signed .app to an existing published GitHub Release (requires tag_name)."
+        description: "Attach the signed .app in a ZIP to an existing published GitHub Release (requires tag_name)."
         type: boolean
         default: false
 
@@ -71,7 +71,7 @@ jobs:
           if [[ "$PUBLISH" == true ]]; then
             gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets |
               jq -e --arg asset "OpenBitFun-PC-$version-arm64-signed.app" \
-                '(.isDraft == false) and all(.assets[]; .name != $asset)' >/dev/null || {
+                '(.isDraft == false) and all(.assets[]; .name != $asset and .name != ($asset + ".zip"))' >/dev/null || {
                 echo "::error::Expected an existing published release without a HarmonyOS PC installer."
                 exit 1
               }
@@ -154,5 +154,9 @@ jobs:
             exit 1
           fi
           gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft | jq -e '.isDraft == false'
-          gh release upload "$RELEASE_TAG" "signed/OpenBitFun-PC-$RELEASE_VERSION-arm64-signed.app" \
+          # GitHub rejects raw .app assets. Preserve the signed bytes in a single-file ZIP.
+          installer="OpenBitFun-PC-$RELEASE_VERSION-arm64-signed.app"
+          zip -0 -j "$installer.zip" "signed/$installer"
+          unzip -p "$installer.zip" "$installer" | cmp - "signed/$installer"
+          gh release upload "$RELEASE_TAG" "$installer.zip" \
             --repo "$GITHUB_REPOSITORY"
