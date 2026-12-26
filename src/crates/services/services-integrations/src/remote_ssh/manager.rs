@@ -5818,6 +5818,51 @@ impl SSHConnectionManager {
             .await
     }
 
+    /// Docker exec and WSL expose a sequential pipe. Seek on the target using
+    /// portable dd block units and trim only the two boundary blocks here.
+    pub(super) async fn container_read_file_range(
+        &self,
+        connection_id: &str,
+        path: &str,
+        offset: u64,
+        limit: u64,
+    ) -> anyhow::Result<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+
+        const BLOCK: u64 = 64 * 1024;
+        let path = self.resolve_sftp_path(connection_id, path).await?;
+        let skip = offset / BLOCK;
+        let prefix = offset % BLOCK;
+        let count = prefix
+            .checked_add(limit)
+            .context("File range overflow")?
+            .div_ceil(BLOCK);
+        let read_cap = count
+            .checked_mul(BLOCK)
+            .and_then(|bytes| bytes.checked_add(1))
+            .context("File range overflow")?;
+        let command = format!(
+            "[ -f {file} ] || {{ echo 'Workspace path is not a readable regular file' >&2; exit 1; }}; \
+             exec dd if={file} bs={BLOCK} skip={skip} count={count}",
+            file = crate::remote_ssh::shell::quote_arg(&path),
+        );
+        let transport = self.open_workspace_stdio(connection_id, &command).await?;
+        // Read through EOF to observe the command's exit status even when the
+        // last block is full. An oversized reply is a stream error.
+        let mut bytes = Vec::with_capacity(read_cap.min(4 * 1024 * 1024) as usize);
+        ContainerFileReader::from_transport(transport)
+            .take(read_cap)
+            .read_to_end(&mut bytes)
+            .await?;
+        anyhow::ensure!(
+            (bytes.len() as u64) < read_cap,
+            "Unexpected data in workspace file stream"
+        );
+        bytes.drain(..bytes.len().min(prefix as usize));
+        bytes.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(bytes)
+    }
+
     pub async fn open_workspace_file_write_new(
         &self,
         connection_id: &str,

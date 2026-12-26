@@ -93,7 +93,7 @@ async function submit(): Promise<void> {
     current.set(null);
     if (result.missing) pushToast(tr("shell.html.partial", { count: formatCount(result.missing) }), "warning");
     else if (outcome === "started") pushToast(tr("files.downloadStarted", { name: fileName }), "info");
-    else pushToast(tr("shell.html.done", { name: fileName }), "success");
+    else pushToast(tr(outcome === "shared" ? "files.shared" : "shell.html.done", { name: fileName }), "success");
   } catch (e) {
     error.set(tr("shell.session.exportFailed", { error: localizeHostError(e instanceof Error ? e.message : String(e)) }));
   } finally {

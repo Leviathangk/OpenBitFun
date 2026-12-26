@@ -21,6 +21,7 @@ mod keystore;
 mod keystore_android;
 mod logging;
 mod obp;
+mod share_file;
 mod tcp_tunnel;
 
 use std::future::Future;
@@ -282,10 +283,11 @@ impl Controller {
     }
 }
 
-/// The crate's UI set: the `Controller` module.
+/// The phone's transport and local share-sheet adapters.
 #[native_module("openbitfun/mobile")]
 fn native(registry: &mut Registry) {
     registry.module::<Controller>();
+    registry.class::<share_file::ShareFile>();
 }
 
 #[cfg(test)]

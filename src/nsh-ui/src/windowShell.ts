@@ -118,6 +118,7 @@ export interface WindowShell {
   /** Backpressure from the local save destination bounds in-flight peer data. */
   streamFileExport?: (options: {
     title: string; fileName: string; mimeType: string; size: number;
+    signal?: AbortSignal;
     read(offset: number): Promise<{ next: number; base64: string }>;
   }) => ReturnType<TextFileExport["run"]>;
   /** This window's own build version, when the shell knows it; `null` defers to the backend's `ready()`. */

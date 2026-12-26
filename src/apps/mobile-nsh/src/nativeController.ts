@@ -10,7 +10,7 @@
 // in-process backend also speaks, so the UI cannot tell the two apart.
 
 import { Share } from "nsh-extra";
-import { Controller } from "openbitfun/mobile";
+import * as mobile from "openbitfun/mobile";
 import { readAccountIdentity } from "../../../nsh-ui/src/accountIdentity";
 import { errorMessageOf } from "../../../nsh-ui/src/backendConnection";
 import { installBackendConnection, installWindowShell } from "../../../nsh-ui/src/bridge";
@@ -30,6 +30,8 @@ import {
   type ControllerErrorCode,
   type ControllerPort,
 } from "../../../nsh-ui/src/controller/controllerPort";
+
+const { Controller, ShareFile } = mobile;
 
 const PORT_CODES: readonly ControllerErrorCode[] = [
   "invalid_email",
@@ -266,6 +268,9 @@ export const nativeController: ControllerPort = {
     : {}),
 };
 
-installWindowShell(createMobileShell({ share: Share }));
+installWindowShell(createMobileShell({
+  share: Share,
+  startShareFile: typeof ShareFile?.start === "function" ? (name, size) => ShareFile.start(name, size) : undefined,
+}));
 installBackendConnection(createIdleConnection());
 installControllerPort(nativeController);

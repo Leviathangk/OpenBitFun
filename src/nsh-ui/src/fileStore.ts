@@ -7,7 +7,7 @@
 
 import { Buffer } from "buffer";
 import { Clipboard, computed, Picker, signal } from "nsh";
-import { backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeRawCommand, listenEvent, localBinaryFileExport, windowShellId } from "./bridge";
+import { backendConnection, entryDeviceId, fleetActive, invokeCommand, invokeRawCommand, listenEvent, localBinaryFileExport, localStreamFileExport, windowShellId } from "./bridge";
 import { fleetDeviceById } from "./fleetStore";
 import { holdGitStatusLive } from "./gitStatusLive";
 import { isDesktopLocalShell, isRemotePeerContext } from "./shared/deviceScope";
@@ -17,9 +17,9 @@ import { mediaMimeOf, MEDIA_PREVIEW_LIMIT_BYTES } from "./mediaFormats";
 import { invalidateMarkdownMediaCache } from "./ui/markdownMedia";
 import { readFileWithEncoding, type EditorFileByteIdentity, type EditorFileEncoding } from "./editorFileEncoding";
 import { localizeHostError, tr } from "./i18n";
-import { pushToast } from "./ui/overlays";
+import { dismissToast, pushToast } from "./ui/overlays";
 import { rendererAssets } from "./documentRenderers";
-import { binaryFileHash, writeWorkspaceBinary } from "./workspaceBinaryFile";
+import { binaryFileHash, exportWorkspaceBinary, writeWorkspaceBinary } from "./workspaceBinaryFile";
 import {
   dirnameOfPath,
   fileUrlToPath,
@@ -294,6 +294,11 @@ const SPREADSHEET_EXTENSIONS = new Set(["xls", "xlsx", "xlsm", "xlsb", "ods"]);
 const DOCUMENT_PREVIEW_LIMIT_BYTES = 10 * 1024 * 1024;
 const DOCUMENT_PREVIEW_SPREADSHEET_LIMIT_BYTES = 2 * 1024 * 1024;
 
+function previewSizeNotice(bytes: number): string {
+  const canOpenHere = !activeIsRemote() && !isRemotePeerContext(deviceContext());
+  return tr(canOpenHere ? "files.tooLargeToPreview" : "pane.files.tooLarge", { size: formatBytes(bytes) });
+}
+
 function documentPreviewLimitBytes(path: string): number {
   return SPREADSHEET_EXTENSIONS.has(extensionOf(path))
     ? DOCUMENT_PREVIEW_SPREADSHEET_LIMIT_BYTES
@@ -316,7 +321,7 @@ export async function readTablePreview(workspaceId: string, path: string, target
   const size = diskVersions.get(path)?.size ?? knownSizeOf(path);
   const limit = documentPreviewLimitBytes(path);
   if (size !== undefined && size > limit) {
-    throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(size) }));
+    throw new Error(previewSizeNotice(size));
   }
   const reply = await invokeCommand<TablePreview>("preview_document", { workspaceId, path }, target ? { target } : undefined)
     .catch(error => {
@@ -728,12 +733,12 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
         if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0) {
           throw new Error(tr("files.mediaSizeUnknown"));
         }
-        if (size > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(size) }));
+        if (size > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(previewSizeNotice(size));
         const encoded = await readFileContent(workspaceId, path, "base64", toolFleetRoute());
         if (ticket !== openTicket) return;
         if (!encoded) throw new Error(tr("files.emptyMedia"));
         const bytes = encoded.length / 4 * 3 - (encoded.endsWith("==") ? 2 : encoded.endsWith("=") ? 1 : 0);
-        if (bytes > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(tr("files.tooLargeToPreview", { size: formatBytes(bytes) }));
+        if (bytes > MEDIA_PREVIEW_LIMIT_BYTES) throw new Error(previewSizeNotice(bytes));
         openFile.set({
           path,
           name,
@@ -768,7 +773,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
         kind: "binary",
         language: "",
         content: "",
-        note: tr("files.tooLargeToPreview", { size: formatBytes(size) }),
+        note: previewSizeNotice(size),
       });
       return;
     }
@@ -800,7 +805,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
         kind: "binary",
         language: "",
         content: "",
-        note: tr("files.tooLargeToPreview", { size: formatBytes(size) }),
+        note: previewSizeNotice(size),
       });
       return;
     }
@@ -853,7 +858,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
           kind: "binary",
           language: "",
           content: "",
-          note: tr("files.tooLargeToPreview", { size: formatBytes(preSize) }),
+          note: previewSizeNotice(preSize),
         });
         return;
       }
@@ -866,7 +871,7 @@ async function readFileForTab(workspaceId: string, path: string, ticket: number)
           kind: "binary",
           language: "",
           content: "",
-          note: tr("files.tooLargeToPreview", { size: formatBytes(version.size) }),
+          note: previewSizeNotice(version.size),
         });
         return;
       }
@@ -1220,6 +1225,9 @@ export function importDroppedFiles(uris: string[], target: string): Promise<void
   return importNativeFiles(target, uris);
 }
 
+// The picker materializes a complete upload in memory. Downloads use ranges.
+const PICKER_FILE_LIMIT_BYTES = 64 * 1024 * 1024;
+
 /**
  * Picks local files via NSH `Picker.pickFiles` and streams them into the active
  * workspace (local, SSH/Docker, or fleet peer Desktop/CLI) through chunked
@@ -1234,7 +1242,7 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
 
   let picked: Awaited<ReturnType<typeof Picker.pickFiles>>;
   try {
-    picked = await Picker.pickFiles({ multiple: true, maxSize: INLINE_DOWNLOAD_LIMIT_BYTES });
+    picked = await Picker.pickFiles({ multiple: true, maxSize: PICKER_FILE_LIMIT_BYTES });
   } catch (error) {
     pushToast(localizeHostError(errorMessageOf(error)), "error");
     return;
@@ -1256,7 +1264,7 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
     const failed: Array<{ path: string; error: string }> = [];
     fileTransfers.update(list => [
       ...list,
-      { id, direction: "import", name: picked[0]?.name || "file", done: 0, total: picked.length, cancellable: false },
+      { id, direction: "import", name: picked[0]?.name || "file", done: 0, total: picked.length },
     ]);
     try {
       for (let i = 0; i < picked.length; i += 1) {
@@ -1270,7 +1278,7 @@ export async function uploadFilesFromPicker(target?: string | null): Promise<voi
           total: picked.length,
         });
         if (!entry.file || entry.status !== "read") {
-          failed.push({ path: safeName, error: tr("files.downloadTooLarge", { size: formatBytes(INLINE_DOWNLOAD_LIMIT_BYTES) }) });
+          failed.push({ path: safeName, error: tr("files.uploadLimit", { limit: formatBytes(PICKER_FILE_LIMIT_BYTES) }) });
           continue;
         }
         try {
@@ -1593,9 +1601,6 @@ export async function runFileSearch(): Promise<void> {
   }, { trackBusy: false, clearError: false });
 }
 
-/** Above this, a file is not read into a base64 string to hand it to this device. */
-const INLINE_DOWNLOAD_LIMIT_BYTES = 64 * 1024 * 1024;
-
 /**
  * How "Download" reaches the device showing this UI: the native desktop's own
  * backend writes into its Downloads folder; a browser tab saves through the
@@ -1606,7 +1611,12 @@ export function fileDownloadMode(): "backend" | "save" | "share" | null {
   return localBinaryFileExport()?.kind ?? null;
 }
 
-type SavedDownload = { savedPath?: string } | null;
+type SavedDownload = { savedPath: string };
+type DownloadResult = {
+  mode: "backend" | "save" | "share";
+  fileName: string;
+  savedPath?: string;
+};
 
 /** Progress for the current item. Zero total leaves the meter indeterminate. */
 interface ExplorerTransfer {
@@ -1615,8 +1625,7 @@ interface ExplorerTransfer {
   name: string;
   done: number;
   total: number;
-  /** The desktop backend copies it here and stops it on `cancel_transfer`. */
-  cancellable: boolean;
+  cancel?: () => void;
 }
 
 export const fileTransfers = signal<ExplorerTransfer[]>([]);
@@ -1637,7 +1646,7 @@ function followImportProgress(id: string, paths: string[]): () => void {
     });
   };
   fileTransfers.update(list => [...list, {
-    id, direction: "import", name: nameAt(0), done: 0, total: 0, cancellable: false,
+    id, direction: "import", name: nameAt(0), done: 0, total: 0,
   }]);
   const stop = listenEvent<{ transferId: string; itemIndex: number; done: number; total: number }>(
     "explorer_import_progress", event => {
@@ -1651,148 +1660,141 @@ function followImportProgress(id: string, paths: string[]): () => void {
   };
 }
 
-/** Stops a running explorer download; the backend drops the staged bytes. */
-export function cancelFileDownload(id: string): void {
-  void invokeRawCommand<unknown>("cancel_transfer", { transferId: id }, { target: entryDeviceId() })
-    .catch(error => pushToast(localizeHostError(error), "error"));
-}
-
-/** Saves a workspace or host file into this device's Downloads folder (or shares it on a phone). */
-export async function downloadWorkspaceFile(
+/** Save on the controller, keeping the source fixed across pane/device changes. */
+async function downloadToController(
   path: string,
-  owner?: { workspaceId?: string | null; deviceId?: string | null },
-): Promise<void> {
-  const workspaceId = (owner && "workspaceId" in owner ? owner.workspaceId : activeWorkspaceId()) ?? "";
-  const targetDevice = (owner && "deviceId" in owner ? owner.deviceId : deviceContext()) ?? "";
-  const route = targetDevice ? toolFleetRoute(targetDevice) : toolFleetRoute();
+  workspaceId: string,
+  deviceId: string,
+  showStatus: boolean,
+): Promise<DownloadResult | null> {
   const mode = fileDownloadMode();
-  if (!path) return;
-  if (!mode) {
-    pushToast(tr("files.downloadUnavailable"), "error");
-    return;
-  }
+  if (!mode) throw new Error(tr("files.downloadUnavailable"));
   const fileName = basename(path) || "download";
   const id = newFileTransferId("download");
-  const direct = mode === "backend" && !isRemotePeerContext(targetDevice);
-  const usesActiveWorkspaceCache = Boolean(workspaceId && workspaceId === activeWorkspaceId() && (!targetDevice || targetDevice === deviceContext()));
-  fileTransfers.update(list => [
-    ...list,
-    { id, direction: "download", name: fileName, done: 0, total: direct && usesActiveWorkspaceCache ? knownSizeOf(path) ?? 0 : 0, cancellable: direct },
-  ]);
-  const stopProgress = listenEvent<Record<string, unknown> | null>("download_progress", payload => {
-    if (!payload || payload.transferId !== id) return;
-    const done = Number(payload.downloaded ?? 0);
-    const total = Number(payload.total ?? 0);
-    if (Number.isFinite(done) && Number.isFinite(total)) updateFileTransfer(id, { done, total });
-  });
+  const entry = entryDeviceId();
+  const peer = !isLocalControllerDevice(deviceId);
+  const source = { path, ...(workspaceId ? { workspaceId } : {}) };
+  const total = workspaceId && workspaceId === activeWorkspaceId() && deviceId === deviceContext()
+    ? knownSizeOf(path) ?? 0 : 0;
+  let backendCopy = mode === "backend";
+  const abort = new AbortController();
+  function cancel(): void {
+    if (backendCopy) {
+      void invokeRawCommand("cancel_transfer", { transferId: id }, { target: entry })
+        .catch(error => pushToast(localizeHostError(error), "error"));
+    } else {
+      abort.abort();
+    }
+  }
+  fileTransfers.update(list => [...list, { id, direction: "download", name: fileName, done: 0, total, cancel }]);
+  const stopProgress = backendCopy ? listenEvent<{ transferId: string; downloaded: number; total: number }>(
+    "download_progress", event => {
+      if (event?.transferId === id && Number.isFinite(event.downloaded) && Number.isFinite(event.total)) {
+        updateFileTransfer(id, { done: event.downloaded, total: event.total });
+      }
+    },
+  ) : undefined;
+  // Session links have no explorer transfer strip. Avoid flashing a notice for a quick save.
+  let notice: string | undefined;
+  const timer = showStatus ? setTimeout(() => {
+    notice = pushToast({
+      persistent: true,
+      get title() {
+        const item = fileTransfers().find(item => item.id === id);
+        return item?.total ? `${formatBytes(item.done)} / ${formatBytes(item.total)}` : undefined;
+      },
+      message: tr("files.downloadStarted", { name: fileName }),
+      icon: "download", actionLabel: tr("transfer.stop"), onAction: cancel,
+    });
+  }, 500) : undefined;
   try {
-    if (direct) {
-      // Local or SSH workspace (or any host-local path): the backend copies or streams it without the UI holding the bytes.
-      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", {
-        ...(workspaceId ? { workspaceId } : {}),
-        path,
-        transferId: id,
-      });
-      pushToast(tr("files.downloadSaved", { path: saved?.savedPath ?? fileName }), "success");
-      return;
-    }
-    let size = usesActiveWorkspaceCache ? knownSizeOf(path) : undefined;
-    if (size === undefined) {
-      const meta = await invokeCommand<{ size?: number }>(
-        "get_file_metadata",
-        workspaceId ? { workspaceId, path } : { path },
-        route,
-      ).catch(() => null);
-      if (typeof meta?.size === "number") size = meta.size;
-    }
-    if (size !== undefined && size > INLINE_DOWNLOAD_LIMIT_BYTES) {
-      pushToast(tr("files.downloadTooLarge", { size: formatBytes(size) }), "error");
-      return;
-    }
-    // Read on the device that owns the file (one reply, so no byte progress), then save here.
-    const base64 = (await readFileContent(workspaceId, path, "base64", route)) ?? "";
+    const save = async (request: Record<string, unknown>) => {
+      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", { ...request, transferId: id });
+      if (!saved?.savedPath) throw new Error(tr("files.downloadIncomplete"));
+      return { mode, fileName, savedPath: saved.savedPath };
+    };
     if (mode === "backend") {
-      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", {
-        fileName,
-        contentBase64: base64,
-        transferId: id,
-      });
-      pushToast(tr("files.downloadSaved", { path: saved?.savedPath ?? fileName }), "success");
-      return;
+      if (!peer) return await save(source);
+      try {
+        return await save({ peerSource: { deviceId, ...source } });
+      } catch (error) {
+        // An older controller ignores peerSource and rejects the missing local
+        // path before doing any IO. Never retry a failed transfer or local open.
+        if (errorMessageOf(error) !== "save_file_to_downloads needs a path or a fileName") throw error;
+        backendCopy = false;
+      }
     }
-    const fileExport = localBinaryFileExport();
-    if (!fileExport) return;
-    const outcome = await fileExport.run({
+
+    const file = {
       title: tr(mode === "share" ? "files.share" : "files.download"),
       fileName,
-      base64,
       mimeType: mediaMimeOf(path),
-    });
-    if (outcome === "started") pushToast(tr("files.downloadStarted", { name: fileName }), "info");
+    };
+    const result = await exportWorkspaceBinary(
+      { filePath: path, ...(workspaceId ? { workspaceId } : { remoteConnectionId: "" }) },
+      deviceId ? { target: deviceId, requireFleet: true } : undefined,
+      file, mode === "backend" ? undefined : localStreamFileExport(),
+      (done, total) => {
+        if (abort.signal.aborted) throw new Error("Transfer cancelled");
+        updateFileTransfer(id, { done, total });
+      },
+      abort.signal,
+    );
+    let outcome;
+    if (typeof result === "string") {
+      outcome = result;
+    } else if (mode === "backend") {
+      backendCopy = true;
+      return await save({ fileName, contentBase64: result.base64 });
+    } else {
+      const destination = localBinaryFileExport();
+      if (!destination) throw new Error(tr("files.downloadUnavailable"));
+      outcome = await destination.run({ ...file, base64: result.base64 });
+    }
+    return outcome === "cancelled" ? null : { mode, fileName };
   } catch (error) {
     if (isTransferCancelled(error)) {
       pushToast(tr("files.downloadCancelled", { name: fileName }), "info");
-    } else {
-      pushToast(localizeHostError(error), "error");
+      return null;
     }
+    if (errorMessageOf(error).includes("peer_file_chunk_read_unsupported:")) {
+      throw new Error(tr("files.updateDownloadSource"));
+    }
+    throw error;
   } finally {
-    stopProgress();
+    if (timer !== undefined) clearTimeout(timer);
+    if (notice) dismissToast(notice);
+    stopProgress?.();
     fileTransfers.update(list => list.filter(item => item.id !== id));
   }
 }
 
-/**
- * Delivers an arbitrary host-local or workspace-scoped file (such as an exported
- * session Markdown transcript or diagnostics zip on a peer host) to the controller
- * device's Downloads folder, browser download, or phone share sheet.
- */
+/** Saves a workspace file here, including links from a different split pane. */
+export async function downloadWorkspaceFile(
+  path: string,
+  owner?: { workspaceId?: string | null; deviceId?: string | null },
+): Promise<void> {
+  if (!path) return;
+  const workspaceId = (owner && "workspaceId" in owner ? owner.workspaceId : activeWorkspaceId()) ?? "";
+  const deviceId = (owner && "deviceId" in owner ? owner.deviceId : deviceContext()) ?? "";
+  try {
+    const result = await downloadToController(path, workspaceId, deviceId, !!owner);
+    if (result?.savedPath) pushToast(tr("files.downloadSaved", { path: result.savedPath }), "success");
+    else if (result?.mode === "save") pushToast(tr("files.downloadStarted", { name: result.fileName }), "info");
+    else if (result?.mode === "share") pushToast(tr("files.shared", { name: result.fileName }), "success");
+  } catch (error) {
+    pushToast(localizeHostError(error), "error");
+  }
+}
+
+/** Host exports (e.g. diagnostics) have no workspace. Their paths belong to the named host. */
 export async function downloadHostFileToController(
   hostPath: string,
   route?: { target: string },
   options?: { workspaceId?: string | null },
-): Promise<{ savedPath?: string; fileName: string; mode: "backend" | "save" | "share" } | null> {
-  const mode = fileDownloadMode();
-  if (!mode || !hostPath) return null;
-  const fileName = basename(hostPath) || "download";
-  const scope = options?.workspaceId
-    ? { workspaceId: options.workspaceId }
-    : { remoteConnectionId: "" };
-  try {
-    const meta = await invokeCommand<{ size?: number }>(
-      "get_file_metadata",
-      { path: hostPath, ...scope },
-      route,
-    ).catch(() => null);
-    if (typeof meta?.size === "number" && meta.size > INLINE_DOWNLOAD_LIMIT_BYTES) {
-      pushToast(tr("files.downloadTooLarge", { size: formatBytes(meta.size) }), "error");
-      return null;
-    }
-    const base64 = await invokeCommand<string>(
-      "read_file_content",
-      { filePath: hostPath, encoding: "base64", ...scope },
-      route,
-    );
-    if (typeof base64 !== "string") return null;
-    if (mode === "backend") {
-      const saved = await invokeCommand<SavedDownload>("save_file_to_downloads", {
-        fileName,
-        contentBase64: base64,
-        transferId: newFileTransferId("download"),
-      });
-      return { savedPath: saved?.savedPath ?? fileName, fileName, mode };
-    }
-    const fileExport = localBinaryFileExport();
-    if (!fileExport) return null;
-    const outcome = await fileExport.run({
-      title: tr(mode === "share" ? "files.share" : "files.download"),
-      fileName,
-      base64,
-      mimeType: mediaMimeOf(hostPath),
-    });
-    return outcome === "cancelled" ? null : { fileName, mode };
-  } catch {
-    return null;
-  }
+): Promise<DownloadResult | null> {
+  if (!hostPath) return null;
+  return downloadToController(hostPath, options?.workspaceId ?? "", route?.target ?? "", true);
 }
 
 let revealTicket = 0;

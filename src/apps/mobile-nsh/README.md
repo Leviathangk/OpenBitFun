@@ -79,6 +79,11 @@ The native module is a transport and identity adapter, not a product backend:
   desktop over OpenBitFun Link. An interactive session can also bind a
   file transfer to the same device and session. `desktop_picker.rs` accepts
   an app-owned copy from the iOS or Android system file picker.
+- `share_file.rs` writes incoming file chunks to a private directory on
+  the phone. The system share sheet receives the file only after the last
+  byte is written. Cancelled shares are removed immediately. Successful
+  shares stay available for the receiving app until the next cleanup after
+  24 hours.
 - `obp.rs`: OBP to a device over a Link stream, the client side of the account
   mesh handshake (`backend_protocol/ws/mesh_client.rs` in the desktop is the
   reference): TLS to the device's self-signed certificate, `Authorization:
@@ -190,6 +195,7 @@ rustup target add aarch64-linux-android armv7-linux-androideabi
 rustup target add aarch64-unknown-linux-ohos
 pnpm run mobile-nsh:check                 # TS (with the shared UI) and the native crate
 pnpm run mobile-nsh:test                  # native unit tests (handshake, sign-in parsing, device rows, keystore)
+pnpm exec nsh test src/apps/mobile-nsh/test/file-share.test.tsx   # share sheet and interrupted downloads
 pnpm run mobile-nsh:package:ios-sim -- --run
 pnpm run mobile-nsh:package:ios -- --sign "Apple Distribution: ..." --profile App.mobileprovision
 pnpm run mobile-nsh:package:android       # needs the Android SDK (platform 35), the NDK and a JDK

@@ -182,6 +182,47 @@ async fn workspace_container_write_stops_after_signal_between_staging_and_commit
 
 #[cfg(unix)]
 #[tokio::test]
+async fn workspace_file_range_reads_binary_chunks_through_the_shell_adapter() {
+    const CHUNK: usize = 2 * 1024 * 1024;
+    let temp = tempfile::tempdir().unwrap();
+    let (manager, _) = shell_workspace_provider_fixture(temp.path()).await;
+    let files = crate::remote_ssh::RemoteFileService::new(Arc::new(tokio::sync::RwLock::new(
+        Some(manager),
+    )));
+    let id = "workspace-shell-fixture";
+    let path = temp.path().join("包 ' with\\name\n$(echo wrong).bin");
+    let path = path.to_str().unwrap();
+    let payload: Vec<u8> = (0..CHUNK + 101).map(|i| (i % 251) as u8).collect();
+    std::fs::write(path, &payload).unwrap();
+
+    for (offset, limit) in [
+        (0, CHUNK),
+        (CHUNK, CHUNK),
+        (CHUNK - 7, 11),
+        (CHUNK + 20, 1),
+        (payload.len(), CHUNK),
+        (payload.len() + 9, 1),
+        (1, 0),
+    ] {
+        let bytes = files
+            .read_file_range(id, path, offset as u64, limit as u64)
+            .await
+            .unwrap();
+        let expected = &payload[offset.min(payload.len())..(offset + limit).min(payload.len())];
+        assert!(
+            bytes == expected,
+            "Incorrect range at {offset} with limit {limit}"
+        );
+    }
+    assert!(files
+        .read_file_range(id, temp.path().to_str().unwrap(), 1, 10)
+        .await
+        .is_err());
+    assert!(files.read_file_range(id, path, 1, u64::MAX).await.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn workspace_container_reader_streams_bytes_and_checks_exit_status() {
     use tokio::io::{AsyncReadExt, AsyncSeekExt};
     let transport = crate::remote_ssh::WorkspaceStdio::spawn_local_process(

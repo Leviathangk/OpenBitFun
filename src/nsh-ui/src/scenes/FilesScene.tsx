@@ -111,7 +111,6 @@ import {
   requestDelete,
   retryFileWatch,
   revealPath,
-  cancelFileDownload,
   downloadWorkspaceFile,
   fileDownloadMode,
   fileTransfers,
@@ -2005,9 +2004,6 @@ function FileTree(props: {
           </If>
         </If>
       </View>
-      <If when={fileTransfers().length > 0}>
-        <FileTransfersStrip />
-      </If>
       <ContextMenuOverlay
         open={treeContextOpen()}
         position={treeContextPos()}
@@ -2018,7 +2014,7 @@ function FileTree(props: {
   );
 }
 
-/** Active imports and downloads share the meter below the tree. */
+/** Keep progress and Stop visible even with a collapsed tree or stacked preview. */
 function FileTransfersStrip() {
   return (
     <View
@@ -2069,13 +2065,13 @@ function FileTransfersStrip() {
                   <ProgressBar size="sm" value={percent()} accessibilityLabel={item().name} accessibilityValueText={detail()} />
                 </If>
               </View>
-              <If when={item().cancellable}>
+              <If when={!!item().cancel}>
                 <IconButton
                   icon="close"
                   size="xs"
                   tooltip={tr("transfer.stop")}
                   accessibilityLabel="file-download-cancel"
-                  onPress={() => cancelFileDownload(item().id)}
+                  onPress={() => item().cancel?.()}
                 />
               </If>
             </View>
@@ -3550,6 +3546,16 @@ function PreviewBody(props: { compact?: boolean; onDiffStats: (stats: DiffStats)
                 title={file().name}
                 subtitle={file().note ? localizeHostError(file().note!) : tr("files.binaryNoPreview")}
               />
+              <If when={revealInExplorerDisabled() && fileDownloadMode()}>
+                {mode => <Button
+                  label={tr(mode() === "share" ? "files.share" : "files.download")}
+                  accessibilityLabel="file-binary-download"
+                  variant="secondary"
+                  size="sm"
+                  leadingIcon={mode() === "share" ? "upload" : "download"}
+                  onPress={() => void downloadWorkspaceFile(file().path)}
+                />}
+              </If>
               <If when={!revealInExplorerDisabled()}>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", justifyContent: "center", gap: space.sm }}>
                   <Button
@@ -4295,6 +4301,9 @@ export function FilesScene(props: { compact?: boolean } = {}) {
             />
           </If>
         </View>
+      </If>
+      <If when={fileTransfers().length > 0}>
+        <FileTransfersStrip />
       </If>
     </View>
   );
