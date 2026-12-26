@@ -281,14 +281,21 @@ impl DirectorySessionVault for VaultDirectorySessions {
         let key = Self::entry(device_id);
         let _guard = vault.update_lock().await?;
         let stored = vault.get(&key).await?;
-        let mut record = stored
-            .as_deref()
-            .map(DirectoryRecord::decode)
-            .transpose()?
-            .unwrap_or_default();
+        // A record this build cannot read is left alone and a new session is
+        // made; it is replaced, never deleted on read.
+        let (mut record, unreadable) = match stored.as_deref() {
+            Some(bytes) => match DirectoryRecord::decode(bytes) {
+                Ok(record) => (record, None),
+                Err(error) => (DirectoryRecord::default(), Some(error)),
+            },
+            None => (DirectoryRecord::default(), None),
+        };
         let original = record.clone();
         action(&mut record);
         if record != original {
+            if let Some(error) = unreadable {
+                log::warn!("Replacing unreadable directory session record: {error:#}");
+            }
             if record.session.is_none() && record.pending.is_empty() {
                 vault.remove(&key).await?;
             } else {
@@ -959,6 +966,81 @@ mod tests {
             }
         }
         assert!(vault.load(id).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_kept_record_is_left_alone_until_a_new_session_replaces_it() {
+        // Use the real profile vault in an isolated process. Never change the
+        // profile of other tests or read the user's account credentials.
+        const CHILD_ROOT: &str = "OPENBITFUN_TEST_UNREADABLE_DIRECTORY_ROOT";
+        if std::env::var_os(CHILD_ROOT).is_none() {
+            let root = tempfile::tempdir().unwrap();
+            let mut child = openbitfun_services_core::process_manager::create_tokio_command(
+                std::env::current_exe().unwrap(),
+            );
+            child
+                .args(["--exact", "remote_connect::directory_session::tests::an_unreadable_kept_record_is_left_alone_until_a_new_session_replaces_it"])
+                .env(CHILD_ROOT, root.path())
+                .env("OPENBITFUN_USER_ROOT", root.path())
+                .kill_on_drop(true);
+            let result = tokio::time::timeout(Duration::from_secs(15), child.output())
+                .await
+                .expect("profile vault operation timed out")
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&result.stdout),
+                String::from_utf8_lossy(&result.stderr)
+            );
+            assert!(root
+                .path()
+                .join("data/.market_credentials_vault.key")
+                .is_file());
+            return;
+        }
+        assert_eq!(
+            std::env::var_os(CHILD_ROOT),
+            std::env::var_os("OPENBITFUN_USER_ROOT")
+        );
+        let root = std::path::PathBuf::from(std::env::var_os("OPENBITFUN_USER_ROOT").unwrap());
+        let data = root.join("data");
+        let vault = openbitfun_services_core::credential_vault::CredentialVault::new(
+            data.join(".market_credentials_vault.key"),
+            data.join("market_credentials_vault.json"),
+        );
+        let key = VaultDirectorySessions::entry("dev-a");
+        let unreadable = b"not json".to_vec();
+        vault.set(&key, &unreadable).await.unwrap();
+        let store = VaultDirectorySessions;
+        assert!(store.load("dev-a").await.unwrap().is_none());
+        let stale = PersistedDirectorySession::of(
+            "https://directory.test/directory",
+            "dev-a",
+            &AccountSession::new("stale".into(), "acct-1".into(), [1; 32]),
+            unix_ms(),
+        );
+        assert!(!store
+            .replace_if_current("dev-a", Some(&stale), None, true)
+            .await
+            .unwrap());
+        assert_eq!(
+            vault.get(&key).await.unwrap().as_deref(),
+            Some(&unreadable[..])
+        );
+        let fake = Arc::new(FakeLogin::default());
+        let sessions = sessions(&fake).with_vault(Arc::new(VaultDirectorySessions));
+        sessions.sign_out().await;
+        assert_eq!(
+            vault.get(&key).await.unwrap().as_deref(),
+            Some(&unreadable[..])
+        );
+        let (fresh, _) = sessions.context(&device("dev-a")).await.unwrap();
+        assert_eq!(fake.logins.load(Ordering::SeqCst), 1);
+        let saved = store.load("dev-a").await.unwrap().unwrap();
+        assert_eq!(saved.token, fresh.token);
+        sessions.sign_out().await;
+        assert!(store.load("dev-a").await.unwrap().is_none());
     }
 
     #[tokio::test]
