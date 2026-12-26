@@ -115,6 +115,11 @@ export interface WindowShell {
   /** Exports text on the device displaying the UI. */
   textFileExport?: TextFileExport;
   binaryFileExport?: BinaryFileExport;
+  /** Backpressure from the local save destination bounds in-flight peer data. */
+  streamFileExport?: (options: {
+    title: string; fileName: string; mimeType: string; size: number;
+    read(offset: number): Promise<{ next: number; base64: string }>;
+  }) => ReturnType<TextFileExport["run"]>;
   /** This window's own build version, when the shell knows it; `null` defers to the backend's `ready()`. */
   appVersion(): Promise<string | null>;
   /** The user asked to close the main window. */

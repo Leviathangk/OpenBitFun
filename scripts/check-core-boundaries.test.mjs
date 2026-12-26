@@ -1911,6 +1911,7 @@ const ACP_REVIEWED_CORE_FEATURES = [
 ];
 
 const CLI_REVIEWED_CORE_FEATURES = [
+  'session-html-export',
   'workspace-icons',
   'tools-pages',
   ...ACP_REVIEWED_CORE_FEATURES,

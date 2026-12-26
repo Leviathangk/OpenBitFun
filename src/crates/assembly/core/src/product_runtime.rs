@@ -3253,6 +3253,41 @@ impl CoreAgentRuntimeCompatibility {
         .await
     }
 
+    #[cfg(feature = "session-html-export")]
+    pub async fn render_persisted_session_html(
+        &self,
+        storage_path: &Path,
+        session_id: &str,
+        operation: crate::agentic::session::html_export::ExportOperation,
+    ) -> OpenBitFunResult<crate::agentic::session::html_export::ExportResponse> {
+        use crate::agentic::session::html_export::{self, ExportOperation};
+        validate_persisted_session_id(session_id)?;
+        let directory = self
+            .persistence
+            .session_layout(storage_path)
+            .session_dir(session_id);
+        let ExportOperation::Start { options } = operation else {
+            return html_export::transfer(directory, operation).await;
+        };
+        let metadata = self
+            .load_persisted_session_metadata(storage_path, session_id)
+            .await?
+            .ok_or_else(|| {
+                OpenBitFunError::NotFound(format!("Session metadata not found: {session_id}"))
+            })?;
+        let turns = self
+            .load_persisted_session_turns(storage_path, session_id, None)
+            .await?;
+        html_export::start(
+            directory,
+            metadata.workspace_id,
+            metadata.session_name,
+            turns,
+            options,
+        )
+        .await
+    }
+
     pub async fn render_persisted_session_markdown(
         &self,
         storage_path: &Path,

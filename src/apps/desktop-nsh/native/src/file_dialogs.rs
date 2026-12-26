@@ -83,20 +83,23 @@ pub(crate) async fn save_binary_file(options_json: &str) -> Result<bool, String>
     save_file(request.title, request.file_name, bytes).await
 }
 
-async fn save_file(title: String, file_name: String, bytes: Vec<u8>) -> Result<bool, String> {
+async fn save_destination(title: String, file_name: String) -> Result<Option<PathBuf>, String> {
     if file_name.trim().is_empty()
         || matches!(file_name.as_str(), "." | "..")
         || file_name.contains(['/', '\\', ':', '\0'])
     {
         return Err("Save dialog requires a file name".into());
     }
-    let filters = if file_name.ends_with(".md") {
-        vec![FileDialogFilter {
-            name: Some("Markdown".into()),
-            extensions: vec!["md".into()],
-        }]
-    } else {
-        Vec::new()
+    let filters = match file_name.rsplit_once('.').map(|(_, ext)| ext) {
+        Some(ext @ ("md" | "html" | "zip")) => vec![FileDialogFilter {
+            name: Some(if ext == "md" {
+                "Markdown".into()
+            } else {
+                ext.to_uppercase()
+            }),
+            extensions: vec![ext.into()],
+        }],
+        _ => Vec::new(),
     };
     let options = FileDialogOptions {
         mode: Some("save".into()),
@@ -110,7 +113,11 @@ async fn save_file(title: String, file_name: String, bytes: Vec<u8>) -> Result<b
         .map_err(|error| format!("Invalid picker response: {error}"))?;
     #[cfg(not(target_env = "ohos"))]
     let selected = dialog(&options).save_file().await?;
-    let Some(path) = selected else {
+    Ok(selected)
+}
+
+async fn save_file(title: String, file_name: String, bytes: Vec<u8>) -> Result<bool, String> {
+    let Some(path) = save_destination(title, file_name).await? else {
         return Ok(false);
     };
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -526,4 +533,172 @@ mod tests {
         assert!(runtime.block_on(save_binary_file(empty)).is_err());
         assert!(runtime.block_on(pick_directory("{")).is_err());
     }
+}
+
+#[cfg(not(target_env = "ohos"))]
+#[derive(serde::Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+enum StreamAction {
+    Start {
+        title: String,
+        file_name: String,
+        size: u64,
+    },
+    Write {
+        id: String,
+        offset: u64,
+        base64: String,
+    },
+    Finish {
+        id: String,
+    },
+    Abort {
+        id: String,
+    },
+}
+
+#[cfg(not(target_env = "ohos"))]
+struct PendingSave {
+    file: tempfile::NamedTempFile,
+    destination: PathBuf,
+    size: u64,
+    written: u64,
+}
+
+#[cfg(not(target_env = "ohos"))]
+impl PendingSave {
+    fn new(destination: PathBuf, size: u64) -> Result<Self, String> {
+        if !destination.is_absolute() || size == 0 {
+            return Err("Invalid save request".into());
+        }
+        let parent = destination.parent().ok_or("Missing destination parent")?;
+        let file = tempfile::Builder::new()
+            .prefix(".openbitfun-")
+            .rand_bytes(24)
+            .tempfile_in(parent)
+            .map_err(|e| e.to_string())?;
+        Ok(Self {
+            file,
+            destination,
+            size,
+            written: 0,
+        })
+    }
+
+    fn append(&mut self, offset: u64, data: &str) -> Result<(), String> {
+        if offset != self.written || data.is_empty() || data.len() > 2 * 1024 * 1024 {
+            return Err("Invalid save chunk".into());
+        }
+        let bytes = STANDARD.decode(data).map_err(|e| e.to_string())?;
+        if bytes.len() as u64 > self.size - offset {
+            return Err("Save exceeds expected length".into());
+        }
+        self.file.write_all(&bytes).map_err(|e| e.to_string())?;
+        self.written += bytes.len() as u64;
+        Ok(())
+    }
+
+    fn finish(self) -> Result<(), String> {
+        if self.written != self.size {
+            return Err("Incomplete save".into());
+        }
+        self.file.as_file().sync_all().map_err(|e| e.to_string())?;
+        self.file
+            .persist(self.destination)
+            .map_err(|e| e.error.to_string())?;
+        Ok(())
+    }
+}
+
+/// One writer per active dialog. Dropping a window or losing a peer leaves
+/// the original destination untouched, even if the abort message never comes.
+#[cfg(not(target_env = "ohos"))]
+pub(crate) async fn save_file_stream(options_json: &str) -> Result<String, String> {
+    use std::sync::{mpsc, LazyLock, Mutex};
+    use tokio::sync::oneshot;
+    type Request = (StreamAction, oneshot::Sender<Result<(), String>>);
+    static SAVES: LazyLock<Mutex<std::collections::HashMap<String, mpsc::Sender<Request>>>> =
+        LazyLock::new(Default::default);
+    let action: StreamAction = serde_json::from_str(options_json).map_err(|e| e.to_string())?;
+    let id = match &action {
+        StreamAction::Start {
+            title,
+            file_name,
+            size,
+        } => {
+            let Some(path) = save_destination(title.clone(), file_name.clone()).await? else {
+                return Ok(String::new());
+            };
+            let mut save = PendingSave::new(path, *size)?;
+            let id = save
+                .file
+                .path()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            let key = id.clone();
+            let (tx, rx) = mpsc::channel::<Request>();
+            std::thread::Builder::new()
+                .name("openbitfun-stream-save".into())
+                .spawn(move || {
+                    while let Ok((op, reply)) = rx.recv_timeout(std::time::Duration::from_secs(180))
+                    {
+                        match op {
+                            StreamAction::Write { offset, base64, .. } => {
+                                let result = save.append(offset, &base64);
+                                let failed = result.is_err();
+                                if reply.send(result).is_err() || failed {
+                                    break;
+                                }
+                            }
+                            StreamAction::Finish { .. } => {
+                                let _ = reply.send(save.finish());
+                                break;
+                            }
+                            _ => {
+                                let _ = reply.send(Ok(()));
+                                break;
+                            }
+                        }
+                    }
+                    SAVES.lock().unwrap().remove(&key);
+                })
+                .map_err(|e| e.to_string())?;
+            SAVES.lock().unwrap().insert(id.clone(), tx);
+            return Ok(id);
+        }
+        StreamAction::Write { id, .. }
+        | StreamAction::Finish { id }
+        | StreamAction::Abort { id } => id,
+    };
+    let tx = SAVES
+        .lock()
+        .unwrap()
+        .get(id)
+        .cloned()
+        .ok_or("Save expired")?;
+    let (sender, receiver) = oneshot::channel();
+    tx.send((action, sender))
+        .map_err(|_| "Save writer closed")?;
+    receiver.await.map_err(|_| "Save writer closed")??;
+    Ok(String::new())
+}
+
+#[cfg(all(test, not(target_env = "ohos")))]
+#[test]
+fn stream_save_verifies_offsets_and_preserves_previous_file_until_complete() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.zip");
+    std::fs::write(&path, b"old").unwrap();
+    let mut save = PendingSave::new(path.clone(), 4).unwrap();
+    assert!(save.append(1, "YWI=").is_err());
+    save.append(0, "YWI=").unwrap();
+    assert!(save.finish().is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"old");
+    let mut save = PendingSave::new(path.clone(), 4).unwrap();
+    save.append(0, "YWI=").unwrap();
+    save.append(2, "Y2Q=").unwrap();
+    save.finish().unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), b"abcd");
 }

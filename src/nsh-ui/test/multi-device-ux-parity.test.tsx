@@ -441,6 +441,56 @@ test("Peer Markdown export renders on the owner and saves only on the controller
   expect(wire.fleetCalls.some(call => ["export_session_transcript", "save_file_to_downloads", "reveal_in_explorer"].includes(call.command))).toBe(false);
 });
 
+test("HTML export on an older peer keeps Markdown available and never falls back locally", async () => {
+  const wire = nativeFleetWire(createBackend(), createPeerFleetNavigator());
+  const app = await open(NATIVE_HARNESS, { ...DESKTOP, host: { handlers: wire.handlers } });
+  await app.waitFor("id:sidebar-session-session-peer-1");
+  await app.hover("id:sidebar-session-session-peer-1");
+  await app.press("sidebar-session-actions-session-peer-1");
+  await app.waitFor("session-menu-export-session-peer-1");
+  await app.press("session-menu-html-session-peer-1");
+  await app.waitFor("Update OpenBitFun on the session device to export HTML.");
+  expect(wire.fleetCalls.some(c => c.command === "render_session_html")).toBe(false);
+  expect(wire.calls.some(c => c.command === "render_session_html")).toBe(false);
+});
+
+test("CLI peer HTML export reads bounded chunks on the owner and commits only on this desktop", async () => {
+  const backend = createBackend();
+  const baseInvoke = backend.handlers["openbitfun.invoke"];
+  const requests: Array<Record<string, unknown>> = [];
+  backend.handlers["openbitfun.invoke"] = data => {
+    const call = asRecord(data);
+    if (call.action !== "render_session_html") return baseInvoke(data);
+    const operation = asRecord(asRecord(call.request).operation);
+    requests.push(operation);
+    const value = operation.action === "start" ? { kind: "file", id: "export", size: 4, missing: 0 }
+      : operation.action === "read" ? { kind: "chunk", offset: operation.offset, next: Number(operation.offset) + 2,
+        base64: operation.offset ? "Y2Q=" : "YWI=" } : { kind: "released" };
+    return { ok: true, value, transport: "dev" };
+  };
+  const wire = nativeFleetWire(backend, createPeerFleetNavigator({ peerHostKind: "cli", peerCapabilities: ["fleet_v1", "session_html_export_v1"] }));
+  const saves: Array<Record<string, unknown>> = [];
+  wire.handlers["openbitfun.wireSaveStream"] = data => {
+    saves.push(asRecord(data));
+    return asRecord(data).action === "start" ? "local-save" : "";
+  };
+  const app = await open(NATIVE_HARNESS, { ...DESKTOP, host: { handlers: wire.handlers } });
+  await app.waitFor("id:sidebar-session-session-peer-1");
+  await app.hover("id:sidebar-session-session-peer-1");
+  await app.press("sidebar-session-actions-session-peer-1");
+  await app.press("session-menu-html-session-peer-1");
+  await app.waitFor("session-html-zip");
+  await app.press("session-html-zip");
+  await app.press("session-html-save");
+  await app.waitUntil(() => requests.length === 4);
+  expect(requests[0]).toMatchObject({ action: "start", options: { zip: true } });
+  expect(requests[3]).toEqual({ action: "release", id: "export" });
+  expect(saves.map(s => s.action)).toEqual(["start", "write", "write", "finish"]);
+  expect(saves[2]).toMatchObject({ id: "local-save", offset: 2, base64: "Y2Q=" });
+  expect(String(saves[0].file_name).endsWith(".zip")).toBe(true);
+  expect(wire.fleetCalls.filter(c => c.command === "render_session_html").map(c => c.target)).toEqual(["dev-b", "dev-b", "dev-b", "dev-b"]);
+});
+
 test("Peer Diagnostics log folder opens read-only host browser and Export downloads bundle to controller", async () => {
   const backend = createBackend();
   const baseInvoke = backend.handlers["openbitfun.invoke"] as (data: unknown) => unknown;

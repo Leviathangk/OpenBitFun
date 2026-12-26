@@ -18,7 +18,7 @@ fn image_runtime_root(context: &ToolUseContext) -> OpenBitFunResult<PathBuf> {
 
 const IMAGE_DIRECTORY: &str = "attachments/images";
 
-fn snapshot_filename(name: &str) -> bool {
+pub(crate) fn snapshot_filename(name: &str) -> bool {
     name.split_once('.').is_some_and(|(digest, extension)| {
         digest.len() == 64
             && digest.bytes().all(|b| b.is_ascii_hexdigit())
@@ -31,7 +31,7 @@ fn session_image_reference(relative: &str) -> OpenBitFunResult<String> {
         .map_err(|error| OpenBitFunError::validation(error.to_string()))
 }
 
-fn session_image_name(reference: &str) -> Option<String> {
+pub(crate) fn session_image_name(reference: &str) -> Option<String> {
     let parsed = openbitfun_agent_tools::parse_openbitfun_current_session_uri(reference).ok()?;
     let name = parsed
         .relative_path

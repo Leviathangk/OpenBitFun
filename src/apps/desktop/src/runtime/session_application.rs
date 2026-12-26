@@ -28,6 +28,7 @@ use openbitfun_core::agentic::deep_review::history::{
 use openbitfun_core::agentic::persistence::{
     PersistedSessionTurnPage, SessionBranchResult, SessionMetadataPage,
 };
+use openbitfun_core::agentic::session::html_export::{ExportOperation, ExportResponse};
 use openbitfun_core::agentic::session::SessionViewRestoreTiming;
 use openbitfun_core::product_runtime::{CoreAgentRuntimeCompatibility, CoreProductAgentRuntime};
 #[cfg(test)]
@@ -622,6 +623,20 @@ impl DesktopSessionApplication {
             .into_iter()
             .filter(|session| session.status == SessionStatus::Archived)
             .collect())
+    }
+
+    pub(crate) async fn render_session_html(
+        &self,
+        request: DesktopSessionScopeRequest,
+        session_id: &str,
+        operation: ExportOperation,
+    ) -> DesktopSessionApplicationResult<ExportResponse> {
+        let scope = self.resolved_scope(request).await?;
+        self.ensure_runtime_ownership(&scope)?;
+        self.compatibility
+            .render_persisted_session_html(&self.storage_path(&scope), session_id, operation)
+            .await
+            .map_err(desktop_core_session_error)
     }
 
     pub(crate) async fn render_session_markdown(

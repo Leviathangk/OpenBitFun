@@ -981,6 +981,7 @@ backend_commands![
     save_session_metadata,
     export_session_transcript,
     render_session_markdown,
+    render_session_html,
     delete_persisted_session,
     touch_session_activity,
     load_persisted_session_metadata,

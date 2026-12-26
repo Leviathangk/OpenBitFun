@@ -33,6 +33,7 @@ import { compactLayout, palette, space, textStyle } from "../theme";
 import { FloatingNotice, ModalDialog, pushToast, type DropdownMenuItem } from "./overlays";
 import { notifyExternalSessionPreferencesChanged } from "../externalSessionHistory";
 import { Button, TextField } from "./primitives";
+import { HtmlExportDialog, openHtmlExport } from "./sessionHtmlExport";
 
 /** A session anywhere on the account. `deviceId` is `""` on a backend without the fleet layer. */
 export interface SessionActionTarget {
@@ -168,13 +169,13 @@ async function revealSessionStorage(target: SessionActionTarget): Promise<void> 
   }
 }
 
-function sessionMarkdownFileName(target: SessionActionTarget): string {
+function sessionExportFileName(target: SessionActionTarget, extension: "html" | "md"): string {
   const title = Array.from(target.title || target.sessionId)
     .map(char => char < " " || '\\/:*?"<>|'.includes(char) ? " " : char)
     .join("").replace(/\s+/g, " ").trim();
   const stem = Array.from(title || "session").slice(0, 60).join("").trimEnd();
   const stamp = new Date().toISOString().slice(0, 19).replace("T", "_").replace(/:/g, "-");
-  return `${stem}_${stamp}.md`;
+  return `${stem}_${stamp}.${extension}`;
 }
 
 /** The owning runtime renders the conversation. Only this controller saves it. */
@@ -187,7 +188,7 @@ async function exportSessionMarkdown(target: SessionActionTarget): Promise<void>
       { session_id: target.sessionId, workspace_id: target.workspaceId },
       routeOptions(target),
     );
-    const fileName = sessionMarkdownFileName(target);
+    const fileName = sessionExportFileName(target, "md");
     const outcome = await exporter.run({
       title: tr("shell.session.exportMarkdown"), fileName, text, mimeType: "text/markdown",
     });
@@ -210,7 +211,7 @@ export function openSessionRename(target: SessionActionTarget): void {
 
 /**
  * The session ⋯ menu: Rename…, Archive (Restore when archived), Copy session
- * ID, Export as Markdown, Show storage folder, then Delete… last (spec §3 Menus).
+ * ID, Export as Markdown or HTML, Show storage folder, then Delete… last (spec §3 Menus).
  * `omit` drops items a surface already offers elsewhere.
  */
 export function sessionMenuItems(
@@ -272,6 +273,13 @@ export function sessionMenuItems(
       onSelect: () => void exportSessionMarkdown(target),
     },
     {
+      id: `session-html-${key}`,
+      label: tr("shell.session.exportHtml"),
+      icon: "download",
+      accessibilityLabel: `session-menu-html-${key}`,
+      onSelect: () => openHtmlExport(target, routeOptions(target), sessionIsOnThisMachine(target), sessionExportFileName(target, "html")),
+    },
+    {
       id: `session-storage-${key}`,
       label: tr("session.revealStorage"),
       icon: "folder-open",
@@ -298,8 +306,12 @@ export function sessionMenuItems(
   return items;
 }
 
-/** The rename dialog the session menu opens; mounted once by the shell. */
+/** The session menu dialogs, mounted once by the shell. */
 export function SessionActionDialogs(): JSX.Element {
+  return <><HtmlExportDialog /><SessionRenameDialog /></>;
+}
+
+function SessionRenameDialog(): JSX.Element {
   const closeRename = () => {
     if (renameBusy()) return;
     renameError.set("");

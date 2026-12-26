@@ -570,6 +570,7 @@ pub const NATIVE_COMMANDS: &[(&str, NativeCommandSupport)] = &[
     ("remove_project_permission_grant", NativeCommandSupport::Native),
     ("remove_recent_workspace", NativeCommandSupport::Native),
     ("rename_file", NativeCommandSupport::Native),
+    ("render_session_html", NativeCommandSupport::Native),
     ("render_session_markdown", NativeCommandSupport::Native),
     ("reorder_opened_workspaces", NativeCommandSupport::Native),
     ("replace_mode_skill_selection", NativeCommandSupport::Native),
@@ -1338,6 +1339,7 @@ pub(super) fn dispatch<'a>(
         "remove_project_permission_grant" => command_remove_project_permission_grant(host, args),
         "remove_recent_workspace" => command_remove_recent_workspace(host, args),
         "rename_file" => command_rename_file(host, args),
+        "render_session_html" => command_render_session_html(host, args),
         "render_session_markdown" => command_render_session_markdown(host, args),
         "reorder_opened_workspaces" => command_reorder_opened_workspaces(host, args),
         "replace_mode_skill_selection" => command_replace_mode_skill_selection(host, args),
@@ -7152,6 +7154,17 @@ fn command_rename_file(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_
         let result = crate::rename_file(
             host.command_state("rename_file")?,
             arg(&args, "request", "rename_file")?,
+        ).await;
+        CommandResponse(result).finish()
+    })
+}
+
+#[inline(never)]
+fn command_render_session_html(host: &Arc<NativeHost>, args: Value) -> DispatchFuture<'_> {
+    Box::pin(async move {
+        let result = crate::render_session_html(
+            arg(&args, "request", "render_session_html")?,
+            host.command_state("render_session_html")?,
         ).await;
         CommandResponse(result).finish()
     })
