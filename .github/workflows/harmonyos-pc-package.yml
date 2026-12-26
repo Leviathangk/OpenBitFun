@@ -27,6 +27,17 @@ jobs:
         with:
           ref: ${{ inputs.checkout_ref || github.sha }}
           persist-credentials: false
+      # The immutable Preview 2 tag predates its HarmonyOS version support.
+      - uses: actions/checkout@v5
+        if: inputs.version == '2.0.0-preview.2'
+        with:
+          ref: ${{ github.sha }}
+          path: .release-tools
+          sparse-checkout: scripts/ci
+          persist-credentials: false
+      - name: Use the workflow's HarmonyOS version helper and tests
+        if: inputs.version == '2.0.0-preview.2'
+        run: cp .release-tools/scripts/ci/harmonyos-pc-package{,.test}.mjs scripts/ci/
       - name: Free space for the cross compiler and Rust build
         run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
       - uses: actions/setup-java@v5
@@ -51,6 +62,11 @@ jobs:
           node scripts/ci/install-nsh.mjs
           pnpm install --frozen-lockfile
           bun install --cwd src/apps/extension-host --frozen-lockfile
+      - name: Project and verify the Preview build version
+        if: inputs.version == '2.0.0-preview.2'
+        run: |
+          node scripts/set-build-version.mjs --version "$RELEASE_VERSION"
+          node scripts/verify-release-version-sync.mjs --version "$RELEASE_VERSION"
       - name: Package HarmonyOS PC (arm64)
         run: |
           node scripts/desktop-nsh-package.mjs --target aarch64-unknown-linux-ohos \

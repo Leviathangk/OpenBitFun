@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
 const [input, version, outputDir] = process.argv.slice(2);
-if (!input || !/^\d+\.\d+\.\d+(-beta\.\d+)?$/.test(version) || !outputDir) {
+if (!input || !version || !outputDir) {
   throw new Error('Expected unsigned HAP, release version and output directory');
 }
 const hap = resolve(input);
