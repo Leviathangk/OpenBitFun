@@ -233,9 +233,25 @@ impl DirectoryRecord {
         // A truly empty slot is removed by the writer. A stored empty
         // object is damaged data, not evidence of another host's sign-out.
         if !fields.is_empty() || (record.pending.is_empty() && record.preserved.is_empty()) {
-            let active = Value::Object(fields);
-            match serde_json::from_value(active.clone()) {
-                Ok(session) => record.session = Some(session),
+            let active = Value::Object(fields.clone());
+            match serde_json::from_value::<PersistedDirectorySession>(active.clone()) {
+                Ok(session) => {
+                    // Keep fields from a newer session shape with the other
+                    // unrecognized data instead of letting serde drop them on
+                    // the next write.
+                    let known = serde_json::to_value(&session)
+                        .ok()
+                        .and_then(|value| value.as_object().cloned())
+                        .unwrap_or_default();
+                    let unknown: serde_json::Map<String, serde_json::Value> = fields
+                        .into_iter()
+                        .filter(|(key, _)| !known.contains_key(key))
+                        .collect();
+                    if !unknown.is_empty() {
+                        record.preserved.push(Value::Object(unknown));
+                    }
+                    record.session = Some(session);
+                }
                 Err(_) => {
                     record.unreadable = Some(bytes.to_vec());
                     record.preserved.push(active);
@@ -1196,6 +1212,41 @@ mod tests {
         assert_eq!(after.pending.len(), 1);
         assert_eq!(after.pending[0].token, "previous");
         assert_eq!(after.preserved, record.preserved);
+    }
+
+    #[test]
+    fn future_top_level_fields_survive_a_readable_record() {
+        let session = AccountSession::new("active".into(), "acct-1".into(), [3; 32]);
+        let saved =
+            PersistedDirectorySession::of("https://d.test/directory", "dev-a", &session, 42);
+        let mut json = serde_json::to_value(&saved).unwrap();
+        json["futureTopLevelField"] = serde_json::json!({"shape": 2});
+        json["futureTopLevelScalar"] = serde_json::json!("kept");
+        let record = DirectoryRecord::decode(&serde_json::to_vec(&json).unwrap());
+        assert_eq!(record.session.as_ref(), Some(&saved));
+        assert_eq!(
+            record.preserved,
+            vec![serde_json::json!({
+                "futureTopLevelField": {"shape": 2},
+                "futureTopLevelScalar": "kept"
+            })]
+        );
+        let encoded = serde_json::to_value(&record).unwrap();
+        assert!(encoded.get("futureTopLevelField").is_none());
+        assert_eq!(
+            serde_json::from_value::<PersistedDirectorySession>(encoded).unwrap(),
+            saved
+        );
+        // Retiring the active session leaves both the queued logout and the
+        // preserved future fields readable on the next load.
+        let mut retired = record.clone();
+        retired.retire();
+        let after = DirectoryRecord::decode(&serde_json::to_vec(&retired).unwrap());
+        assert!(after.unreadable.is_none());
+        assert!(after.session.is_none());
+        assert_eq!(after.pending.len(), 1);
+        assert_eq!(after.pending[0].token, retired.pending[0].token);
+        assert_eq!(after.preserved, retired.preserved);
     }
 
     #[test]
