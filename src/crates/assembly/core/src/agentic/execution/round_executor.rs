@@ -18,7 +18,7 @@ use crate::agentic::memories::{
     strip_openbitfun_memory_citations,
 };
 use crate::agentic::permission_policy::{
-    permission_mode_from_context, resolve_effective_permission_policy,
+    permission_approval_strategy, permission_mode_from_context, resolve_effective_permission_policy,
 };
 use crate::agentic::session::SessionManager;
 use crate::agentic::tools::computer_use_host::ComputerUseHostRef;
@@ -2158,30 +2158,8 @@ impl RoundExecutor {
             );
             let permission_mode =
                 Self::resolve_permission_mode(global_config, &context.context_vars);
-            let context_approval_strategy = context
-                .context_vars
-                .get(openbitfun_agent_runtime::permission::PERMISSION_APPROVAL_STRATEGY_CONTEXT_KEY)
-                .and_then(|value| match value.trim().to_ascii_lowercase().as_str() {
-                    "interactive" => Some(PermissionApprovalStrategy::Interactive),
-                    "immediate_allow" => Some(PermissionApprovalStrategy::ImmediateAllow),
-                    "model" => Some(PermissionApprovalStrategy::Model),
-                    _ => None,
-                });
-            let context_approval_override = context_approval_strategy.is_some();
-            let legacy_auto_approval = global_config.tool_permissions.interaction.auto_approve_ask;
-            let permission_approval_strategy = context_approval_strategy
-                .or_else(|| {
-                    context
-                        .context_vars
-                        .get(openbitfun_agent_runtime::permission::PERMISSION_MODE_CONTEXT_KEY)
-                        .and_then(|value| openbitfun_runtime_ports::PermissionMode::parse(value))
-                        .and_then(|mode| {
-                            (mode == openbitfun_runtime_ports::PermissionMode::AutoApprove)
-                                .then_some(PermissionApprovalStrategy::Model)
-                        })
-                })
-                .or_else(|| legacy_auto_approval.then_some(PermissionApprovalStrategy::Model))
-                .unwrap_or(global_config.tool_permissions.approval.strategy);
+            let permission_approval_strategy =
+                permission_approval_strategy(global_config, &context.context_vars, permission_mode);
             let approval_config_validation = global_config.tool_permissions.approval.validate();
             let approval_config_valid = approval_config_validation.is_ok();
             let auto_approve_ask =
@@ -2197,11 +2175,10 @@ impl RoundExecutor {
                 .and_then(|value| value.parse::<bool>().ok())
                 .unwrap_or(true);
             debug!(
-                "Resolved permission approval strategy: round_id={}, strategy={:?}, context_override={}, persisted_auto_approve={}, config_valid={}, user_input_available={}",
+                "Resolved permission approval strategy: round_id={}, mode={:?}, strategy={:?}, config_valid={}, user_input_available={}",
                 round_id,
+                permission_mode,
                 permission_approval_strategy,
-                context_approval_override,
-                legacy_auto_approval,
                 approval_config_valid,
                 permission_user_input_available
             );
