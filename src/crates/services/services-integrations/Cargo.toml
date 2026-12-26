@@ -71,9 +71,11 @@ url = { workspace = true, optional = true }
 which = { workspace = true, optional = true }
 zip = { workspace = true, optional = true }
 dirs = { workspace = true, optional = true }
-russh = { workspace = true, optional = true }
+russh = { workspace = true, optional = true, features = [
+    "ring", "flate2", "cipher-aes-ctr", "cipher-aes-gcm",
+    "kex-dh", "hash-sha1", "key-ecdsa", "key-rsa", "key-encryption",
+] }
 russh-sftp = { workspace = true, optional = true }
-russh-keys = { workspace = true, optional = true }
 shellexpand = { workspace = true, optional = true }
 terminal-core = { path = "../terminal", optional = true }
 x25519-dalek = { workspace = true, optional = true }
@@ -376,7 +378,6 @@ remote-ssh-concrete = [
     "rand",
     "russh",
     "russh-sftp",
-    "russh-keys",
     "sha2",
     "shellexpand",
     "ssh_config",
@@ -507,7 +508,7 @@ ssh_config = ["dep:glob"]
 
 [dev-dependencies]
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["io-util", "macros", "net", "rt", "test-util"] }
+tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 # Used by contract tests that implement the `EventEmitter` port to observe
 # emitted product events.
 anyhow = { workspace = true }

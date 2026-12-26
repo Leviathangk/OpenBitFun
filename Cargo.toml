@@ -302,9 +302,8 @@ rmcp = { version = "1.7", default-features = false, features = [
     "server",
 ] }
 agent-client-protocol = { version = "0.12", features = ["unstable"] }
-russh = "0.45"
+russh = { version = "0.67.1", default-features = false }
 russh-sftp = "2.1"
-russh-keys = "0.45"
 shellexpand = "3"
 rustls = { version = "0.23", default-features = false }
 webpki-roots = "1"
