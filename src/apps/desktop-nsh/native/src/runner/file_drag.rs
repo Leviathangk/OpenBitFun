@@ -18,7 +18,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSCursor, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession,
-    NSDraggingSource, NSEvent, NSImage, NSImageView, NSResponder, NSView, NSWorkspace,
+    NSDraggingSource, NSEvent, NSImage, NSImageView, NSResponder, NSShadow, NSView, NSWorkspace,
 };
 use objc2_foundation::{
     NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL,
@@ -152,6 +152,12 @@ impl DragView {
         // SAFETY: `NSView`'s `init` takes no arguments and returns the view.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         let icon = NSImageView::new(mtm);
+        // Shadow just the icon's silhouette, leaving the drag image unchanged.
+        let shadow = NSShadow::new();
+        shadow.setShadowOffset(NSSize::new(0.0, -2.0));
+        shadow.setShadowBlurRadius(3.0);
+        icon.setWantsLayer(true);
+        icon.setShadow(Some(&shadow));
         this.addSubview(&icon);
         let _ = this.ivars().icon.set(icon);
         this
