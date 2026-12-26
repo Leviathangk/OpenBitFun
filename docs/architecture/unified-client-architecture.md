@@ -769,11 +769,11 @@ and response shapes older clients send). An unregistered command answers `unsupp
   CDP-shaped primitives of `BrowserActions` translated by `openbitfun_webdriver::actuated` onto shell
   operations `browser.{create,navigate,reload,inject,evaluate,input,state,setBounds,close}`. Clicks and the four
   special keys use NSH `sendInput` (trusted) while the page is on screen, synthetic DOM events otherwise; text is
-  inserted through the DOM (trusted typing lands key by key after the call returns). Scripts with a result run
-  injected and post their envelope back through `window.nsh.postMessage` with a per-request nonce (a workaround
-  originally added for NSH 0.6's `WebViewRef.evaluate` macOS timeout and kept on the currently pinned NSH
-  `0.11.0`). Not available: screenshots/previews (no pixel snapshot API), cookies
-  (`Network.getCookies`/`setCookie`, page scripts cannot see HttpOnly cookies), CDP-only `DOM.*`. A browser tab
+  inserted through the DOM (trusted typing lands key by key after the call returns). Scripts with a result use
+  `WebViewRef.evaluate`. The shell normalizes JSON results (including `undefined` to `null`) and cancels
+  requests on navigation or close. NSH limits the whole serialized result to 1 MiB, including escaped HTML.
+  The native WebView has no API for pixel screenshots or CDP-only `DOM.*` operations.
+  Cookie commands (`Network.getCookies`/`setCookie`) are unavailable because page scripts cannot access HttpOnly cookies. A browser tab
   shows the Browser scene's unsupported state (only the native shell holds web views the
   backend can drive). `browser-webview-page-load` is owner-only.
 - **MiniApp windows.** The native host claims the MiniApp host lease without waiting, starts the local MiniApp
@@ -795,7 +795,7 @@ and response shapes older clients send). An unregistered command answers `unsupp
 | `desktop_card_*` (8 commands: `list`, `get`, `delete`, `refresh`, `set_visible`, `set_always_on_top`, `set_bounds`, `set_checklist_item`) | Native (`desktop_cards/desktop_card_api.rs`, `Proxied`; native NSH card windows and inline cards) |
 | `show/hide/resize_agent_companion_desktop_pet`, `load_agent_companion_pet_spritesheet`, `load_agent_companion_pet_still` | Native (`native_commands/pet.rs` over shell channel ops `pet.show`/`pet.hide`/`pet.resize`; `api/companion_pet_api.rs`) |
 | `browser_webview_{create,navigate,reload,eval,set_bounds}`, `browser_get_url` | Adapter over the shell channel (embedded browser above) |
-| `browser_webview_capture_preview` | Adapter, `Proxied` (wave 22): `{label?, conversationId?}` picks the page (the conversation's newest, else the device's newest) and answers a script-free copy of its document made in the page through `browser.evaluate` (`status: "snapshot"`, or `noPage`, `tooLarge` over 1 MiB, `unsupported` when the window offers no browser). Phones, browsers and other desktops draw it as a read-only live view. NSH's web view (pinned at `0.11.0`) has no pixel snapshot API, so agent `Page.captureScreenshot` still fails with `CAPTURE_UNSUPPORTED_REASON` |
+| `browser_webview_capture_preview` | Adapter, `Proxied` (wave 22): `{label?, conversationId?}` picks the page (the conversation's newest, else the device's newest) and answers a script-free copy of its document made in the page through `browser.evaluate` (`status: "snapshot"`, or `noPage`, `tooLarge` over 1 MiB, `unsupported` when the window offers no browser). Phones, browsers and other desktops draw it as a read-only live view. NSH's web view (pinned at `0.11.1`) has no pixel snapshot API, so agent `Page.captureScreenshot` still fails with `CAPTURE_UNSUPPORTED_REASON` |
 | `browser_webview_report_page_load` (new, `ControllerLocal`) | Native: the NSH web views report `started`/`finished`/`failed` |
 | `confirm_frontend_update`, `frontend_update_candidate_{ready,failed}`, `get_frontend_update_status`, `rollback_frontend_update` | Removed (WebView frontend hot update; the native UI bundle ships inside the app bundle) |
 | `debug_{open,close}_devtools`, `debug_devtools_available`, `debug_element_picked` | Removed (WebView devtools and element inspector) |

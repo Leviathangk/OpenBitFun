@@ -213,7 +213,7 @@ test('NSH web keeps native field values separate from ordinary text runs', async
   }
 });
 
-test('NSH web omits zero rotations from flat transforms', async t => {
+test('NSH web preserves the encoded identity and depth axes in motion keyframes', async t => {
   if (!hasWebRuntime(false)) return t.skip('NSH web component is not installed');
   const { JSDOM } = await import('jsdom');
   const { window } = new JSDOM();
@@ -230,15 +230,18 @@ test('NSH web omits zero rotations from flat transforms', async t => {
   const player = Object.assign(Object.create(prototype), {
     view: () => view,
   });
-  player.op_a(['a', 1, 'transform', 'translateX(4px) rotate(0deg) rotateX(0deg) rotateY(0deg) scaleX(1) ']);
-  assert.equal(view.style.transform, 'translateX(4px) rotate(0deg) scaleX(1)');
-  player.op_a(['a', 1, 'transform', 'rotateX(30deg) rotateY(0deg)']);
-  assert.match(view.style.transform, /rotateX\(30deg\)/);
+  // NSH 0.11.1 drops zero depth rotations in the Rust encoder (#7996).
+  // A bound identity still overrides a static transform until unbound.
+  view._transform = 'rotateX(30deg)';
+  player.op_a(['a', 1, 'transform', 'rotate(0deg)']);
+  assert.equal(view.style.transform, 'rotate(0deg)');
+  player.op_a(['a', 1, 'transform', '']);
+  assert.equal(view.style.transform, view._transform);
 
   let played;
   view.animate = frames => { played = frames; return { cancel() {} }; };
   player.op_w(['w', 1, 0, 100, [{ transform: 'rotateX(0deg) scale(1)' }, { transform: 'rotateX(0deg) scale(2)' }]]);
-  assert.deepEqual(Array.from(played, frame => frame.transform), ['scale(1)', 'scale(2)']);
+  assert.deepEqual(Array.from(played, frame => frame.transform), ['rotateX(0deg) scale(1)', 'rotateX(0deg) scale(2)']);
   player.op_w(['w', 1, 0, 100, [{ transform: 'rotateX(0deg)' }, { transform: 'rotateX(90deg)' }]]);
   assert.deepEqual(Array.from(played, frame => frame.transform), ['rotateX(0deg)', 'rotateX(90deg)']);
 });
@@ -307,6 +310,19 @@ test('NSH web repositions clipped bars after a slide, move or resize without a s
   position = 0;
   player.apply([['a', 1, 'transform', '']]);
   assert.equal(bar.style.translate, '');
+
+  // A hidden 0.11.1 screen skips layout. Its bars catch up when the screen wakes.
+  const beforeSleep = reads;
+  pane._asleep = true;
+  pane.classList.add('nsh-asleep');
+  position = 30;
+  player.apply([['f', 1, 30, 30, 200, 200]]);
+  player.scrolls.add(root);
+  assert.equal(player.readNestedBars(root), null);
+  assert.equal(reads, beforeSleep);
+  player.apply([['a', 1, 'opacity', '1']]);
+  assert.equal(reads, beforeSleep + 1);
+  assert.equal(bar.style.translate, '0px -30px');
 });
 
 test('NSH web snapshots only idle pixel-aligned icons and redraws them on zoom', async t => {

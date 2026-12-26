@@ -3,7 +3,7 @@
 // - macOS Ctrl+G Go to Line without colliding with Cmd+G Find Next
 // - Ctrl+` Toggle Terminal, Mod+W Close Tab, Mod+F Find in Files & Transcript
 // - Stuck keyboard / focus / Escape LIFO stack regressions
-// - PromptReferenceEditor shell shortcut forwarding & Settings › Shortcuts
+// - Shell shortcuts in PromptReferenceEditor & Settings › Shortcuts
 
 import { expect, open, test } from "nsh/test";
 import { composerValue, createBackend, openToolScene } from "./support";
@@ -65,6 +65,7 @@ test("Windows Ctrl+S saves edited Markdown in visual RichEditor mode and code in
   await app.keyboard.press("ctrl+s");
   await app.waitUntil(() => writes.some(entry => entry.filePath === tsPath));
   expect(writes[writes.length - 1]?.content).toContain("// edited");
+  expect(writes.map(entry => entry.filePath)).toEqual([mdPath, tsPath]);
 });
 
 test("macOS Ctrl+G opens Go to Line without hijacking Cmd+G, and Mod+F / Escape control Find", async () => {
@@ -123,7 +124,7 @@ test("Ctrl+` toggles Terminal pane, Mod+W closes active file tab, and Mod+F open
   await app.waitFor("file-editor", { state: "gone" });
 });
 
-test("Slash popover does not hijack arrow keys after focus moves to Global Search, and PromptReferenceEditor forwards shell shortcuts", async () => {
+test("Slash popover does not hijack arrow keys after focus moves to Global Search, and shell shortcuts work in PromptReferenceEditor", async () => {
   const backend = createBackend({
     files: [{ name: "README.md", path: "/repo/README.md", isDirectory: false }],
     fileContent: { "/repo/README.md": "# Readme\n" },
@@ -193,7 +194,7 @@ test("Web runtime uses browser-safe defaults for New Session (Alt+N) and Close T
   await app.waitFor("shortcut-keys-chat.newSession");
   expect(app.texts()).not.toContain("Taken by the browser");
 
-  // Visual Markdown editor saves via Mod+S on web too (via RichEditorPlugin forwarding).
+  // Visual Markdown editor saves via Mod+S on web too.
   await openToolScene(app, "files");
   await app.waitFor("WEB.md");
   await app.press("WEB.md");
@@ -364,6 +365,10 @@ test("mounted RichEditor composer and visual Markdown editor react to live short
     payload: { keys: ["app.keybindings"] },
   });
   await app.type("file-editor", " second");
+  // The previous binding must no longer reach the focused document.
+  await app.keyboard.press("mod+shift+s");
+  expect(writes.length).toBe(1);
   await app.keyboard.press("mod+shift+j");
   await app.waitUntil(() => writes.some(entry => entry.filePath === mdPath && entry.content?.includes("second")));
+  expect(writes.length).toBe(2);
 });

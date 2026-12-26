@@ -661,7 +661,7 @@ switcher in the main flow.
 ## Commands
 
 ```bash
-# `pnpm install` installs pinned nsh (v0.11.0) to ~/.nsh/bin and links node_modules/.bin/nsh.
+# `pnpm install` installs pinned nsh (v0.11.1) to ~/.nsh/bin and links node_modules/.bin/nsh.
 # Use `pnpm exec nsh ...` directly, or export PATH="$HOME/.nsh/bin:$PATH" for bare `nsh`:
 export PATH="$HOME/.nsh/bin:$PATH"
 
@@ -708,8 +708,8 @@ NSH desktop shell with the wire carried over `openbitfun.wire*` host calls.
   after that: restart the dev server after editing `host.js`, or the window keeps
   calling into the old module (`no host function …`).
 - `nsh test --target web` runs the same tests in a real browser.
-- NSH has no pre-1.0 API stability: pin nothing, but re-run `nsh check` after a
-  `nsh update`, and treat `.nsh/types` as generated truth.
+- Use the repository's pinned CLI. After an [NSH upgrade](../../docs/architecture/nsh-frontend.md#upgrading-nsh),
+  run `nsh check` and use the refreshed `.nsh/types` as the API reference.
 
 Driving the real window (macOS, `ComputerUse`): the accessibility tree carries exact
 frames, so click the centre of the frame you read (`(x, y, w, h)` → `x + w/2`,

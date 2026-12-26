@@ -19,9 +19,9 @@ const version = NSH_VERSION.slice(1);
 const patches = path.join(root, 'patches', `nsh-${version}`);
 const cache = path.join(root, 'target', 'nsh-runtime', version);
 const checksum = {
-  macos: 'bf871d70af90339be4b008449a386ed380cac71a38fa83e9e1435fa89bf9eea5',
-  windows: '1aee8da78da814e4e4c302709c1fa8004aff486861c35dc3ef38de46c1298855',
-  linux: '6dab20d8031ca495521818935f4657e7b1c5e681332c4c363a30a866a0880a9c',
+  macos: '0a0336c791ce8c021382a6bebb69ff37c6d2aa427c8112e8faf0a3bcb1e80b03',
+  windows: '2ecad63c4d7d325f0b0e1ab5a165e9d3aa09af63e77a7c0d43c24fab56faa931',
+  linux: 'af0e0dbfe9eeaf565687973b82f735199bfe3be4bae8aea61ca169d67d2c5c40',
 };
 const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
@@ -155,7 +155,8 @@ export async function webRuntimeEnvAsync(env = process.env, development = false,
   return stageWebRuntime(source, archive, env, development);
 }
 
-// Upstream NSH 0.11.0 covers all previous iOS and Android patches.
+// iOS and Android use the stock NSH runtime. package-mobile-nsh.mjs adds
+// Android's loopback policy when linking the app manifest.
 export function iosRuntimeEnv(env = process.env) {
   return { ...env };
 }

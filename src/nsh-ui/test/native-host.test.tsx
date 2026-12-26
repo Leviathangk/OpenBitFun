@@ -296,7 +296,10 @@ test("the NSH desktop shell owns the window: menu shortcuts, close press, About 
   // macOS keeps the system's traffic lights; the page draws no window buttons.
   expect(app.shows("label:window-minimize")).toBe(false);
 
-  // Command-B is the View menu's item, not a second page binding: one press, one toggle.
+  // The focused RichEditor passes unused keys to the app keymap. The
+  // matching View menu accelerator must still toggle the sidebar just once.
+  await openSession(app, "NSH skeleton");
+  await app.type("composer", "Keep this draft");
   expect(app.shows("label:nav-split-handle")).toBe(true);
   await app.keyboard.press("mod+b");
   await app.waitUntil(() => !app.shows("label:nav-split-handle"));
@@ -313,6 +316,8 @@ test("the NSH desktop shell owns the window: menu shortcuts, close press, About 
   });
   await app.host.send("openbitfun.wireEvents", wire.batch([{ event: "account://settings-applied", payload: { keys: ["app.keybindings"] } }]));
   await app.wait(80);
+  await app.keyboard.press("mod+b");
+  expect(app.shows("label:nav-split-handle")).toBe(true);
   await app.keyboard.press("mod+shift+b");
   await app.waitUntil(() => !app.shows("label:nav-split-handle"));
   await app.keyboard.press("mod+shift+b");

@@ -4927,8 +4927,7 @@ function failBundlePage(page, reason, file) {
 /**
  * Hands the NSH runtime a realm iframe the UI loader controls (device UI pages only).
  *
- * The coupling, in one place: NSH 0.6.1, `browser.<hash>/runtime.js`,
- * `createBrowserHost().run()` makes its app realm with
+ * In NSH's `browser.<hash>/runtime.js`, `createBrowserHost().run()` makes its app realm with
  * `document.createElement("iframe")`, appends it with
  * `(document.body ?? document.documentElement).append(frame)`, then reads
  * `frame.contentWindow.document` at once and loads `bootstrap.js` into it.

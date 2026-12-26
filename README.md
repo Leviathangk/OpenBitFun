@@ -177,7 +177,7 @@ In **DeepSWE v1.1**: **GLM-5.3-Flash** reached **64.6%** pass rate (42.9 min P50
 <summary><b>Download and run from source (Desktop · CLI · Mobile)</b></summary>
 
 - **Download**: Grab the macOS, Windows, or Linux package from the [download page](https://openbitfun.com/download) or [GitHub Releases](https://github.com/openBitFun/OpenBitFun/releases) ([user guide](https://playbook.openbitfun.com) · [verify downloads](./docs/verify-downloads.md)).
-- **Desktop from source**: Requires Node.js 22.12+, pnpm 12.26.0, and Rust 1.97+ (Linux also needs GTK4, libadwaita, and WebKitGTK 6.0 dev packages). `pnpm install` automatically fetches the pinned NSH CLI (`v0.11.0`); run `pnpm run check:build-prereqs` to verify your toolchain, and pass `-- --isolated-data` to keep dev data separate from your daily install:
+- **Desktop from source**: Requires Node.js 22.12+, pnpm 12.26.0, and Rust 1.97+ (Linux also needs GTK4, libadwaita, and WebKitGTK 6.0 dev packages). `pnpm install` automatically fetches the pinned NSH CLI (`v0.11.1`); run `pnpm run check:build-prereqs` to verify your toolchain, and pass `-- --isolated-data` to keep dev data separate from your daily install:
   ```bash
   pnpm install
   pnpm run desktop:dev

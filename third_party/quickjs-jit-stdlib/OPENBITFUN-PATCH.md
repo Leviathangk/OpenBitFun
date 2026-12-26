@@ -1,6 +1,6 @@
 # QuickJS JIT standard library for NSH desktop
 
-NSH 0.11.0 requires exactly
+NSH 0.11.1 requires exactly
 [quickjs-jit-stdlib 0.15.3](https://crates.io/crates/quickjs-jit-stdlib/0.15.3).
 Its crypto feature requests the removed `rsa/sha2` feature, preventing an
 upgrade past the affected prerelease in

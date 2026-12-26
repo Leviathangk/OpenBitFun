@@ -11,7 +11,7 @@
 
 ## NativeUI 卡片（试验）
 
-`NativeUI` 工具接收一个 TSX 模块，由 `openbitfun-native-ui` 在执行端编译为 NSH 卡片工厂并写入工具结果，阅读端在独立的加固沙箱引擎中运行（只开放 `genui.*` 宿主函数，无网络、文件、剪贴板）。卡片组件库为 `openbitfun/genui`（`src/nsh-ui/genui-kit/kit.tsx`）。当前仅 macOS 在 `src/apps/desktop-nsh/native/src/runner/genui_card.rs`（`#[cfg(target_os = "macos")]`）实现了嵌套 `AppView` 卡片，Windows 与 Linux 的 `register_native_cards()` 均固定返回 `false`（不支持）。在当前固定版本 NSH v0.11.0（`=0.11.0`）上，macOS 桌面端仍延续自 NSH 0.7.1 时期（同一进程中第二个嵌入引擎绘制位置错误）引入的默认关闭门控（需设置 `OPENBITFUN_NATIVE_UI_CARDS=1` 开启用于验证），`NativeUI` 工具也不在默认工具集中；不可用或未开启时（包括 Windows/Linux）卡片显示标题、说明和源码。
+`NativeUI` 工具接收一个 TSX 模块，由 `openbitfun-native-ui` 在执行端编译为 NSH 卡片工厂并写入工具结果，阅读端在独立的加固沙箱引擎中运行（只开放 `genui.*` 宿主函数，无网络、文件、剪贴板）。卡片组件库为 `openbitfun/genui`（`src/nsh-ui/genui-kit/kit.tsx`）。当前仅 macOS 在 `src/apps/desktop-nsh/native/src/runner/genui_card.rs`（`#[cfg(target_os = "macos")]`）实现了嵌套 `AppView` 卡片，Windows 与 Linux 的 `register_native_cards()` 均固定返回 `false`（不支持）。在当前固定版本 NSH v0.11.1（`=0.11.1`）上，macOS 桌面端仍延续自 NSH 0.7.1 时期（同一进程中第二个嵌入引擎绘制位置错误）引入的默认关闭门控（需设置 `OPENBITFUN_NATIVE_UI_CARDS=1` 开启用于验证），`NativeUI` 工具也不在默认工具集中；不可用或未开启时（包括 Windows/Linux）卡片显示标题、说明和源码。
 
 ## 早期 visualize 会话产物
 
